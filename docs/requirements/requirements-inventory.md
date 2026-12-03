@@ -173,3 +173,13 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il comportamento corrente continua a consentire soltanto moduli con `network_policy=none` e sorgenti `local_fixture`; non equivale ancora a un catalogo di policy di rete generale o a un sistema completo di autorizzazione per ogni singola sorgente.
 - Aggiunti test unitari per compatibilità, classificazione, risorse, stato, versione, sorgenti e manifest non validi. I test sono stati aggiunti ma non eseguiti/validati dalla CI al momento della modifica.
 - Il limite di timeout di 60 secondi e il requisito di worker `online` sono parametri operativi attuali, da riesaminare tramite ADR prima di ampliarli.
+
+
+### Priorità e scadenze dei job (2026-12-03)
+- Aggiunti ai job `priority` (0–100, default 0) e `deadline_at` (timestamp con fuso orario esplicito, opzionale). I valori sono configurabili dal chiamante autorizzato al momento della creazione.
+- Lo scheduler ordina i job eleggibili per priorità decrescente, scadenza crescente (quelle assenti per ultime), data di creazione crescente e UUID come spareggio deterministico. `FOR UPDATE SKIP LOCKED` resta attivo per il claim concorrente.
+- Aggiunta migrazione Alembic `0016_job_priority_deadline` con vincolo di intervallo e indice per la coda.
+- L'idempotenza confronta anche priorità e scadenza: riutilizzare la stessa chiave con parametri diversi produce conflitto.
+- Il range 0–100 è una scelta implementativa proposta, non un valore normativo approvato dalla specifica. Le scadenze non costituiscono SLA né garantiscono completamento entro il termine.
+- Durante questa modifica è stata corretta una sintassi incompleta nelle CheckConstraint dei modelli Outbox/Inbox, allineandole ai vincoli già previsti dalla migrazione 0015.
+- Test unitari aggiunti per default, range e timestamp timezone-aware; esecuzione CI e migrazione PostgreSQL ancora da verificare.
