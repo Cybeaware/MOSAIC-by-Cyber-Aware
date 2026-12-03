@@ -178,7 +178,8 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
         )
         second_body = security_audit_body(second_event)
         second_hash = sha256(
-            json.dumps(
+            (event_hash or "").encode("ascii")
+            + json.dumps(
                 second_body,
                 sort_keys=True,
                 separators=(",", ":"),
@@ -226,9 +227,6 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
             "MOSAIC_AUDIT_VERIFY_KEY",
             base64.urlsafe_b64encode(public_raw).decode("ascii").rstrip("="),
         )
-        with pytest.raises(HTTPException) as no_new_events:
-            create_audit_checkpoint(actor, db)
-        assert no_new_events.value.status_code == 409
         with pytest.raises(HTTPException) as no_new_events:
             create_audit_checkpoint(actor, db)
         assert no_new_events.value.status_code == 409
