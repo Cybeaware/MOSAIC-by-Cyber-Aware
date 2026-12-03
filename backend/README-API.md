@@ -11,7 +11,9 @@ Il client desktop/web non deve connettersi direttamente al database. L'API usa P
 Impostare tramite variabili d'ambiente o secret manager:
 - `MOSAIC_DATABASE_URL`: connessione PostgreSQL
 - `MOSAIC_AUTH_RATE_LIMIT_PEPPER`: segreto casuale di almeno 32 caratteri, per HMAC dei contatori anti brute-force
-- `MOSAIC_MFA_ENCRYPTION_KEY`: chiave AES-256 URL-safe Base64 legacy (32 byte), mantenuta per leggere ciphertext MFA precedenti durante la migrazione;\n- `MOSAIC_MFA_KEYRING`: opzionale oggetto JSON `{\"v1\":\"<base64url-32-byte>\",\"v2\":\"...\"}`; conserva le chiavi attive e storiche;\n- `MOSAIC_MFA_ACTIVE_KEY_ID`: ID presente nel keyring usato per cifrare i nuovi segreti MFA. Le nuove cifrature includono magic/versione e key ID; le vecchie cifrature senza header continuano a usare `MOSAIC_MFA_ENCRYPTION_KEY`.
+- `MOSAIC_MFA_ENCRYPTION_KEY`: chiave AES-256 URL-safe Base64 legacy (32 byte), mantenuta per leggere ciphertext MFA precedenti durante la migrazione;
+- `MOSAIC_MFA_KEYRING`: opzionale oggetto JSON `{\"v1\":\"<base64url-32-byte>\",\"v2\":\"...\"}`; conserva le chiavi attive e storiche;
+- `MOSAIC_MFA_ACTIVE_KEY_ID`: ID presente nel keyring usato per cifrare i nuovi segreti MFA. Le nuove cifrature includono magic/versione e key ID; le vecchie cifrature senza header continuano a usare `MOSAIC_MFA_ENCRYPTION_KEY`.
 - `MOSAIC_SESSION_TTL_MINUTES`: durata sessione, configurabile fra 5 e 1440 minuti; il default 480 è una proposta iniziale, non un parametro contrattuale approvato
 
 Mai committare file `.env` o valori reali.
@@ -344,3 +346,13 @@ Configurazione opzionale:
 Ogni nuovo checkpoint registra \`signing_key_id\`; la verifica seleziona la chiave pubblica associata a ciascun checkpoint, così le firme precedenti restano verificabili dopo il cambio della chiave attiva. Le chiavi pubbliche storiche devono essere conservate finché esistono checkpoint firmati con i relativi ID. L'assenza di una chiave storica produce verifica negativa/fail-closed. I checkpoint precedenti alla migrazione mantengono \`signing_key_id = NULL\` e usano la configurazione legacy \`MOSAIC_AUDIT_KEY_ID\` (default) e \`MOSAIC_AUDIT_VERIFY_KEY\` / chiave pubblica derivata dalla privata legacy.
 
 Il keyring configurato tramite environment/secret manager è un meccanismo applicativo, non un'integrazione KMS/HSM. Distribuzione sicura, generazione, backup, revoca, recovery, approvazione a doppio controllo e audit del provider restano da integrare e verificare. Non rimuovere una chiave pubblica storica se è ancora necessaria a checkpoint conservati.
+
+
+## Keyring Ed25519 per i checkpoint audit
+- `MOSAIC_AUDIT_SIGNING_KEYRING`: JSON `key_id: chiave privata Ed25519 Base64 URL-safe` (32 byte).
+- `MOSAIC_AUDIT_VERIFY_KEYRING`: JSON `key_id: chiave pubblica Ed25519 Base64 URL-safe` (32 byte).
+- `MOSAIC_AUDIT_ACTIVE_KEY_ID`: ID della coppia attiva per le nuove firme.
+
+Ogni nuovo checkpoint registra `signing_key_id`; la verifica seleziona la chiave pubblica associata a ciascun checkpoint, così le firme precedenti restano verificabili dopo il cambio della chiave attiva. Le chiavi pubbliche storiche devono restare disponibili finché esistono checkpoint firmati con i relativi ID. L'assenza di una chiave storica produce verifica negativa/fail-closed. I checkpoint precedenti alla migrazione 0024 mantengono `signing_key_id = NULL` e continuano a usare la configurazione legacy `MOSAIC_AUDIT_KEY_ID` e `MOSAIC_AUDIT_VERIFY_KEY` (o la chiave pubblica derivata dalla privata legacy).
+
+Il keyring environment/secret manager non equivale a KMS/HSM. Generazione, distribuzione sicura, backup, revoca, recovery, approvazione a doppio controllo e audit del provider restano da integrare e verificare. Non rimuovere una chiave pubblica storica se è ancora necessaria a checkpoint conservati.
