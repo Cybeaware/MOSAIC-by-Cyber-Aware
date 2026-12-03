@@ -78,15 +78,17 @@ def _validate_key(key: str) -> None:
 class FilesystemEvidenceStorage:
     backend_name = "filesystem"
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, read_only: bool = False):
         self.root = root.resolve()
         # Non tentare mkdir sul volume: il provider può essere montato
         # read-only dal servizio di riconciliazione.
         if self.root.exists():
             if not self.root.is_dir():
                 raise RuntimeError("La root storage filesystem non è una directory.")
-        else:
+        elif not read_only:
             self.root.mkdir(parents=True, exist_ok=True)
+        else:
+            raise FileNotFoundError("La root storage non esiste; il reconciler read-only non la crea.")
 
     def _path(self, key: str) -> Path:
         _validate_key(key)
@@ -354,7 +356,11 @@ def _env_bool(name: str, default: bool) -> bool:
     raise RuntimeError(f"{name} deve essere true/false.")
 
 
-def create_evidence_storage(backend_override: str | None = None) -> EvidenceStorage:
+def create_evidence_storage(
+    backend_override: str | None = None,
+    *,
+    read_only: bool = False,
+) -> EvidenceStorage:
     backend = (
         backend_override
         or os.environ.get("MOSAIC_EVIDENCE_STORAGE_BACKEND", "filesystem")
@@ -366,7 +372,7 @@ def create_evidence_storage(backend_override: str | None = None) -> EvidenceStor
                 str(Path(__file__).resolve().parents[1] / "storage" / "evidence-v1"),
             )
         )
-        return FilesystemEvidenceStorage(root)
+        return FilesystemEvidenceStorage(root, read_only=read_only)
     if backend != "s3":
         raise RuntimeError("MOSAIC_EVIDENCE_STORAGE_BACKEND non supportato.")
 
