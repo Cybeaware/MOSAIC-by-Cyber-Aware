@@ -37,6 +37,7 @@ def get_db(
     subordinato alla sessione bearer e alle policy RLS/autorizzative.
     """
     db = SessionLocal()
+    db.info["mosaic.requested_installation_id"] = installation_id
     try:
         from sqlalchemy import text
 
@@ -65,6 +66,7 @@ def get_current_actor(
     except ValueError:
         raise HTTPException(status_code=401, detail="Sessione non valida.")
 
+    requested_installation_id = db.info.get("mosaic.requested_installation_id")
     now = datetime.now(timezone.utc)
     session = db.scalar(
         select(UserSession).where(UserSession.token_hash == token_digest)
@@ -73,10 +75,17 @@ def get_current_actor(
         session is None
         or session.revoked_at is not None
         or session.expires_at <= now
+        or requested_installation_id is None
+        or session.identity_installation_id != requested_installation_id
     ):
         raise HTTPException(status_code=401, detail="Sessione non valida o scaduta.")
 
-    user = db.get(User, session.user_id)
+    user = db.scalar(
+        select(User).where(
+            User.id == session.user_id,
+            User.identity_installation_id == session.identity_installation_id,
+        )
+    )
     if user is None or user.status != "active":
         raise HTTPException(status_code=401, detail="Identità non attiva.")
 
