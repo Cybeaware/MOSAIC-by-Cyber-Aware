@@ -163,7 +163,6 @@ def list_memberships(
         select(Membership).where(
             Membership.organization_id == organization_id,
             Membership.installation_id == actor.installation_id,
-            Membership.status == "active",
         ).order_by(Membership.created_at)
     ).all()
     return [
@@ -260,6 +259,8 @@ def update_membership(
     changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=422, detail="Nessuna modifica indicata.")
+    if grantor.role_code.lower() != "owner" and target.role_code.lower() == "admin":
+        raise HTTPException(status_code=403, detail="Solo Owner può modificare una membership Admin.")
     if grantor.role_code.lower() != "owner" and changes.get("role_code") == "admin":
         raise HTTPException(status_code=403, detail="Solo Owner può assegnare il ruolo Admin.")
     if "expires_at" in changes and changes["expires_at"] is not None and changes["expires_at"] <= _now():
