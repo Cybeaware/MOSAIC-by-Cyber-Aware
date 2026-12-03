@@ -8,6 +8,7 @@ web identity, environment o profile), mai hardcoded nel codice.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 import logging
 import os
@@ -31,6 +32,15 @@ class StoredObject:
     version_id: str | None
 
 
+@dataclass(frozen=True)
+class EvidenceObjectVersion:
+    key: str
+    version_id: str | None
+    size_bytes: int
+    last_modified: datetime | None
+    is_delete_marker: bool = False
+
+
 class EvidenceStorage(Protocol):
     def store_file(
         self,
@@ -42,6 +52,8 @@ class EvidenceStorage(Protocol):
     ) -> StoredObject: ...
 
     def exists(self, key: str, version_id: str | None = None) -> bool: ...
+
+    def iter_object_versions(self, prefix: str) -> Iterator[EvidenceObjectVersion]: ...
 
     def iter_chunks(
         self,
@@ -106,6 +118,28 @@ class FilesystemEvidenceStorage:
 
     def exists(self, key: str, version_id: str | None = None) -> bool:
         return self._path(key).is_file()
+
+    def iter_object_versions(self, prefix: str) -> Iterator[EvidenceObjectVersion]:
+        normalized = prefix.rstrip("/")
+        _validate_key(normalized)
+        directory = (self.root / normalized).resolve()
+        if self.root not in directory.parents:
+            raise ValueError("Storage prefix fuori dalla directory consentita.")
+        if not directory.exists():
+            return
+        if not directory.is_dir():
+            raise ValueError("Storage prefix non è una directory.")
+        for path in directory.rglob("*"):
+            if not path.is_file():
+                continue
+            stat = path.stat()
+            yield EvidenceObjectVersion(
+                key=path.relative_to(self.root).as_posix(),
+                version_id=None,
+                size_bytes=stat.st_size,
+                last_modified=datetime.fromtimestamp(stat.st_mtime).astimezone(),
+                is_delete_marker=False,
+            )
 
     def iter_chunks(
         self,
@@ -217,6 +251,50 @@ class S3EvidenceStorage:
             if code in {"404", "NoSuchKey", "NotFound"} or status == 404:
                 return False
             raise
+
+    def iter_object_versions(self, prefix: str) -> Iterator[EvidenceObjectVersion]:
+        if not prefix or prefix.startswith("/") or "\\" in prefix:
+            raise ValueError("Storage prefix non valido.")
+        normalized = prefix.rstrip("/") + "/"
+        if any(part in {"", ".", ".."} for part in normalized.rstrip("/").split("/")):
+            raise ValueError("Storage prefix non valido.")
+        key_marker = None
+        version_id_marker = None
+        while True:
+            args = {
+                "Bucket": self.bucket,
+                "Prefix": normalized,
+                "MaxKeys": 1000,
+            }
+            if key_marker:
+                args["KeyMarker"] = key_marker
+            if version_id_marker:
+                args["VersionIdMarker"] = version_id_marker
+            page = self.client.list_object_versions(**args)
+            for item in page.get("Versions", []):
+                yield EvidenceObjectVersion(
+                    key=item["Key"],
+                    version_id=str(item.get("VersionId")) if item.get("VersionId") is not None else None,
+                    size_bytes=int(item.get("Size", 0)),
+                    last_modified=item.get("LastModified"),
+                    is_delete_marker=False,
+                )
+            for item in page.get("DeleteMarkers", []):
+                yield EvidenceObjectVersion(
+                    key=item["Key"],
+                    version_id=str(item.get("VersionId")) if item.get("VersionId") is not None else None,
+                    size_bytes=0,
+                    last_modified=item.get("LastModified"),
+                    is_delete_marker=True,
+                )
+            if not page.get("IsTruncated"):
+                break
+            next_key = page.get("NextKeyMarker")
+            next_version = page.get("NextVersionIdMarker")
+            if not next_key and not next_version:
+                raise RuntimeError("Il provider S3 non ha restituito marker per la pagina successiva.")
+            key_marker = next_key
+            version_id_marker = next_version
 
     def iter_chunks(
         self,
