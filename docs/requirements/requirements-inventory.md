@@ -288,3 +288,5 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il registro conserva target, scadenza, motivazione, stato e riferimento all'eventuale hold. Le scadenze richiedono timestamp timezone-aware.
 - Endpoint protetti da Owner/Admin con MFA e RLS per installazione.
 - **Limite dichiarato:** questo incremento non esegue cancellazioni fisiche e non installa un purge scheduler. La cancellazione effettiva, la gestione dei backup/restore e la Deletion Registry indipendente richiedono ancora un esecutore controllato, verifiche e test di ripristino. Nessun dato viene cancellato automaticamente.
+
+- La UI PostgreSQL include la pagina **Retention & Legal Hold**: consente a Owner/Admin con MFA di creare policy a livello installazione, consultare le policy e attivare/rilasciare legal hold sulle indagini. La pagina visualizza il registro delle cancellazioni; la creazione di voci può essere eseguita tramite API.
