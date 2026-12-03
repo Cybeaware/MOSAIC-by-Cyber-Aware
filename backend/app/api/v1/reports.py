@@ -15,11 +15,14 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
-from app.api.v1.evidence import _evidence_context
+from app.api.v1.evidence import _custody_chain_integrity, _evidence_context
 from app.models import (
     Entity,
     Evidence,
+    EvidenceAnnotation,
     EvidenceFile,
+    CustodyEvent,
+    EvidenceValidation,
     InvestigationActivity,
     InvestigationParticipant,
     Observation,
@@ -63,6 +66,52 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
         )
     ).all()
     file_by_evidence = {item.evidence_id: item for item in files}
+    annotation_rows = db.scalars(
+        select(EvidenceAnnotation)
+        .where(
+            EvidenceAnnotation.evidence_id.in_(evidence_ids) if evidence_ids else False,
+            EvidenceAnnotation.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceAnnotation.created_at, EvidenceAnnotation.id)
+    ).all()
+    annotations_by_evidence = {}
+    for annotation in annotation_rows:
+        annotations_by_evidence.setdefault(annotation.evidence_id, []).append({
+            "id": str(annotation.id),
+            "type": annotation.annotation_type,
+            "content": annotation.content,
+            "actor_reference": annotation.actor_reference,
+            "created_at": annotation.created_at,
+        })
+    custody_rows = db.scalars(
+        select(CustodyEvent)
+        .where(
+            CustodyEvent.evidence_id.in_(evidence_ids) if evidence_ids else False,
+            CustodyEvent.installation_id == actor.installation_id,
+        )
+        .order_by(CustodyEvent.evidence_id, CustodyEvent.occurred_at, CustodyEvent.id)
+    ).all()
+    custody_by_evidence = {}
+    for event in custody_rows:
+        custody_by_evidence.setdefault(event.evidence_id, []).append(event)
+    validation_rows = db.scalars(
+        select(EvidenceValidation)
+        .where(
+            EvidenceValidation.evidence_id.in_(evidence_ids) if evidence_ids else False,
+            EvidenceValidation.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceValidation.evidence_id, EvidenceValidation.validated_at, EvidenceValidation.id)
+    ).all()
+    validations_by_evidence = {}
+    for validation in validation_rows:
+        validations_by_evidence.setdefault(validation.evidence_id, []).append({
+            "id": str(validation.id),
+            "validator_reference": validation.validator_reference,
+            "method": validation.method,
+            "status": validation.validation_status,
+            "validated_at": validation.validated_at,
+            "notes": validation.notes,
+        })
 
     entities = db.scalars(
         select(Entity).where(
@@ -112,6 +161,25 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                 "status": item.status,
                 "classification_level": item.classification_level,
                 "created_at": item.created_at,
+                "annotations": annotations_by_evidence.get(item.id, []),
+                "custody_chain_integrity": {
+                    "valid": _custody_chain_integrity(custody_by_evidence.get(item.id, []), item.id),
+                    "event_count": len(custody_by_evidence.get(item.id, [])),
+                },
+                "custody_events": [
+                    {
+                        "id": str(event.id),
+                        "event_type": event.event_type,
+                        "actor_type": event.actor_type,
+                        "actor_reference": event.actor_reference,
+                        "occurred_at": event.occurred_at,
+                        "previous_hash": event.previous_hash,
+                        "event_hash": event.event_hash,
+                        "details": event.details,
+                    }
+                    for event in custody_by_evidence.get(item.id, [])
+                ],
+                "validations": validations_by_evidence.get(item.id, []),
                 "original_file": (
                     {
                         "filename": file_by_evidence[item.id].original_filename,
@@ -203,8 +271,35 @@ def export_report(
     json_bytes = json.dumps(
         report, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default
     ).encode("utf-8")
+    evidence_manifest = {
+        "manifest_version": "1.0",
+        "investigation_id": str(investigation.id),
+        "classification_level": investigation.classification_level,
+        "evidence": [
+            {
+                "evidence_id": item["id"],
+                "title": item["title"],
+                "status": item["status"],
+                "classification_level": item["classification_level"],
+                "original_file": item["original_file"],
+                "annotation_count": len(item["annotations"]),
+                "custody_event_count": item["custody_chain_integrity"]["event_count"],
+                "custody_chain_integrity_valid": item["custody_chain_integrity"]["valid"],
+                "validations": item["validations"],
+            }
+            for item in report["evidence"]
+        ],
+        "limitations": [
+            "I byte dei file originali non sono inclusi in questo pacchetto.",
+            "La verifica della catena controlla gli hash degli eventi registrati, non autenticità o veridicità.",
+            "Le annotazioni sono dichiarazioni attribuite agli attori, non fatti automaticamente verificati.",
+        ],
+    }
+    evidence_manifest_bytes = json.dumps(
+        evidence_manifest, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default
+    ).encode("utf-8")
     manifest = {
-        "package_version": "1.0",
+        "package_version": "1.1",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "investigation_id": str(investigation.id),
         "classification_level": investigation.classification_level,
@@ -214,7 +309,13 @@ def export_report(
                 "size_bytes": len(json_bytes),
                 "hash_algorithm": "sha256",
                 "sha256": sha256(json_bytes).hexdigest(),
-            }
+            },
+            {
+                "path": "evidence-manifest.json",
+                "size_bytes": len(evidence_manifest_bytes),
+                "hash_algorithm": "sha256",
+                "sha256": sha256(evidence_manifest_bytes).hexdigest(),
+            },
         ],
         "declassification_performed": False,
     }
@@ -225,6 +326,7 @@ def export_report(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("report.json", json_bytes)
+        archive.writestr("evidence-manifest.json", evidence_manifest_bytes)
         archive.writestr("manifest.json", manifest_bytes)
     buffer.seek(0)
 
