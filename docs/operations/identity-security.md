@@ -34,3 +34,12 @@ Il modello `UserRecoveryEvent` esiste come base di audit, ma non costituisce da 
 ## Stato e limiti
 
 Questa implementazione copre la modifica autenticata della password, non la registrazione pubblica, la verifica email, il recupero self-service, passkeys, OIDC, SAML o SCIM. La disponibilità dell'endpoint non rende MOSAIC pronto per l'esposizione pubblica: prima servono test end-to-end, provider di consegna, gestione chiavi/KMS e revisione indipendente.
+
+
+## Enrollment TOTP e primo accesso amministrativo
+
+Le route `/api/v1/auth/mfa/totp/status`, `/enroll` e `/verify` gestiscono la configurazione TOTP. Il segreto viene generato casualmente, cifrato AES-256-GCM con AAD legata a installazione/utente e restituito in chiaro una sola volta alla sessione autenticata; l'URI `otpauth://` viene mostrato solo nel flusso di enrollment. La verifica attiva il metodo solo dopo un codice valido e non riutilizzato; la sessione corrente viene marcata MFA-verificata.
+
+Gli Owner/Admin senza MFA ricevono al primo login una sessione limitata alle sole route di enrollment TOTP. Le dipendenze API bloccano le altre funzioni finché MFA non è attiva. Questo evita il deadlock del primo accesso senza concedere una sessione operativa non protetta. Gli errori di verifica vengono persistiti; dopo 8 tentativi falliti il metodo pending viene bloccato per 15 minuti. La limitazione è per record MFA e non sostituisce rate limiting a livello IP/WAF.
+
+La gestione di perdita del dispositivo, recovery codes, disattivazione MFA e reset amministrativo controllato non è ancora implementata. Non disabilitare manualmente MFA né cancellare le righe per recuperare un account senza una procedura approvata e auditata.
