@@ -35,9 +35,15 @@ def reconcile_installation(installation_id: UUID) -> dict[str, int]:
             worker=Worker(id=uuid4()),
         )
         offline = _mark_stale_workers_offline(
-            db, installation_id, now, service_actor
+            db, installation_id, now, service_actor,
+            audit_actor_type="service",
+            audit_source="worker-reconciler",
         )
-        recovered = _recover_stale_jobs(db, installation_id, now)
+        recovered = _recover_stale_jobs(
+            db, installation_id, now, service_actor,
+            audit_actor_type="service",
+            audit_source="worker-reconciler",
+        )
         return {
             "workers_marked_offline": offline,
             "jobs_recovered": recovered,
