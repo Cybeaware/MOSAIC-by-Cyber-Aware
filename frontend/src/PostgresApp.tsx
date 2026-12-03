@@ -1,0 +1,491 @@
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Activity, Archive, Bell, BookOpen, CheckCircle2, ChevronRight, CircleHelp,
+  Download, FileSearch, Fingerprint, FolderKanban, GitBranch, KeyRound,
+  LayoutDashboard, LogOut, Plus, RefreshCw, Search, ShieldCheck, Upload,
+  Users, X
+} from 'lucide-react'
+import './postgres.css'
+
+const API = import.meta.env.VITE_MOSAIC_API_URL || 'http://127.0.0.1:8000'
+const DEFAULT_INSTALLATION = import.meta.env.VITE_MOSAIC_INSTALLATION_ID || ''
+
+type User = { id: string; display_name: string; email?: string; mfa_verified: boolean }
+type Organization = { id: string; name: string; slug: string }
+type Investigation = {
+  id: string; organization_id: string; title: string; description: string
+  status: string; autonomy_mode: string; classification_level: string
+  version: number; created_at: string; role?: string
+}
+type EvidenceItem = {
+  id: string; title: string; description: string; status: string
+  classification_level: string; created_at: string; filename?: string
+  size_bytes?: number; sha256?: string
+}
+type EntityItem = {
+  id: string; entity_type: string; display_label: string
+  resolution_status: string; version: number
+}
+type RelationshipItem = {
+  id: string; source_entity_id: string; target_entity_id: string
+  relationship_type: string; confidence: number; verification_status: string
+}
+
+type ApiOptions = { method?: string; body?: BodyInit | null; headers?: Record<string, string> }
+
+function formatDate(value: string) {
+  return new Date(value).toLocaleString('it-IT')
+}
+
+function formatSize(bytes?: number) {
+  if (bytes === undefined) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+export default function PostgresApp() {
+  const [installationId, setInstallationId] = useState(DEFAULT_INSTALLATION)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [otp, setOtp] = useState('')
+  const [token, setToken] = useState('')
+  const [user, setUser] = useState<User | null>(null)
+  const [organizations, setOrganizations] = useState<Organization[]>([])
+  const [investigations, setInvestigations] = useState<Investigation[]>([])
+  const [selectedInvestigationId, setSelectedInvestigationId] = useState('')
+  const [evidence, setEvidence] = useState<EvidenceItem[]>([])
+  const [entities, setEntities] = useState<EntityItem[]>([])
+  const [relationships, setRelationships] = useState<RelationshipItem[]>([])
+  const [view, setView] = useState('Overview')
+  const [query, setQuery] = useState('')
+  const [modal, setModal] = useState(false)
+  const [newTitle, setNewTitle] = useState('')
+  const [newDescription, setNewDescription] = useState('')
+  const [newOrganization, setNewOrganization] = useState('')
+  const [autonomy, setAutonomy] = useState('manual')
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [evidenceNotes, setEvidenceNotes] = useState('')
+  const [entityType, setEntityType] = useState('person')
+  const [entityLabel, setEntityLabel] = useState('')
+  const [relationshipSource, setRelationshipSource] = useState('')
+  const [relationshipTarget, setRelationshipTarget] = useState('')
+  const [relationshipType, setRelationshipType] = useState('associated_with')
+  const [busy, setBusy] = useState(false)
+  const [apiOnline, setApiOnline] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const selectedInvestigation = useMemo(
+    () => investigations.find(item => item.id === selectedInvestigationId) || null,
+    [investigations, selectedInvestigationId]
+  )
+
+  const api = useCallback(async <T,>(path: string, options: ApiOptions = {}): Promise<T> => {
+    const headers: Record<string, string> = {
+      'X-MOSAIC-Installation-ID': installationId.trim(),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {})
+    }
+    const response = await fetch(API + path, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body
+    })
+    if (!response.ok) {
+      let detail = `Richiesta non riuscita (${response.status})`
+      try {
+        const payload = await response.json()
+        if (typeof payload.detail === 'string') detail = payload.detail
+      } catch { /* risposta non JSON */ }
+      if (response.status === 401 && token) {
+        setToken('')
+        setUser(null)
+      }
+      throw new Error(detail)
+    }
+    if (response.status === 204) return undefined as T
+    return response.json() as Promise<T>
+  }, [installationId, token])
+
+  const loadWorkspace = useCallback(async () => {
+    if (!token || !installationId.trim()) return
+    setBusy(true)
+    try {
+      const [profile, orgs, items] = await Promise.all([
+        api<User>('/api/v1/auth/me'),
+        api<Organization[]>('/api/v1/organizations'),
+        api<Investigation[]>('/api/v1/investigations')
+      ])
+      setUser(profile)
+      setOrganizations(orgs)
+      setInvestigations(items)
+      setSelectedInvestigationId(current => current || items[0]?.id || '')
+      setApiOnline(true)
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile caricare il workspace.')
+      setApiOnline(false)
+    } finally { setBusy(false) }
+  }, [api, installationId, token])
+
+  useEffect(() => {
+    if (token) void loadWorkspace()
+  }, [token, loadWorkspace])
+
+  const loadInvestigationData = useCallback(async (id: string) => {
+    if (!id || !token) {
+      setEvidence([])
+      setEntities([])
+      setRelationships([])
+      return
+    }
+    try {
+      const [proofs, graph] = await Promise.all([
+        api<EvidenceItem[]>(`/api/v1/investigations/${id}/evidence`),
+        api<{ entities: EntityItem[]; relationships: RelationshipItem[] }>(`/api/v1/investigations/${id}/graph`)
+      ])
+      setEvidence(proofs)
+      setEntities(graph.entities)
+      setRelationships(graph.relationships)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Errore nel caricamento dell’indagine.')
+    }
+  }, [api, token])
+
+  useEffect(() => {
+    if (selectedInvestigationId && token) void loadInvestigationData(selectedInvestigationId)
+  }, [selectedInvestigationId, token, loadInvestigationData])
+
+  async function login(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      if (!installationId.trim()) throw new Error('Inserisci l’ID installazione fornito durante il bootstrap.')
+      const response = await fetch(API + '/api/v1/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-MOSAIC-Installation-ID': installationId.trim()
+        },
+        body: JSON.stringify({ email, password, otp: otp.trim() || undefined })
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Accesso non riuscito.')
+      setToken(payload.access_token)
+      setUser(payload.user)
+      setPassword('')
+      setOtp('')
+      setNotice('Accesso effettuato. La sessione resta in memoria nel browser e termina quando esci o ricarichi la pagina.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Errore durante l’accesso.')
+    } finally { setBusy(false) }
+  }
+
+  async function logout() {
+    try { await api<void>('/api/v1/auth/logout', { method: 'POST' }) } catch { /* revoca server-side può già essere avvenuta */ }
+    setToken('')
+    setUser(null)
+    setOrganizations([])
+    setInvestigations([])
+    setEvidence([])
+    setEntities([])
+    setRelationships([])
+    setSelectedInvestigationId('')
+    setView('Overview')
+    setNotice('Sessione terminata.')
+  }
+
+  async function createInvestigation(event: FormEvent) {
+    event.preventDefault()
+    if (!newOrganization) {
+      setError('Seleziona un’organizzazione per creare l’indagine.')
+      return
+    }
+    setBusy(true)
+    try {
+      const created = await api<Investigation>('/api/v1/investigations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organization_id: newOrganization,
+          title: newTitle,
+          description: newDescription,
+          autonomy_mode: autonomy
+        })
+      })
+      setInvestigations(items => [created, ...items])
+      setSelectedInvestigationId(created.id)
+      setNewTitle('')
+      setNewDescription('')
+      setModal(false)
+      setNotice('Indagine creata e registrata.')
+      setView('Investigations')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione indagine non riuscita.')
+    } finally { setBusy(false) }
+  }
+
+  async function uploadEvidence(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !selectedFile) return
+    setBusy(true)
+    const form = new FormData()
+    form.append('file', selectedFile)
+    form.append('notes', evidenceNotes)
+    try {
+      await api('/api/v1/investigations/' + selectedInvestigationId + '/evidence', {
+        method: 'POST', body: form
+      })
+      setSelectedFile(null)
+      setEvidenceNotes('')
+      await loadInvestigationData(selectedInvestigationId)
+      setNotice('Reperto acquisito. SHA-256 e evento di custodia registrati.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Caricamento non riuscito.')
+    } finally { setBusy(false) }
+  }
+
+  async function verifyEvidence(id: string) {
+    setBusy(true)
+    try {
+      const result = await api<{ matches: boolean; status: string; note: string }>(
+        `/api/v1/evidence/${id}/verify`, { method: 'POST' }
+      )
+      await loadInvestigationData(selectedInvestigationId)
+      setNotice(result.matches
+        ? 'Hash corrispondente. Integrità dei byte confermata; non equivale ad autenticità della fonte.'
+        : 'ATTENZIONE: hash differente. Il reperto è stato marcato come non attendibile.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Verifica non riuscita.')
+    } finally { setBusy(false) }
+  }
+
+  async function downloadEvidence(item: EvidenceItem) {
+    try {
+      const response = await fetch(API + `/api/v1/evidence/${item.id}/download`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-MOSAIC-Installation-ID': installationId.trim()
+        }
+      })
+      if (!response.ok) throw new Error('Download non autorizzato o file non disponibile.')
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = item.filename || item.title || 'evidence.bin'
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Download non riuscito.')
+    }
+  }
+
+  async function createEntity(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId) return
+    try {
+      const created = await api<EntityItem>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entity_type: entityType, display_label: entityLabel })
+        }
+      )
+      setEntities(items => [...items, created])
+      setEntityLabel('')
+      setNotice('Entità creata nello stato “under review”.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione entità non riuscita.')
+    }
+  }
+
+  async function createRelationship(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId) return
+    try {
+      const created = await api<RelationshipItem>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/relationships`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            source_entity_id: relationshipSource,
+            target_entity_id: relationshipTarget,
+            relationship_type: relationshipType,
+            confidence: 0.5,
+            provenance_reference: 'manual-analyst-entry'
+          })
+        }
+      )
+      setRelationships(items => [...items, created])
+      setNotice('Relazione salvata come suggerita, non come fatto verificato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione relazione non riuscita.')
+    }
+  }
+
+  async function verifyRelationship(id: string) {
+    try {
+      const updated = await api<RelationshipItem>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/relationships/${id}/verify`,
+        { method: 'POST' }
+      )
+      setRelationships(items => items.map(item => item.id === id ? updated : item))
+      setNotice('Relazione confermata e registrata nell’attività investigativa.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Verifica relazione non riuscita.')
+    }
+  }
+
+  const filteredInvestigations = useMemo(() => investigations.filter(item =>
+    (item.title + ' ' + item.description).toLowerCase().includes(query.toLowerCase())
+  ), [investigations, query])
+
+  const activeCount = investigations.filter(item => item.status !== 'closed' && item.status !== 'archived').length
+
+  if (!token || !user) {
+    return (
+      <div className="pg-login-shell">
+        <div className="pg-login-card">
+          <div className="pg-brand"><div className="pg-brand-mark">M</div><div><strong>MOSAIC</strong><small>BY CYBER AWARE</small></div></div>
+          <div className="pg-eyebrow">INTELLIGENCE PLATFORM / ACCESSO</div>
+          <h1>Benvenuto in MOSAIC<span>.</span></h1>
+          <p className="pg-muted">Accedi al tuo ambiente investigativo protetto.</p>
+          {error && <div className="pg-alert error">{error}</div>}
+          {notice && <div className="pg-alert success">{notice}</div>}
+          <form onSubmit={login} className="pg-form">
+            <label>ID installazione</label>
+            <input value={installationId} onChange={event => setInstallationId(event.target.value)} placeholder="UUID installazione" required />
+            <label>Email</label>
+            <input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} placeholder="nome@azienda.it" required />
+            <label>Password</label>
+            <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
+            <label>Codice MFA TOTP <span className="pg-muted">(necessario per Owner/Admin)</span></label>
+            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
+            <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Accesso in corso…' : <><KeyRound size={16}/> Accedi</>}</button>
+          </form>
+          <div className="pg-login-foot"><ShieldCheck size={16}/> Sessioni revocabili · MFA · Controlli lato server</div>
+          <p className="pg-small">La sessione non viene salvata in localStorage. Ricaricando la pagina dovrai autenticarti di nuovo.</p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="pg-shell">
+      <aside className="pg-sidebar">
+        <div className="pg-brand"><div className="pg-brand-mark">M</div><div><strong>MOSAIC</strong><small>BY CYBER AWARE</small></div></div>
+        <div className="pg-workspace"><span className="pg-avatar">CA</span><div><b>Workspace</b><small>PostgreSQL environment</small></div></div>
+        <div className="pg-nav-group"><label>WORKSPACE</label>
+          {[
+            ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
+            ['Evidence vault', Archive], ['Knowledge graph', GitBranch]
+          ].map(([label, Icon]) => {
+            const IconComponent = Icon as typeof LayoutDashboard
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => setView(label as string)}>
+              <IconComponent size={17}/>{label as string}
+              {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
+            </button>
+          })}
+        </div>
+        <div className="pg-side-bottom">
+          <div className="pg-security"><ShieldCheck size={17}/><b>Security controls</b><p>Autorizzazioni verificate lato server. Dati classificati e auditati.</p></div>
+          <div className="pg-profile"><span className="pg-avatar">{user.display_name.slice(0, 2).toUpperCase()}</span><div><b>{user.display_name}</b><small>{user.mfa_verified ? 'MFA verificata' : 'Sessione autenticata'}</small></div></div>
+          <button className="pg-nav logout" onClick={logout}><LogOut size={16}/> Esci</button>
+        </div>
+      </aside>
+
+      <main className="pg-main">
+        <header className="pg-topbar">
+          <div>Workspace <ChevronRight size={13}/> <b>{view}</b></div>
+          <div className="pg-top-actions"><span className={apiOnline ? 'pg-online' : 'pg-offline'}><i/>{apiOnline ? 'PostgreSQL API' : 'API offline'}</span><button className="pg-icon-btn" onClick={() => void loadWorkspace()} title="Aggiorna"><RefreshCw size={16}/></button><button className="pg-icon-btn" title="Notifiche"><Bell size={16}/></button></div>
+        </header>
+
+        <div className="pg-content">
+          {error && <div className="pg-alert error"><X size={15}/>{error}<button onClick={() => setError('')}><X size={14}/></button></div>}
+          {notice && <div className="pg-alert success"><CheckCircle2 size={15}/>{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
+
+          {view === 'Overview' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">INVESTIGATION OPERATIONS</div><h1>Benvenuto, {user.display_name}<span>.</span></h1><p>Panoramica delle indagini e delle attività autorizzate.</p></div><button className="pg-primary compact" onClick={() => setModal(true)}><Plus size={16}/> Nuova indagine</button></section>
+            <div className="pg-stats">
+              <div><span><FolderKanban size={17}/></span><b>{investigations.length}</b><small>Indagini totali</small></div>
+              <div><span><Activity size={17}/></span><b>{activeCount}</b><small>Indagini attive</small></div>
+              <div><span><Fingerprint size={17}/></span><b>{evidence.length}</b><small>Reperti (indagine selezionata)</small></div>
+              <div><span><Users size={17}/></span><b>{organizations.length}</b><small>Organizzazioni</small></div>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Indagini recenti</h2><p>Elenco limitato alle risorse a cui hai accesso.</p></div><button className="pg-secondary" onClick={() => setView('Investigations')}>Apri tutte <ChevronRight size={14}/></button></div>
+              {investigations.length === 0 ? <div className="pg-empty"><FolderKanban size={25}/><b>Nessuna indagine</b><p>Crea la prima indagine in una delle tue organizzazioni.</p><button className="pg-primary compact" onClick={() => setModal(true)}><Plus size={15}/> Crea indagine</button></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>INDAGINE</th><th>STATO</th><th>RUOLO</th><th>CREATA</th></tr></thead><tbody>
+                  {investigations.slice(0, 6).map(item => <tr key={item.id} onClick={() => { setSelectedInvestigationId(item.id); setView('Investigations') }}><td><b>{item.title}</b><small>{item.description || 'Nessuna descrizione'}</small></td><td><span className="pg-status">{item.status}</span></td><td>{item.role || '—'}</td><td>{formatDate(item.created_at)}</td></tr>)}
+                </tbody></table></div>}
+            </section>
+          </>}
+
+          {view === 'Investigations' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">WORKSPACE / INVESTIGATIONS</div><h1>Indagini<span>.</span></h1><p>Ogni indagine possiede un proprietario e uno scope di accesso indipendente.</p></div><button className="pg-primary compact" onClick={() => setModal(true)}><Plus size={16}/> Nuova indagine</button></section>
+            <div className="pg-toolbar"><div className="pg-search"><Search size={16}/><input placeholder="Cerca indagine…" value={query} onChange={event => setQuery(event.target.value)}/></div><button className="pg-secondary" onClick={() => void loadWorkspace()}><RefreshCw size={14}/> Aggiorna</button></div>
+            <div className="pg-investigation-grid">
+              {filteredInvestigations.map(item => <button key={item.id} className={selectedInvestigationId === item.id ? 'pg-investigation-card selected' : 'pg-investigation-card'} onClick={() => setSelectedInvestigationId(item.id)}>
+                <div className="pg-card-top"><span><FolderKanban size={17}/></span><small>{item.role || 'Partecipante'}</small></div>
+                <h3>{item.title}</h3><p>{item.description || 'Nessuna descrizione disponibile.'}</p>
+                <div className="pg-card-foot"><span>{item.status}</span><span>{item.classification_level}</span><span>{item.autonomy_mode}</span></div>
+              </button>)}
+              {filteredInvestigations.length === 0 && <div className="pg-empty"><FolderKanban size={24}/><b>Nessun risultato</b><p>Non risultano indagini per questa ricerca.</p></div>}
+            </div>
+            {selectedInvestigation && <div className="pg-panel pg-selected"><div className="pg-panel-head"><div><h2>{selectedInvestigation.title}</h2><p>Dettaglio selezionato · {selectedInvestigation.id}</p></div><span className="pg-status">{selectedInvestigation.role}</span></div><div className="pg-details"><div><small>Classificazione</small><b>{selectedInvestigation.classification_level}</b></div><div><small>Autonomia</small><b>{selectedInvestigation.autonomy_mode}</b></div><div><small>Versione</small><b>{selectedInvestigation.version}</b></div></div><div className="pg-actions"><button className="pg-secondary" onClick={() => setView('Evidence vault')}><Archive size={14}/> Reperti</button><button className="pg-secondary" onClick={() => setView('Knowledge graph')}><GitBranch size={14}/> Knowledge graph</button></div></div>}
+          </>}
+
+          {view === 'Evidence vault' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">DIGITAL FORENSICS / EVIDENCE</div><h1>Evidence Vault<span>.</span></h1><p>Originali immutabili, acquisizioni distinte, hash e provenienza.</p></div><div className="pg-counter"><Fingerprint size={18}/><b>{evidence.length}</b><small>reperti nell’indagine</small></div></section>
+            <div className="pg-panel pg-upload-panel"><div className="pg-panel-head"><div><h2>Nuovo reperto</h2><p>Limite di sviluppo: 25 MB per file. Storage su filesystem locale.</p></div><span className="pg-status">SHA-256</span></div>
+              <form className="pg-upload-form" onSubmit={uploadEvidence}>
+                <label>Indagine<select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)} required><option value="">Seleziona un’indagine</option>{investigations.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}</select></label>
+                <label>File originale<input type="file" onChange={event => setSelectedFile(event.target.files?.[0] || null)} required/></label>
+                <label>Note analista<textarea rows={2} maxLength={5000} value={evidenceNotes} onChange={event => setEvidenceNotes(event.target.value)} placeholder="Provenienza, contesto e osservazioni…"/></label>
+                <button className="pg-primary compact" type="submit" disabled={busy || !selectedFile || !selectedInvestigationId}><Upload size={15}/> {busy ? 'Caricamento…' : 'Carica reperto'}</button>
+              </form>
+            </div>
+            <section className="pg-panel"><div className="pg-panel-head"><div><h2>Reperti archiviati</h2><p>{selectedInvestigation?.title || 'Seleziona un’indagine'}</p></div><button className="pg-secondary" onClick={() => void loadInvestigationData(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button></div>
+              {evidence.length === 0 ? <div className="pg-empty"><Archive size={25}/><b>Nessun reperto</b><p>Carica un file nell’indagine selezionata.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE</th><th>SHA-256</th><th>STATO</th><th>DIMENSIONE</th><th>AZIONI</th></tr></thead><tbody>
+                  {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <p className="pg-disclaimer">La corrispondenza SHA-256 prova l’integrità dei byte rispetto all’impronta registrata, non l’autenticità della fonte o la veridicità del contenuto.</p>
+          </>}
+
+          {view === 'Knowledge graph' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">ENTITY RESOLUTION / KNOWLEDGE GRAPH</div><h1>Knowledge Graph<span>.</span></h1><p>Entità e relazioni rimangono circoscritte alla singola indagine.</p></div><div className="pg-counter"><GitBranch size={18}/><b>{entities.length}</b><small>entità</small></div></section>
+            <div className="pg-toolbar"><label className="pg-select-label">Indagine<select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)}><option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="pg-secondary" onClick={() => void loadInvestigationData(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button></div>
+            <div className="pg-graph-grid">
+              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova entità</h2><p>Le nuove entità restano sotto revisione.</p></div><Users size={18}/></div><form className="pg-stack-form" onSubmit={createEntity}><label>Tipo<select value={entityType} onChange={event => setEntityType(event.target.value)}><option value="person">Persona</option><option value="organization">Organizzazione</option><option value="domain">Dominio</option><option value="ip_address">Indirizzo IP</option><option value="account">Account</option><option value="location">Luogo</option><option value="other">Altro</option></select></label><label>Etichetta<input required value={entityLabel} onChange={event => setEntityLabel(event.target.value)} placeholder="Nome o identificativo"/></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId}><Plus size={15}/> Crea entità</button></form></section>
+              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
+            </div>
+            <section className="pg-panel"><div className="pg-panel-head"><div><h2>Entità</h2><p>Gli identificativi e gli attributi sono collegati alla loro provenienza.</p></div><span className="pg-status">{entities.length} record</span></div>
+              {entities.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessuna entità</b><p>Aggiungi la prima entità all’indagine.</p></div> : <div className="pg-entity-grid">{entities.map(item => <div className="pg-entity" key={item.id}><span>{item.entity_type}</span><b>{item.display_label}</b><small>{item.resolution_status}</small></div>)}</div>}
+            </section>
+            <section className="pg-panel"><div className="pg-panel-head"><div><h2>Relazioni</h2><p>Una relazione è verificata solo dopo una revisione autorizzata.</p></div><span className="pg-status">{relationships.length} record</span></div>
+              {relationships.length === 0 ? <div className="pg-empty"><GitBranch size={24}/><b>Nessuna relazione</b><p>Le correlazioni automatiche non vengono promosse a fatti automaticamente.</p></div> : <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>RELAZIONE</th><th>CONFIDENZA</th><th>STATO</th><th>REVISIONE</th></tr></thead><tbody>{relationships.map(item => <tr key={item.id}><td><b>{entities.find(e => e.id === item.source_entity_id)?.display_label || 'Entità'} → {entities.find(e => e.id === item.target_entity_id)?.display_label || 'Entità'}</b><small>{item.relationship_type}</small></td><td>{Math.round(item.confidence * 100)}%</td><td><span className="pg-status">{item.verification_status}</span></td><td>{item.verification_status === 'suggested' ? <button className="pg-secondary" onClick={() => void verifyRelationship(item.id)}>Conferma</button> : '—'}</td></tr>)}</tbody></table></div>}
+            </section>
+          </>}
+          <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
+        </div>
+      </main>
+
+      {modal && <div className="pg-overlay" onMouseDown={() => setModal(false)}><form className="pg-modal" onSubmit={createInvestigation} onMouseDown={event => event.stopPropagation()}>
+        <div className="pg-modal-head"><div><span className="pg-eyebrow">WORKSPACE / INVESTIGATIONS</span><h2>Nuova indagine</h2></div><button type="button" className="pg-icon-btn" onClick={() => setModal(false)}><X size={17}/></button></div>
+        <label>Organizzazione<select required value={newOrganization} onChange={event => setNewOrganization(event.target.value)}><option value="">Seleziona organizzazione</option>{organizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Titolo<input required minLength={2} maxLength={180} value={newTitle} onChange={event => setNewTitle(event.target.value)} /></label>
+        <label>Descrizione<textarea rows={3} maxLength={10000} value={newDescription} onChange={event => setNewDescription(event.target.value)} /></label>
+        <label>Modalità di autonomia<select value={autonomy} onChange={event => setAutonomy(event.target.value)}><option value="manual">Manuale</option><option value="assisted">Assistita</option><option value="automatic">Automatica (soggetta a policy)</option></select></label>
+        <div className="pg-modal-actions"><button type="button" className="pg-secondary" onClick={() => setModal(false)}>Annulla</button><button className="pg-primary compact" type="submit" disabled={busy || !organizations.length}><Plus size={15}/> Crea indagine</button></div>
+      </form></div>}
+    </div>
+  )
+}
