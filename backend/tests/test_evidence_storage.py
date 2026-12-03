@@ -224,3 +224,29 @@ def test_storage_factory_disallows_unversioned_s3_outside_dev(monkeypatch):
 
     with pytest.raises(RuntimeError, match="non può essere disabilitato"):
         storage_module.create_evidence_storage()
+
+
+def test_s3_storage_rejects_null_version_id_and_attempts_cleanup(tmp_path):
+    class NullVersionS3(FakeS3):
+        def put_object(self, **kwargs):
+            super().put_object(**kwargs)
+            return {"VersionId": "null"}
+
+    client = NullVersionS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+    source = tmp_path / "untracked.bin"
+    source.write_bytes(b"must-not-become-an-unversioned-evidence")
+    with pytest.raises(RuntimeError, match="VersionId"):
+        storage.store_file(
+            source,
+            "installation/investigation/file.bin",
+            content_type="application/octet-stream",
+            sha256_hex=sha256(source.read_bytes()).hexdigest(),
+        )
+    assert source.exists() is True
+    assert any(call[0] == "delete_object" for call in client.calls)
