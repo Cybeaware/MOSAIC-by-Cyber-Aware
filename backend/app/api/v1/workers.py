@@ -187,6 +187,66 @@ def list_workers(
     ]
 
 
+class WorkerCredentialRotation(BaseModel):
+    credential_ttl_days: int = Field(default=90, ge=1, le=365)
+
+
+@router.post("/{worker_id}/credentials/rotate")
+def rotate_worker_credential(
+    worker_id: str,
+    payload: WorkerCredentialRotation,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Ruota la credenziale: revoca tutte le precedenti e mostra il nuovo token una volta."""
+    _require_manager(actor)
+    worker = db.scalar(
+        select(Worker).where(
+            Worker.id == worker_id,
+            Worker.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if worker is None:
+        raise HTTPException(status_code=404, detail="Worker non trovato.")
+    if worker.status in {"revoked", "quarantined"} or worker.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="Worker revocato o in quarantena: non è possibile ruotare la credenziale.")
+    now = datetime.now(timezone.utc)
+    credentials = db.scalars(
+        select(WorkerCredential).where(
+            WorkerCredential.worker_id == worker.id,
+            WorkerCredential.installation_id == actor.installation_id,
+            WorkerCredential.revoked_at.is_(None),
+        ).with_for_update()
+    ).all()
+    for credential in credentials:
+        credential.revoked_at = now
+    raw_token = create_session_token()
+    replacement = WorkerCredential(
+        id=uuid4(),
+        worker_id=worker.id,
+        installation_id=actor.installation_id,
+        token_hash=hash_session_token(raw_token),
+        created_at=now,
+        expires_at=now + timedelta(days=payload.credential_ttl_days),
+        revoked_at=None,
+    )
+    db.add(replacement)
+    _audit(db, actor, "worker.credential.rotated", str(worker.id), {
+        "revoked_credentials": len(credentials),
+        "credential_ttl_days": payload.credential_ttl_days,
+    })
+    db.commit()
+    return {
+        "worker_id": str(worker.id),
+        "revoked_credentials": len(credentials),
+        "credential": {
+            "token": raw_token,
+            "expires_at": replacement.expires_at,
+            "warning": "Il token è mostrato una sola volta. Aggiorna il secret manager del worker.",
+        },
+    }
+
+
 @router.post("/{worker_id}/revoke")
 def revoke_worker(
     worker_id: str,
