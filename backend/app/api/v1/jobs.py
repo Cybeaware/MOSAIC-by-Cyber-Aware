@@ -30,6 +30,8 @@ class JobCreate(BaseModel):
     module_key: str = Field(min_length=3, max_length=120)
     module_version: str = Field(min_length=1, max_length=80)
     input_parameters: dict = Field(default_factory=dict)
+    priority: int = Field(default=0, ge=0, le=100)
+    deadline_at: datetime | None = None
 
 
 def _now() -> datetime:
@@ -44,6 +46,8 @@ def _serialize(job: Job) -> dict:
         "status": job.status,
         "classification_level": job.classification_level,
         "attempt_count": job.attempt_count,
+        "priority": job.priority,
+        "deadline_at": job.deadline_at,
         "timeout_seconds": job.timeout_seconds,
         "created_at": job.created_at,
         "completed_at": job.completed_at,
@@ -133,6 +137,8 @@ def create_job(
             existing.investigation_id == investigation.id
             and existing.module_version_id == version.id
             and existing.input_parameters == payload.input_parameters
+            and existing.priority == payload.priority
+            and existing.deadline_at == payload.deadline_at
         ):
             return _serialize(existing)
         raise HTTPException(status_code=409, detail="Idempotency-Key già utilizzata con una richiesta differente.")
@@ -189,7 +195,7 @@ def create_job(
                 Job.idempotency_key == idempotency_key,
             )
         )
-        if existing and existing.investigation_id == investigation.id and existing.module_version_id == version.id and existing.input_parameters == payload.input_parameters:
+        if existing and existing.investigation_id == investigation.id and existing.module_version_id == version.id and existing.input_parameters == payload.input_parameters and existing.priority == payload.priority and existing.deadline_at == payload.deadline_at:
             return _serialize(existing)
         raise HTTPException(status_code=409, detail="Conflitto sulla chiave di idempotenza.")
     db.refresh(job)
