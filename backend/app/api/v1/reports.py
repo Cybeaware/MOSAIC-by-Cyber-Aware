@@ -246,3 +246,141 @@ def export_report(
             "X-Report-SHA256": sha256(json_bytes).hexdigest(),
         },
     )
+
+
+@router.post("/api/v1/investigations/{investigation_id}/report/export/{export_format}")
+def export_report_document(
+    investigation_id: str,
+    export_format: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Esporta il report in PDF o DOCX, mantenendo classificazione e audit."""
+    if export_format not in {"pdf", "docx"}:
+        raise HTTPException(status_code=415, detail="Formato supportato: pdf, docx.")
+    investigation, _ = _authorized_investigation(
+        db, actor, investigation_id, "report.export"
+    )
+    report = _build_report(db, actor, investigation_id)
+    title = report["investigation"]["title"]
+    sections = [
+        ("Reperti ed evidenze", report["evidence"]),
+        ("Entità", report["entities"]),
+        ("Relazioni", report["relationships"]),
+        ("Osservazioni", report["observations"]),
+        ("Attività", report["activity"]),
+    ]
+
+    buffer = io.BytesIO()
+    if export_format == "pdf":
+        from xml.sax.saxutils import escape as xml_escape
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import (
+            SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether,
+        )
+
+        styles = getSampleStyleSheet()
+        styles.add(ParagraphStyle(
+            name="MosaicCover", parent=styles["Title"], alignment=TA_CENTER,
+            fontSize=18, leading=22, spaceAfter=8 * mm,
+        ))
+        styles.add(ParagraphStyle(
+            name="MosaicSmall", parent=styles["BodyText"], fontSize=8, leading=11,
+        ))
+        story = [
+            Paragraph("MOSAIC Intelligence Platform", styles["MosaicCover"]),
+            Paragraph("REPORT INVESTIGATIVO", styles["Heading1"]),
+            Paragraph("CLASSIFICAZIONE: " + xml_escape(str(report["investigation"]["classification_level"]).upper()), styles["Heading2"]),
+            Paragraph(xml_escape(str(title)), styles["Heading1"]),
+            Paragraph("ID indagine: " + xml_escape(str(report["investigation"]["id"])), styles["BodyText"]),
+            Paragraph("Generato (UTC): " + xml_escape(report["generated_at"]), styles["BodyText"]),
+            Paragraph("Generato da: " + xml_escape(report["generated_by"]), styles["BodyText"]),
+            Spacer(1, 5 * mm),
+            Paragraph(xml_escape(str(report["investigation"].get("description") or "")), styles["BodyText"]),
+            Spacer(1, 5 * mm),
+        ]
+        for section_title, records in sections:
+            story.append(Paragraph(xml_escape(section_title), styles["Heading2"]))
+            if not records:
+                story.append(Paragraph("Nessun elemento registrato.", styles["BodyText"]))
+            for index, record in enumerate(records, 1):
+                story.append(Paragraph(f"{index}. " + xml_escape(str(record.get("title") or record.get("display_label") or record.get("relationship_type") or record.get("observation_kind") or record.get("action") or record.get("id"))), styles["Heading3"]))
+                for key, value in record.items():
+                    rendered = json.dumps(value, ensure_ascii=False, default=_json_default) if isinstance(value, (dict, list)) else str(value)
+                    story.append(Paragraph(
+                        f"<b>{xml_escape(str(key))}:</b> {xml_escape(rendered)}",
+                        styles["MosaicSmall"],
+                    ))
+                story.append(Spacer(1, 2 * mm))
+            story.append(Spacer(1, 3 * mm))
+
+        story.append(Paragraph("Limiti e avvertenze", styles["Heading2"]))
+        for limitation in report["limitations"]:
+            story.append(Paragraph("• " + xml_escape(limitation), styles["MosaicSmall"]))
+        doc = SimpleDocTemplate(
+            buffer, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+            topMargin=18 * mm, bottomMargin=18 * mm,
+            title=f"MOSAIC - {title}", author="MOSAIC Intelligence Platform",
+        )
+        doc.build(story)
+        media_type = "application/pdf"
+    else:
+        from docx import Document
+        from docx.shared import Pt
+
+        document = Document()
+        document.add_heading("MOSAIC Intelligence Platform", 0)
+        document.add_heading("Report investigativo", level=1)
+        document.add_heading(str(title), level=1)
+        document.add_paragraph(
+            f"CLASSIFICAZIONE: {report['investigation']['classification_level'].upper()}"
+        )
+        document.add_paragraph(f"ID indagine: {report['investigation']['id']}")
+        document.add_paragraph(f"Generato (UTC): {report['generated_at']}")
+        document.add_paragraph(f"Generato da: {report['generated_by']}")
+        document.add_paragraph(str(report["investigation"].get("description") or ""))
+        for section_title, records in sections:
+            document.add_heading(section_title, level=2)
+            if not records:
+                document.add_paragraph("Nessun elemento registrato.")
+            for index, record in enumerate(records, 1):
+                heading = (
+                    record.get("title") or record.get("display_label")
+                    or record.get("relationship_type") or record.get("observation_kind")
+                    or record.get("action") or record.get("id")
+                )
+                document.add_heading(f"{index}. {heading}", level=3)
+                for key, value in record.items():
+                    rendered = json.dumps(value, ensure_ascii=False, default=_json_default) if isinstance(value, (dict, list)) else str(value)
+                    paragraph = document.add_paragraph()
+                    paragraph.add_run(f"{key}: ").bold = True
+                    paragraph.add_run(rendered)
+                    for run in paragraph.runs:
+                        run.font.size = Pt(9)
+        document.add_heading("Limiti e avvertenze", level=2)
+        for limitation in report["limitations"]:
+            document.add_paragraph(limitation, style="List Bullet")
+        document.save(buffer)
+        media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    buffer.seek(0)
+    digest = sha256(buffer.getvalue()).hexdigest()
+    _activity(db, investigation, str(actor.user_id), "report.exported", {
+        "format": export_format,
+        "classification_level": investigation.classification_level,
+        "report_sha256": digest,
+    })
+    db.commit()
+    return StreamingResponse(
+        buffer,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="mosaic-report-{investigation.id}.{export_format}"',
+            "X-MOSAIC-Classification": investigation.classification_level,
+            "X-Report-SHA256": digest,
+        },
+    )
