@@ -239,6 +239,9 @@ def create_audit_checkpoint(
     lock_installation_audit_chain(db, actor.installation_id)
     try:
         private_key = load_signing_private_key()
+        verification_key = load_verification_public_key()
+        if public_key_value_base64url(private_key.public_key()) != public_key_value_base64url(verification_key):
+            raise RuntimeError("La chiave privata di firma e la chiave pubblica di verifica non corrispondono.")
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
