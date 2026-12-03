@@ -119,3 +119,16 @@ La CI provisiona il ruolo su PostgreSQL e verifica che due installazioni non pos
 - `POST /api/v1/investigations/{id}/report/export` — pacchetto ZIP con `report.json` e `manifest.json`, SHA-256 e classificazione; richiede `report.export`.
 
 Il report contiene metadati di evidenze, hash file originali, entità, relazioni, osservazioni e attività investigativa. In questa versione non incorpora i byte originali, non riduce la classificazione e dichiara i limiti dell'evidenza. PDF/DOCX e pacchetti completi con allegati sono ancora da implementare.
+
+
+## Collaborazione e gestione partecipanti
+
+- `GET /api/v1/investigations/{id}/participants` — elenco partecipanti visibile ai membri autorizzati.
+- `POST /api/v1/investigations/{id}/invitations` — crea invito per account esistente con email verificata e membership attiva nell'organizzazione; Owner/Admin con MFA.
+- `POST /api/v1/invitations/accept` — accetta invito con token monouso come identità destinataria.
+- `GET /api/v1/investigations/{id}/invitations` — elenco inviti per Owner/Admin.
+- `POST /api/v1/investigations/{id}/invitations/{invitation_id}/revoke` — revoca invito pendente.
+- `PATCH /api/v1/investigations/{id}/participants/{user_id}` — aggiornamento ruolo consentito, stato o scadenza. Owner non è modificabile con questo endpoint.
+- `POST /api/v1/investigations/{id}/transfer-ownership` — trasferimento atomico dell'Owner a un partecipante attivo; solo Owner e MFA.
+
+I token invito vengono mostrati una sola volta e non sono conservati in chiaro. In alpha non è previsto l'invio email automatico: l'operatore consegna il token tramite un canale sicuro. Il destinatario deve già esistere ed appartenere all'organizzazione dell'indagine. Durata/scadenza, promozione dell'ex Owner ad Admin e supporto cross-organizzazione restano PROPOSTA/APERTI: vedere [ADR-0007](../docs/adr/ADR-0007-investigation-invitations.md).
