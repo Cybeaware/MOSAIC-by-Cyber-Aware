@@ -627,6 +627,19 @@ export default function PostgresApp() {
   }, [view, selectedInvestigationId, token, loadClassification])
 
   useEffect(() => {
+    if (!classification) return
+    if (declassificationResourceType === 'investigation') {
+      setDeclassificationResourceId(classification.investigation.id)
+    } else {
+      setDeclassificationResourceId(current =>
+        classification.evidence.some(item => item.id === current)
+          ? current
+          : (classification.evidence[0]?.id || '')
+      )
+    }
+  }, [classification, declassificationResourceType])
+
+  useEffect(() => {
     if (view === 'Collaboration' && selectedInvestigationId && token) {
       void loadCollaboration(selectedInvestigationId)
     }
