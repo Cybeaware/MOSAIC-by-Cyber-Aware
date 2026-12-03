@@ -185,6 +185,20 @@ def security_audit_body(item) -> dict:
             "occurred_at": item.occurred_at.isoformat(),
             "previous_hash": item.previous_hash,
         }
+    if item.source == "api" and item.policy_version == "resource-access-1":
+        return {
+            "event_id": str(item.id),
+            "installation_id": str(item.installation_id),
+            "actor_type": item.actor_type,
+            "actor_reference": item.actor_reference,
+            "action": item.action,
+            "resource_type": item.resource_type,
+            "resource_id": str(item.resource_id),
+            "result": item.result,
+            "details": item.details,
+            "occurred_at": item.occurred_at.isoformat(),
+            "previous_hash": item.previous_hash,
+        }
     if item.source == "api" and item.policy_version == "worker-registry-1":
         return {
             "event_id": str(item.id),
