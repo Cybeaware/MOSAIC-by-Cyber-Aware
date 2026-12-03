@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.models import (
     CustodyEvent,
-    SecurityAuditEvent,
     Evidence,
     EvidenceAcquisition,
     EvidenceFile,
@@ -290,7 +289,7 @@ def list_evidence(
 ):
     from app.api.v1.investigations import _authorized_investigation
 
-    _authorized_investigation(db, actor, investigation_id, "evidence.read")
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "evidence.read")
     rows = db.scalars(
         select(Evidence).where(
             Evidence.investigation_id == investigation_id,
@@ -323,7 +322,7 @@ def list_evidence(
         )
     ).all()
     original_by_evidence = {item.evidence_id: item for item in files}
-    return [
+    response_rows = [
         {
             "id": str(item.id),
             "title": item.title,
@@ -338,6 +337,20 @@ def list_evidence(
         }
         for item in rows
     ]
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.list",
+        resource_type="investigation",
+        resource_id=investigation.id,
+        details={
+            "returned_count": len(response_rows),
+            "evidence_ids": [item["id"] for item in response_rows],
+        },
+    )
+    db.commit()
+    return response_rows
 
 
 @router.post("/api/v1/evidence/{evidence_id}/verify")
