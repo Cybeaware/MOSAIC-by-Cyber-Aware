@@ -128,6 +128,7 @@ class EvidenceFile(UUIDPrimaryKey, Base):
             name="valid_file_lineage",
         ),
         CheckConstraint("size_bytes >= 0 AND version >= 1", name="valid_file_size_version"),
+        CheckConstraint("storage_backend IN ('filesystem', 's3')", name="valid_storage_backend"),
         {"schema": "evidence"},
     )
 
