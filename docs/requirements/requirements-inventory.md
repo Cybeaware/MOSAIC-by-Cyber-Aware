@@ -191,3 +191,13 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La stessa riconciliazione viene eseguita durante heartbeat e richiesta di claim. Il monitor processa fino a 500 job scaduti per invocazione; la coda residua viene elaborata alle invocazioni successive.
 - La scadenza viene applicata soltanto ai job ancora in coda. I job già assegnati o in esecuzione non vengono interrotti automaticamente da questa logica; i timeout runtime restano un controllo separato.
 - Test unitari aggiunti per transizione terminale e audit. Esecuzione CI e integrazione PostgreSQL non ancora verificate.
+
+
+### Quote operative per organizzazione (2026-12-03)
+- Aggiunta tabella `operations.organization_quotas` con FK composita organizzazione/installazione, vincoli DB, indice e RLS ENABLE/FORCE.
+- API `GET/PUT /api/v1/organizations/{organization_id}/quotas`; modifica riservata a Owner/Admin con MFA e motivazione obbligatoria. Le modifiche producono evento nella catena Security Audit con resource_type `organization_quota` e valori precedenti/nuovi.
+- Quote attualmente implementate: massimo job in coda, massimo job simultanei e massimo job creati per giorno UTC. Valori predefiniti operativi provvisori: 100, 10 e 1.000. I valori sono configurabili per organizzazione; non rappresentano piani commerciali né sono requisiti approvati dalla specifica.
+- La creazione job blocca la riga organizzazione per serializzare i controlli, poi applica le quote coda/giornaliera. La chiave idempotente viene controllata prima del consumo quota.
+- Il claim worker blocca la riga organizzazione e non assegna job se il numero di job in stato assigned/running ha raggiunto la quota simultanea.
+- Le capacità CPU/RAM dei worker non sono state inserite in queste quote perché il modello corrente registra worker a livello installazione, non organizzazione. Il loro dimensionamento richiede una decisione architetturale distinta.
+- I test unitari/contrattuali sono stati aggiunti; migrazione PostgreSQL, concorrenza multi-worker e CI restano DA VERIFICARE. Le quote non costituiscono SLA.
