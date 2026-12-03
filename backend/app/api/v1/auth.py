@@ -11,7 +11,7 @@ import json
 import os
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import select
@@ -149,6 +149,7 @@ def _deliver_account_action(
 def register(
     payload: RegisterRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     """Crea un'identità pending; nessuna membership viene assegnata automaticamente."""
@@ -183,6 +184,8 @@ def register(
         UserEmail.normalized_email == normalized,
     ))
     if existing is not None:
+        # Allinea il costo Argon2 al percorso di creazione per ridurre timing-based enumeration.
+        verify_password(payload.password, dummy_password_hash())
         return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
 
     user = User(
@@ -217,7 +220,8 @@ def register(
     except IntegrityError:
         db.rollback()
         return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
-    _deliver_account_action(
+    background_tasks.add_task(
+        _deliver_account_action,
         recipient=normalized, display_name=user.display_name, token=raw_token,
         installation_id=installation_uuid, purpose="email_verification",
     )
@@ -277,6 +281,7 @@ def verify_email(
 def resend_verification(
     payload: ResendVerificationRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     installation_id = request.headers.get("X-MOSAIC-Installation-ID")
@@ -307,7 +312,8 @@ def resend_verification(
         raw_token = _new_email_action_token(db, pair[1], installation_uuid, "email_verification", now)
         db.flush()
         db.commit()
-        _deliver_account_action(
+        background_tasks.add_task(
+            _deliver_account_action,
             recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
             installation_id=installation_uuid, purpose="email_verification",
         )
@@ -318,6 +324,7 @@ def resend_verification(
 def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     installation_id = request.headers.get("X-MOSAIC-Installation-ID")
@@ -352,7 +359,8 @@ def forgot_password(
         raw_token = _new_email_action_token(db, pair[1], installation_uuid, "password_reset", now)
         db.flush()
         db.commit()
-        _deliver_account_action(
+        background_tasks.add_task(
+            _deliver_account_action,
             recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
             installation_id=installation_uuid, purpose="password_reset",
         )
