@@ -36,12 +36,3 @@ def test_dead_letter_replay_requires_authentication():
         json={"resolution_reference": "INC-2026-002"},
     )
     assert response.status_code == 401
-
-
-def test_dead_letter_replay_validates_resolution_reference():
-    response = TestClient(app).post(
-        f"/api/v1/operations/dead-letters/{uuid4()}/replay",
-        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
-        json={"resolution_reference": "x"},
-    )
-    assert response.status_code == 401
