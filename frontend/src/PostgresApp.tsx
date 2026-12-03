@@ -518,10 +518,10 @@ export default function PostgresApp() {
         <div className="pg-nav-group"><label>WORKSPACE</label>
           {[
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
-            ['Evidence vault', Archive], ['Knowledge graph', GitBranch]
+            ['Evidence vault', Archive], ['Knowledge graph', GitBranch], ['Modules & Jobs', Workflow]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => setView(label as string)}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers() }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -607,6 +607,66 @@ export default function PostgresApp() {
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Relazioni</h2><p>Una relazione è verificata solo dopo una revisione autorizzata.</p></div><span className="pg-status">{relationships.length} record</span></div>
               {relationships.length === 0 ? <div className="pg-empty"><GitBranch size={24}/><b>Nessuna relazione</b><p>Le correlazioni automatiche non vengono promosse a fatti automaticamente.</p></div> : <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>RELAZIONE</th><th>CONFIDENZA</th><th>STATO</th><th>REVISIONE</th></tr></thead><tbody>{relationships.map(item => <tr key={item.id}><td><b>{entities.find(e => e.id === item.source_entity_id)?.display_label || 'Entità'} → {entities.find(e => e.id === item.target_entity_id)?.display_label || 'Entità'}</b><small>{item.relationship_type}</small></td><td>{Math.round(item.confidence * 100)}%</td><td><span className="pg-status">{item.verification_status}</span></td><td>{item.verification_status === 'suggested' ? <button className="pg-secondary" onClick={() => void verifyRelationship(item.id)}>Conferma</button> : '—'}</td></tr>)}</tbody></table></div>}
             </section>
+          </>}
+          {view === 'Modules & Jobs' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">MODULE REGISTRY / JOB ORCHESTRATION</div><h1>Modules & Jobs<span>.</span></h1><p>Moduli versionati, job idempotenti e worker registrati per installazione.</p></div><div className="pg-counter"><Workflow size={18}/><b>{jobs.length}</b><small>job nell’indagine</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Indagine
+                <select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)}>
+                  <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>
+              <button className="pg-secondary" onClick={() => { void refreshJobs(); void loadWorkers() }}><RefreshCw size={14}/> Aggiorna</button>
+            </div>
+            <div className="pg-graph-grid">
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Catalogo moduli</h2><p>Moduli attivi e pubblicati per questa installazione.</p></div><Workflow size={18}/></div>
+                {modules.length === 0 ? <div className="pg-empty"><Workflow size={24}/><b>Nessun modulo pubblicato</b><p>Dal backend esegui il seed del modulo dimostrativo fixture.text_metrics.</p><code>python -m app.seed_demo_module</code></div> :
+                  <div className="pg-module-list">{modules.map(item => <div className="pg-module" key={item.version_id}><div><b>{item.display_name}</b><small>{item.module_key} · v{item.version} · {item.category}</small><p>{item.description}</p></div><span className="pg-status">{item.version_status}</span></div>)}</div>}
+              </section>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Esegui modulo dimostrativo</h2><p>Input locale di test; nessuna interrogazione esterna.</p></div><Cpu size={18}/></div>
+                <form className="pg-stack-form" onSubmit={createDemoJob}>
+                  <label>Modulo
+                    <select value={selectedModuleKey} onChange={event => setSelectedModuleKey(event.target.value)} required>
+                      {modules.map(item => <option key={item.version_id} value={item.module_key}>{item.module_key} · {item.version}</option>)}
+                    </select>
+                  </label>
+                  <label>Testo sintetico da elaborare
+                    <textarea rows={5} maxLength={50000} value={moduleText} onChange={event => setModuleText(event.target.value)} placeholder="Inserisci qui un testo di test non sensibile…"/>
+                  </label>
+                  <button className="pg-primary compact" type="submit" disabled={busy || !selectedInvestigationId || !modules.length || !moduleText.trim()}><Plus size={15}/> Crea job</button>
+                </form>
+              </section>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Job dell’indagine</h2><p>Lo stato viene aggiornato dal control plane e dai worker.</p></div><button className="pg-secondary" onClick={() => void refreshJobs()}><RefreshCw size={14}/> Aggiorna job</button></div>
+              {jobs.length === 0 ? <div className="pg-empty"><Workflow size={24}/><b>Nessun job</b><p>Seleziona un modulo e crea una richiesta di elaborazione locale.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>JOB</th><th>STATO</th><th>TENTATIVI</th><th>CREATO</th><th>RISULTATO</th><th>AZIONI</th></tr></thead><tbody>
+                  {jobs.map(item => <tr key={item.id}><td><b>{item.id.slice(0, 12)}</b><small>{item.investigation_id.slice(0, 12)}</small></td><td><span className="pg-status">{item.status}</span></td><td>{item.attempt_count}</td><td>{formatDate(item.created_at)}</td><td>{item.latest_attempt?.output_hash ? <code>{item.latest_attempt.output_hash.slice(0, 16)}…</code> : item.latest_attempt?.error_code || '—'}</td><td><div className="pg-row-actions"><button title="Dettaglio e risultato" onClick={() => void inspectJob(item.id)}><Search size={15}/></button>{['queued','assigned'].includes(item.status) && <button title="Annulla job" onClick={() => void cancelJob(item.id)}><X size={15}/></button>}</div></td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <div className="pg-graph-grid">
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Registra worker</h2><p>Richiede ruolo Owner/Admin e MFA verificata.</p></div><Cpu size={18}/></div>
+                <form className="pg-stack-form" onSubmit={registerWorker}>
+                  <label>Nome worker<input value={workerName} onChange={event => setWorkerName(event.target.value)} minLength={2} maxLength={160} required/></label>
+                  <p className="pg-small">Versione 1.0 · Regione local · Capability python3 · Classificazione massima Interno · 512 MB</p>
+                  <button className="pg-primary compact" type="submit" disabled={busy}><Plus size={15}/> Registra worker</button>
+                </form>
+                {workerToken && <div className="pg-worker-secret"><b>Credenziale mostrata una sola volta</b><small>Worker ID: {workerId}</small><textarea rows={3} readOnly value={workerToken}/><button className="pg-secondary" onClick={() => void copyWorkerToken()}><Copy size={14}/> Copia token</button></div>}
+              </section>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Worker registrati</h2><p>Heartbeat e stato comunicati dal worker agent.</p></div><Users size={18}/></div>
+                {workers.length === 0 ? <div className="pg-empty"><Cpu size={24}/><b>Nessun worker visibile</b><p>La gestione worker è riservata agli amministratori con MFA.</p></div> :
+                  <div className="pg-worker-list">{workers.map(item => <div className="pg-module" key={item.id}><div><b>{item.name}</b><small>{item.version} · {item.region} · {item.capacity_memory_mb} MB</small><p>{item.last_heartbeat_at ? 'Heartbeat: ' + formatDate(item.last_heartbeat_at) : 'In attesa del primo heartbeat'}</p></div><span className="pg-status">{item.status}</span></div>)}</div>}
+              </section>
+            </div>
+            <div className="pg-panel pg-worker-instructions">
+              <div className="pg-panel-head"><div><h2>Avvio worker locale</h2><p>Installa le dipendenze backend e usa la credenziale worker tramite variabili d’ambiente.</p></div></div>
+              <pre>{'cd backend\npython -m pip install -r requirements.txt\n# Imposta MOSAIC_WORKER_API_URL, MOSAIC_WORKER_INSTALLATION_ID e MOSAIC_WORKER_TOKEN\npython -m app.worker_agent'}</pre>
+              <p className="pg-disclaimer">Il worker attuale esegue solo fixture.text_metrics con input locali e sintetici. Non avvia scansioni, scraping o connessioni a fonti esterne.</p>
+            </div>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
         </div>
