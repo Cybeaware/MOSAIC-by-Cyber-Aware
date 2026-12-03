@@ -21,6 +21,8 @@ from app.models import (
     InvestigationTeam,
     Team,
     TeamMembership,
+    InvestigationOrganizationShare,
+    Organization,
 )
 from app.security.classification import parse_level
 from app.security.authorization import (
@@ -173,26 +175,65 @@ def _authorized_investigation(
             )
             .limit(1)
         )
-        if participant_role is None:
+    external_share_clearance = None
+    if participant_role is None:
+        # Condivisione organizzativa esplicita, limitata alla stessa installazione.
+        external_share = db.execute(
+            select(InvestigationOrganizationShare.role_code, Membership.clearance_level)
+            .join(
+                Membership,
+                (Membership.organization_id == InvestigationOrganizationShare.destination_organization_id)
+                & (Membership.installation_id == InvestigationOrganizationShare.installation_id)
+                & (Membership.identity_installation_id == InvestigationOrganizationShare.installation_id)
+                & (Membership.user_id == actor.user_id),
+            )
+            .join(
+                Organization,
+                (Organization.id == Membership.organization_id)
+                & (Organization.installation_id == Membership.installation_id),
+            )
+            .where(
+                InvestigationOrganizationShare.investigation_id == investigation.id,
+                InvestigationOrganizationShare.installation_id == actor.installation_id,
+                InvestigationOrganizationShare.status == "active",
+                (InvestigationOrganizationShare.expires_at.is_(None)) | (InvestigationOrganizationShare.expires_at > now),
+                Membership.status == "active",
+                (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+                Organization.status == "active",
+            )
+            .limit(1)
+        ).first()
+        if external_share is None:
             raise HTTPException(status_code=404, detail="Indagine non trovata.")
+        participant_role, external_share_clearance = external_share
 
     organization_membership = next(
         (item for item in actor.memberships if item.organization_id == investigation.organization_id),
         None,
     )
-    if organization_membership is None or organization_membership.status != "active":
-        raise HTTPException(status_code=404, detail="Indagine non trovata.")
-    if organization_membership.expires_at is not None and organization_membership.expires_at <= now:
+    if organization_membership is not None:
+        if organization_membership.status != "active" or (
+            organization_membership.expires_at is not None and organization_membership.expires_at <= now
+        ):
+            raise HTTPException(status_code=404, detail="Indagine non trovata.")
+        effective_clearance = organization_membership.clearance_level
+        principal_organization_ids = frozenset(m.organization_id for m in actor.memberships)
+    elif external_share_clearance is not None:
+        effective_clearance = external_share_clearance
+        principal_organization_ids = frozenset(
+            set(m.organization_id for m in actor.memberships) | {investigation.organization_id}
+        )
+    else:
         raise HTTPException(status_code=404, detail="Indagine non trovata.")
     participant = SimpleNamespace(role_code=participant_role)
     principal = Principal(
         user_id=actor.user_id,
         installation_id=actor.installation_id,
-        organization_ids=frozenset(m.organization_id for m in actor.memberships),
+        organization_ids=principal_organization_ids,
         investigation_roles=frozenset({participant.role_code}),
         active=True,
         mfa_verified=actor.mfa_verified,
-        clearance=organization_membership.clearance_level,
+        clearance=effective_clearance,
     )
     resource = ResourceContext(
         installation_id=investigation.installation_id,
