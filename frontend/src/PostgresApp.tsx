@@ -1,9 +1,9 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Activity, Archive, Bell, BookOpen, CheckCircle2, ChevronRight, CircleHelp,
-  Download, FileSearch, Fingerprint, FolderKanban, GitBranch, KeyRound,
+  Copy, Cpu, Download, FileSearch, Fingerprint, FolderKanban, GitBranch, KeyRound,
   LayoutDashboard, LogOut, Plus, RefreshCw, Search, ShieldCheck, Upload,
-  Users, X
+  Users, Workflow, X
 } from 'lucide-react'
 import './postgres.css'
 
@@ -30,7 +30,20 @@ type RelationshipItem = {
   id: string; source_entity_id: string; target_entity_id: string
   relationship_type: string; confidence: number; verification_status: string
 }
-
+type ModuleItem = {
+  id: string; module_key: string; display_name: string; category: string
+  description: string; version: string; version_id: string; version_status: string
+  timeout_seconds: number
+}
+type JobItem = {
+  id: string; investigation_id: string; status: string; attempt_count: number
+  timeout_seconds: number; created_at: string; completed_at?: string | null
+  latest_attempt?: { attempt_number: number; status: string; error_code?: string | null; output_hash?: string | null; output?: Record<string, unknown> | null }
+}
+type WorkerItem = {
+  id: string; name: string; version: string; region: string; status: string
+  last_heartbeat_at?: string | null; capacity_cpu: number; capacity_memory_mb: number
+}
 type ApiOptions = { method?: string; body?: BodyInit | null; headers?: Record<string, string> }
 
 function formatDate(value: string) {
@@ -57,6 +70,14 @@ export default function PostgresApp() {
   const [evidence, setEvidence] = useState<EvidenceItem[]>([])
   const [entities, setEntities] = useState<EntityItem[]>([])
   const [relationships, setRelationships] = useState<RelationshipItem[]>([])
+  const [modules, setModules] = useState<ModuleItem[]>([])
+  const [jobs, setJobs] = useState<JobItem[]>([])
+  const [workers, setWorkers] = useState<WorkerItem[]>([])
+  const [selectedModuleKey, setSelectedModuleKey] = useState('')
+  const [moduleText, setModuleText] = useState('')
+  const [workerName, setWorkerName] = useState('local-worker-1')
+  const [workerToken, setWorkerToken] = useState('')
+  const [workerId, setWorkerId] = useState('')
   const [view, setView] = useState('Overview')
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(false)
@@ -112,14 +133,17 @@ export default function PostgresApp() {
     if (!token || !installationId.trim()) return
     setBusy(true)
     try {
-      const [profile, orgs, items] = await Promise.all([
+      const [profile, orgs, items, moduleItems] = await Promise.all([
         api<User>('/api/v1/auth/me'),
         api<Organization[]>('/api/v1/organizations'),
-        api<Investigation[]>('/api/v1/investigations')
+        api<Investigation[]>('/api/v1/investigations'),
+        api<ModuleItem[]>('/api/v1/modules')
       ])
       setUser(profile)
       setOrganizations(orgs)
       setInvestigations(items)
+      setModules(moduleItems)
+      setSelectedModuleKey(current => current || moduleItems[0]?.module_key || '')
       setSelectedInvestigationId(current => current || items[0]?.id || '')
       setApiOnline(true)
       setError('')
@@ -141,13 +165,15 @@ export default function PostgresApp() {
       return
     }
     try {
-      const [proofs, graph] = await Promise.all([
+      const [proofs, graph, jobItems] = await Promise.all([
         api<EvidenceItem[]>(`/api/v1/investigations/${id}/evidence`),
-        api<{ entities: EntityItem[]; relationships: RelationshipItem[] }>(`/api/v1/investigations/${id}/graph`)
+        api<{ entities: EntityItem[]; relationships: RelationshipItem[] }>(`/api/v1/investigations/${id}/graph`),
+        api<JobItem[]>(`/api/v1/investigations/${id}/jobs`)
       ])
       setEvidence(proofs)
       setEntities(graph.entities)
       setRelationships(graph.relationships)
+      setJobs(jobItems)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Errore nel caricamento dell’indagine.')
     }
