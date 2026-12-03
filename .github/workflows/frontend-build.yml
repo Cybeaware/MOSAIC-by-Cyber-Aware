@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - "frontend/**"
+      - "docker-compose.yml"
+      - "README.md"
+      - ".env.compose.example"
       - ".github/workflows/frontend-build.yml"
   pull_request:
     paths:
@@ -37,3 +40,9 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+      - name: Build frontend container image
+        run: |
+          docker build --pull -t mosaic-web:ci \
+            --build-arg VITE_MOSAIC_API_MODE=postgresql \
+            --build-arg VITE_MOSAIC_API_URL=http://localhost:8000 \
+            ./frontend
