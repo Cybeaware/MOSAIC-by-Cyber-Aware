@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+
+import pytest
+from botocore.exceptions import ClientError
+
+from app.storage.evidence import (
+    FilesystemEvidenceStorage,
+    S3EvidenceStorage,
+)
+
+
+class FakeBody:
+    def __init__(self, value: bytes):
+        self.value = value
+        self.closed = False
+
+    def iter_chunks(self, chunk_size: int = 1024):
+        for offset in range(0, len(self.value), chunk_size):
+            yield self.value[offset:offset + chunk_size]
+
+    def close(self):
+        self.closed = True
+
+
+class FakeS3:
+    def __init__(self, versioning_status="Enabled"):
+        self.versioning_status = versioning_status
+        self.objects = {}
+        self.calls = []
+        self.version_counter = 0
+
+    def get_bucket_versioning(self, **kwargs):
+        self.calls.append(("get_bucket_versioning", kwargs))
+        return {"Status": self.versioning_status} if self.versioning_status else {}
+
+    def put_object(self, **kwargs):
+        self.calls.append(("put_object", {k: v for k, v in kwargs.items() if k != "Body"}))
+        self.version_counter += 1
+        version_id = f"version-{self.version_counter}"
+        body = kwargs["Body"].read()
+        self.objects[(kwargs["Key"], version_id)] = body
+        self.objects[(kwargs["Key"], None)] = body
+        return {"VersionId": version_id}
+
+    def head_object(self, **kwargs):
+        self.calls.append(("head_object", kwargs))
+        key = (kwargs["Key"], kwargs.get("VersionId"))
+        if key not in self.objects:
+            raise ClientError(
+                {"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                "HeadObject",
+            )
+        return {}
+
+    def get_object(self, **kwargs):
+        self.calls.append(("get_object", kwargs))
+        key = (kwargs["Key"], kwargs.get("VersionId"))
+        if key not in self.objects:
+            raise ClientError(
+                {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                "GetObject",
+            )
+        return {"Body": FakeBody(self.objects[key])}
+
+    def delete_object(self, **kwargs):
+        self.calls.append(("delete_object", kwargs))
+        key = (kwargs["Key"], kwargs.get("VersionId"))
+        self.objects.pop(key, None)
+
+
+def test_filesystem_storage_moves_atomically_and_reads_in_chunks(tmp_path):
+    source = tmp_path / "upload.tmp"
+    source.write_bytes(b"evidence-bytes-123")
+    storage = FilesystemEvidenceStorage(tmp_path / "evidence-store")
+
+    stored = storage.store_file(
+        source,
+        "installation/investigation/file.bin",
+        content_type="application/octet-stream",
+        sha256_hex=sha256(b"evidence-bytes-123").hexdigest(),
+    )
+
+    assert stored.version_id is None
+    assert source.exists() is False
+    assert storage.exists("installation/investigation/file.bin")
+    assert b"".join(storage.iter_chunks("installation/investigation/file.bin", chunk_bytes=4)) == b"evidence-bytes-123"
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["../secret.txt", "/absolute/key", "a//b", "a/./b", "a\\b"],
+)
+def test_storage_rejects_unsafe_object_keys(tmp_path, key):
+    storage = FilesystemEvidenceStorage(tmp_path / "evidence")
+    with pytest.raises(ValueError, match="Storage key"):
+        storage.exists(key)
+
+
+def test_s3_storage_requires_bucket_versioning_by_default():
+    client = FakeS3(versioning_status="Suspended")
+    with pytest.raises(RuntimeError, match="versioning Enabled"):
+        S3EvidenceStorage(
+            client,
+            bucket="mosaic-evidence",
+            server_side_encryption="AES256",
+        )
+
+
+def test_s3_storage_uses_version_id_sse_kms_and_returns_exact_version(tmp_path):
+    client = FakeS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="aws:kms",
+        kms_key_id="alias/mosaic-evidence",
+    )
+    source = tmp_path / "original.bin"
+    source.write_bytes(b"versioned-original")
+    content_hash = sha256(b"versioned-original").hexdigest()
+
+    stored = storage.store_file(
+        source,
+        "installation/investigation/file.bin",
+        content_type="application/octet-stream",
+        sha256_hex=content_hash,
+    )
+
+    assert stored.version_id == "version-1"
+    assert source.exists() is False
+    put = next(call[1] for call in client.calls if call[0] == "put_object")
+    assert put["ServerSideEncryption"] == "aws:kms"
+    assert put["SSEKMSKeyId"] == "alias/mosaic-evidence"
+    assert put["Metadata"] == {"sha256": content_hash}
+    assert storage.exists("installation/investigation/file.bin", stored.version_id)
+    body = b"".join(
+        storage.iter_chunks(
+            "installation/investigation/file.bin",
+            stored.version_id,
+            chunk_bytes=5,
+        )
+    )
+    assert body == b"versioned-original"
+
+    storage.delete("installation/investigation/file.bin", stored.version_id)
+    assert storage.exists("installation/investigation/file.bin", stored.version_id) is False
+
+
+def test_s3_storage_rejects_kms_configuration_without_key_id():
+    with pytest.raises(ValueError, match="KMS_KEY_ID"):
+        S3EvidenceStorage(
+            FakeS3(),
+            bucket="mosaic-evidence",
+            server_side_encryption="aws:kms",
+        )
+
+
+def test_s3_storage_can_be_explicitly_configured_without_bucket_versioning(tmp_path):
+    client = FakeS3(versioning_status="Suspended")
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=False,
+    )
+    source = tmp_path / "original.bin"
+    source.write_bytes(b"unversioned-dev")
+    stored = storage.store_file(
+        source,
+        "installation/investigation/file.bin",
+        content_type=None,
+        sha256_hex=sha256(b"unversioned-dev").hexdigest(),
+    )
+    assert stored.version_id == "version-1"
