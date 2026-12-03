@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.db
+node_modules/
+dist/
+.vite/
+.idea/
+.vscode/
+.DS_Store
+bin/
+obj/
