@@ -38,7 +38,6 @@ def test_session_token_is_opaque_and_only_digest_is_stored():
 
 
 def test_totp_secret_is_encrypted_and_recoverable():
-    key = "a0QxODJYMWU5YzFhM1Z5R2d4R3lKc2d5c1U4c1B0aHdVV2lXQ1VtYz0="
     # Genera una chiave Fernet valida indipendente dall'ambiente.
     from cryptography.fernet import Fernet
     key = Fernet.generate_key().decode("ascii")
@@ -52,7 +51,7 @@ def test_totp_verification_rejects_replayed_counter():
     secret = generate_totp_secret()
     now = datetime.now(timezone.utc)
     totp = pyotp.TOTP(secret)
-    code = totp.now()
+    code = totp.at(now)
     accepted_counter = verify_totp_once(secret, code, None, now=now)
     assert accepted_counter is not None
     assert verify_totp_once(secret, code, accepted_counter, now=now) is None
