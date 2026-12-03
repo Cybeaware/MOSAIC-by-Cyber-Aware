@@ -108,6 +108,7 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
             name="valid_job_classification",
         ),
         CheckConstraint("attempt_count >= 0", name="valid_job_attempt_count"),
+        CheckConstraint("priority BETWEEN 0 AND 100", name="valid_job_priority"),
         {"schema": "operations"},
     )
 
@@ -122,6 +123,8 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
     classification_level: Mapped[str] = mapped_column(String(24), nullable=False, default="internal")
     input_parameters: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -182,7 +185,11 @@ class OutboxEvent(UUIDPrimaryKey, Base):
             name="valid_outbox_schema_version",
         ),
         CheckConstraint(
-            "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}
+            "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}$'",
+            name="valid_outbox_payload_hash",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'published', 'dead_letter')",
             name="valid_outbox_status",
         ),
         CheckConstraint("attempt_count >= 0", name="valid_outbox_attempt_count"),
@@ -227,7 +234,9 @@ class InboxMessage(UUIDPrimaryKey, Base):
             name="valid_inbox_status",
         ),
         CheckConstraint(
-            "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}
+            "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}$'",
+            name="valid_inbox_payload_hash",
+        ),
         {"schema": "operations"},
     )
 
