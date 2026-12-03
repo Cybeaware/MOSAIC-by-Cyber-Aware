@@ -10,13 +10,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from jsonschema import ValidationError as JsonSchemaValidationError
 from app.modules.schema_validation import validate_payload
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
-from app.models import Job, ModuleDefinition, ModuleVersion
+from app.models import Job, ModuleDefinition, ModuleVersion, Organization, OrganizationQuota
 from app.security.classification import parse_level
 from app.operations.outbox import enqueue_event
 
@@ -150,7 +150,47 @@ def create_job(
             return _serialize(existing)
         raise HTTPException(status_code=409, detail="Idempotency-Key già utilizzata con una richiesta differente.")
 
+    # Serializza la verifica quote per organizzazione bloccando la riga padre.
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == investigation.organization_id,
+            Organization.installation_id == actor.installation_id,
+            Organization.status == "active",
+        ).with_for_update()
+    )
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organizzazione non trovata.")
+
+    quota = db.scalar(
+        select(OrganizationQuota).where(
+            OrganizationQuota.organization_id == investigation.organization_id,
+            OrganizationQuota.installation_id == actor.installation_id,
+        )
+    )
+    limits = {
+        "max_queued_jobs": quota.max_queued_jobs if quota else 100,
+        "max_jobs_per_day": quota.max_jobs_per_day if quota else 1000,
+    }
     now = _now()
+    queued_count = db.scalar(
+        select(func.count()).select_from(Job).where(
+            Job.organization_id == investigation.organization_id,
+            Job.installation_id == actor.installation_id,
+            Job.status == "queued",
+        )
+    ) or 0
+    daily_count = db.scalar(
+        select(func.count()).select_from(Job).where(
+            Job.organization_id == investigation.organization_id,
+            Job.installation_id == actor.installation_id,
+            Job.created_at >= now.replace(hour=0, minute=0, second=0, microsecond=0),
+        )
+    ) or 0
+    if queued_count >= limits["max_queued_jobs"]:
+        raise HTTPException(status_code=429, detail="Quota di job in coda dell'organizzazione raggiunta.")
+    if daily_count >= limits["max_jobs_per_day"]:
+        raise HTTPException(status_code=429, detail="Quota giornaliera di job dell'organizzazione raggiunta.")
+
     job = Job(
         id=uuid4(),
         investigation_id=investigation.id,
@@ -164,6 +204,8 @@ def create_job(
         classification_level=investigation.classification_level,
         input_parameters=payload.input_parameters,
         attempt_count=0,
+        priority=payload.priority,
+        deadline_at=payload.deadline_at,
         timeout_seconds=version.timeout_seconds,
         next_attempt_at=now,
         completed_at=None,
@@ -191,6 +233,8 @@ def create_job(
                 "module_key": definition.module_key,
                 "module_version": version.version,
                 "classification_level": job.classification_level,
+                "priority": job.priority,
+                "deadline_at": job.deadline_at.isoformat() if job.deadline_at else None,
             },
         )
         db.commit()
