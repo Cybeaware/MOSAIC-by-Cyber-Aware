@@ -22,3 +22,10 @@ def test_api_openapi_lists_authenticated_password_change_route():
     schema = app.openapi()
     operation = schema["paths"]["/api/v1/auth/change-password"]["post"]
     assert operation["responses"]["200"]
+
+
+def test_api_openapi_lists_totp_enrollment_routes():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/auth/mfa/totp/status" in paths
+    assert "/api/v1/auth/mfa/totp/enroll" in paths
+    assert "/api/v1/auth/mfa/totp/verify" in paths
