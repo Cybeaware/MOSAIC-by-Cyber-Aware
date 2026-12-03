@@ -35,3 +35,10 @@ def test_membership_rejects_cross_installation_scope():
     table = Base.metadata.tables["organizations.memberships"]
     checks = {str(constraint.sqltext) for constraint in table.constraints if hasattr(constraint, "sqltext")}
     assert "installation_id = identity_installation_id" in checks
+
+
+def test_uuid_and_timestamp_conventions_are_declared():
+    user = Base.metadata.tables["identity.users"]
+    assert str(user.c.id.type) == "UUID"
+    assert user.c.created_at.type.timezone is True
+    assert user.c.updated_at.type.timezone is True
