@@ -18,6 +18,7 @@ from app.models import (
     InvestigationParticipant,
     Membership,
 )
+from app.security.classification import parse_level
 from app.security.authorization import (
     PolicyDecision,
     Principal,
@@ -183,6 +184,9 @@ def list_investigations(
     db: Session = Depends(get_db),
 ):
     now = _now()
+    memberships = {item.organization_id: item for item in actor.memberships}
+    if not memberships:
+        return []
     rows = db.execute(
         select(Investigation, InvestigationParticipant.role_code)
         .join(
@@ -196,10 +200,24 @@ def list_investigations(
             InvestigationParticipant.status == "active",
             (InvestigationParticipant.expires_at.is_(None))
             | (InvestigationParticipant.expires_at > now),
+            Investigation.organization_id.in_(list(memberships.keys())),
         )
         .order_by(Investigation.updated_at.desc())
     ).all()
-    return [_serialize(item, role) for item, role in rows]
+    visible = []
+    for item, role in rows:
+        membership = memberships.get(item.organization_id)
+        if membership is None:
+            continue
+        try:
+            if parse_level(membership.clearance_level) < parse_level(item.classification_level):
+                continue
+        except ValueError:
+            # Una clearance/classificazione sconosciuta non deve mai ampliare la visibilità.
+            continue
+        visible.append(_serialize(item, role))
+    return visible
+
 
 
 @router.post("", status_code=201)
