@@ -1635,8 +1635,10 @@ export default function PostgresApp() {
             <input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} placeholder="nome@azienda.it" required />
             <label>Password</label>
             <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
-            <label>Codice MFA TOTP <span className="pg-muted">(necessario per Owner/Admin)</span></label>
+            <label>Codice MFA TOTP <span className="pg-muted">(se configurato)</span></label>
             <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
+            <label>Codice di recupero <span className="pg-muted">(in alternativa al TOTP)</span></label>
+            <input autoComplete="off" maxLength={64} value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} placeholder="Codice monouso" />
             <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Accesso in corso…' : <><KeyRound size={16}/> Accedi</>}</button>
           </form>
           <div className="pg-login-foot"><ShieldCheck size={16}/> Sessioni revocabili · MFA · Controlli lato server</div>
@@ -1687,8 +1689,8 @@ export default function PostgresApp() {
             <section className="pg-welcome"><div><div className="pg-eyebrow">IDENTITY / CREDENTIALS</div><h1>Sicurezza account<span>.</span></h1><p>Aggiorna la password e revoca le sessioni già aperte.</p></div></section>
             <section className="pg-panel" style={{ maxWidth: 620, marginBottom: 18 }}>
               <div className="pg-panel-head"><div><h2>Autenticazione a più fattori (TOTP)</h2><p>{totpConfigured ? 'MFA configurata e attiva.' : totpRequired ? 'Obbligatoria per il ruolo Owner/Admin: completa la configurazione prima di accedere alle funzioni operative.' : 'Aggiungi un secondo fattore per proteggere il tuo account.'}</p></div><Fingerprint size={19}/></div>
-              {totpConfigured ? <div className="pg-alert success"><CheckCircle2 size={16}/> MFA TOTP attiva per questo account.</div> : <>
-                {!totpSecret ? <button className="pg-primary compact" type="button" disabled={busy} onClick={() => void startTotpEnrollment()}><Fingerprint size={15}/> Configura MFA TOTP</button> : <>
+              {totpConfigured && !mfaRecoveryUsed ? <div className="pg-alert success"><CheckCircle2 size={16}/> MFA TOTP attiva per questo account.</div> : <>
+                {!totpSecret ? <button className="pg-primary compact" type="button" disabled={busy} onClick={() => void startTotpEnrollment()}><Fingerprint size={15}/> {mfaRecoveryUsed ? 'Sostituisci autenticatore' : 'Configura MFA TOTP'}</button> : <>
                   <p className="pg-disclaimer">Inserisci questo segreto nell'app di autenticazione. Viene mostrato una sola volta: conservalo in modo sicuro e non condividerlo.</p>
                   <label>Segreto TOTP</label><code className="pg-secret-value">{totpSecret}</code>
                   <label>URI per app compatibili</label><code className="pg-secret-value">{totpUri}</code>
@@ -1699,6 +1701,13 @@ export default function PostgresApp() {
                 </>}
               </>}
             </section>
+            {mfaRecoveryUsed && <div className="pg-alert error">Hai effettuato l'accesso con un codice di recupero. Prima di continuare devi configurare un nuovo autenticatore.</div>}
+            {recoveryCodes.length > 0 && <section className="pg-panel" style={{ maxWidth: 620, marginBottom: 18 }}>
+              <div className="pg-panel-head"><div><h2>Codici di recupero</h2><p>Salvali subito in un luogo sicuro e separato dal dispositivo. Ogni codice può essere usato una sola volta.</p></div><KeyRound size={19}/></div>
+              <div className="pg-recovery-grid">{recoveryCodes.map((code, index) => <code key={index}>{code}</code>)}</div>
+              <p className="pg-disclaimer">Questi codici vengono mostrati una sola volta. Se perdi questa schermata non sarà possibile recuperarli: dovrai rigenerarli tramite una nuova procedura MFA autenticata.</p>
+              <button className="pg-primary compact" type="button" onClick={() => { setRecoveryCodes([]); setView('Overview'); void loadWorkspace() }}>Ho salvato i codici</button>
+            </section>}
             <section className="pg-panel" style={{ maxWidth: 620 }}>
               <div className="pg-panel-head"><div><h2>Cambia password</h2><p>È richiesta la password attuale. Se MFA è attiva, serve una sessione verificata con MFA.</p></div><LockKeyhole size={19}/></div>
               <form className="pg-stack-form" onSubmit={changePassword}>
