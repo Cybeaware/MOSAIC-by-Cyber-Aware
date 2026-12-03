@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-import logging
 import secrets
 import hashlib
 import hmac
@@ -50,7 +49,6 @@ MAX_AUTH_ATTEMPTS = 8
 AUTH_WINDOW = timedelta(minutes=15)
 AUTH_BLOCK = timedelta(minutes=15)
 EMAIL_ACTION_TTL = timedelta(minutes=30)
-logger = logging.getLogger(__name__)
 
 
 class LoginRequest(BaseModel):
