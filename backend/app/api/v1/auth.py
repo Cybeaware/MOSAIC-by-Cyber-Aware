@@ -35,6 +35,7 @@ from app.models import (
 from app.security.mfa import decrypt_totp_secret, verify_totp_once
 from app.security.passwords import verify_password
 from app.security.tokens import create_session_token, hash_session_token
+from app.security.audit_chain import lock_installation_audit_chain
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
@@ -72,6 +73,7 @@ def _audit(
     occurred_at: datetime,
 ) -> None:
     """Scrive un evento audit append-only con hash collegato al precedente."""
+    lock_installation_audit_chain(db, installation_id)
     previous = db.scalar(
         select(SecurityAuditEvent)
         .where(SecurityAuditEvent.installation_id == installation_id)
