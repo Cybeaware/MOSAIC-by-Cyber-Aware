@@ -316,6 +316,7 @@ def update_team_member(
 ):
     _organization_admin(actor, organization_id)
     _team(db, actor, organization_id, team_id, lock=True)
+    team = _team(db, actor, organization_id, team_id, lock=True)
     member = db.scalar(
         select(TeamMembership).where(
             TeamMembership.team_id == team_id,
@@ -330,6 +331,8 @@ def update_team_member(
     changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=422, detail="Nessuna modifica indicata.")
+    if team.status != "active" and changes.get("status") == "active":
+        raise HTTPException(status_code=409, detail="Non puoi riattivare membri in un team archiviato.")
     if "expires_at" in changes and changes["expires_at"] is not None and changes["expires_at"] <= _now():
         raise HTTPException(status_code=422, detail="La scadenza deve essere futura.")
     for key, value in changes.items():
