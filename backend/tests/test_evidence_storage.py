@@ -212,3 +212,15 @@ def test_storage_factory_rejects_unknown_backend(monkeypatch):
     monkeypatch.setenv("MOSAIC_EVIDENCE_STORAGE_BACKEND", "ftp")
     with pytest.raises(RuntimeError, match="non supportato"):
         storage_module.create_evidence_storage()
+
+
+def test_storage_factory_disallows_unversioned_s3_outside_dev(monkeypatch):
+    from app.storage import evidence as storage_module
+
+    monkeypatch.setenv("MOSAIC_EVIDENCE_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("MOSAIC_S3_BUCKET", "mosaic-evidence")
+    monkeypatch.setenv("MOSAIC_S3_REQUIRE_VERSIONING", "false")
+    monkeypatch.setenv("MOSAIC_ENVIRONMENT", "production")
+
+    with pytest.raises(RuntimeError, match="non può essere disabilitato"):
+        storage_module.create_evidence_storage()
