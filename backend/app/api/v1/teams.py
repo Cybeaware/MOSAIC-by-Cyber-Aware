@@ -315,7 +315,6 @@ def update_team_member(
     db: Session = Depends(get_db),
 ):
     _organization_admin(actor, organization_id)
-    _team(db, actor, organization_id, team_id, lock=True)
     team = _team(db, actor, organization_id, team_id, lock=True)
     member = db.scalar(
         select(TeamMembership).where(
