@@ -76,3 +76,30 @@ Gli endpoint pubblici applicano rate limiting persistente per installazione, ind
 - Il link email contiene il token nel fragment URL (non viene inviato nella richiesta HTTP); il client lo rimuove dalla barra indirizzi subito dopo averlo letto. Evitare comunque analytics di terze parti sulla pagina di autenticazione.
 - Non è ancora implementata una verifica DNS del dominio mittente (SPF/DKIM/DMARC) né un provider API dedicato.
 - Le suite CI verificano schema, contratti, migrazioni e build, ma occorrono test end-to-end con SMTP sandbox per deliverability, link, rate limiting, concorrenza, riuso/scadenza token e revoca sessioni.
+
+
+## Inviti organizzativi via email e Outbox durevole
+
+La creazione di un invito organizzativo ora accoda l'evento `organization.invitation.email_requested` nella stessa transazione PostgreSQL dell'invito e dell'evento Security Audit. La risposta API restituisce solo `delivery_status=queued`: il bearer token non viene più restituito al chiamante.
+
+Il payload Outbox contiene solo gli identificativi e il token cifrato con AES-256-GCM. Il token in chiaro viene ricostruito esclusivamente dal dispatcher per la consegna SMTP. L'AAD vincola il ciphertext all'installazione e all'ID invito. Le chiavi sono configurate tramite:
+- `MOSAIC_EMAIL_OUTBOX_KEYRING`: JSON con mappa `key_id -> chiave AES-256 in base64url`
+- `MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID`: identificativo della chiave usata per nuove cifrature
+
+Conservare nel keyring anche le vecchie chiavi finché esistono eventi non consegnati che le utilizzano. Le chiavi vanno generate e custodite in un secret manager, mai committate nel repository. La rotazione consiste nell'aggiungere la nuova chiave, cambiare l'active ID e mantenere le chiavi precedenti per la decifratura storica. La rimozione di una chiave richiede prima la verifica che nessun evento pending/processing/dead-letter ne dipenda e una procedura controllata di requeue o annullamento.
+
+Il dispatcher dedicato è:
+```bash
+python -m app.operations.email_outbox_dispatcher --installation-id <UUID> --loop --interval-seconds 15 --batch-size 20
+```
+In Docker Compose è disponibile nel profilo `operations` come `email-outbox-dispatcher`. Usa il ruolo PostgreSQL runtime, RLS limitata a una sola installazione, claim con `FOR UPDATE SKIP LOCKED`, lease, retry esponenziale e Dead Letter dopo 12 tentativi. I messaggi non pertinenti non vengono acquisiti dal dispatcher email.
+
+Il worker controlla che l'invito sia ancora pendente e non scaduto prima di inviarlo. Se è stato revocato, accettato o è scaduto, marca l'evento come completato senza inviare il collegamento. Il destinatario viene riletto dall'identità verificata; l'indirizzo email non è copiato nel payload Outbox. Il frontend riceve il collegamento tramite fragment URL e precompila l'accettazione dopo il login con l'account destinatario.
+
+### Semantica e limiti
+
+- La consegna è **at-least-once**, non exactly-once: un crash dopo l'accettazione SMTP ma prima del commit Outbox può causare un'email duplicata. Il token rimane monouso e l'invito accettabile una sola volta.
+- Un evento in Dead Letter richiede monitoraggio e intervento operativo; non è garantita la consegna senza un processo di supervisione DLQ.
+- Il dispatcher è scoped a una installazione per processo. Per più installazioni, avviare un'istanza per ciascuna installazione autorizzata.
+- La configurazione SMTP e le chiavi AES devono essere fornite dal deployment. Nessun segreto reale è incluso.
+- I test automatici verificano cifratura/AAD, key rotation di lettura, link fragment e consegna SMTP simulata; la deliverability va collaudata con un provider sandbox/reale.
