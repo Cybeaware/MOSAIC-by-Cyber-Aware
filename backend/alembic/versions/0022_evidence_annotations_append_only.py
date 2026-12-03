@@ -29,17 +29,12 @@ def upgrade() -> None:
     op.execute("""
         ALTER TABLE evidence.evidence_annotations ENABLE ROW LEVEL SECURITY;
         ALTER TABLE evidence.evidence_annotations FORCE ROW LEVEL SECURITY;
-        CREATE POLICY rls_evidence_annotations_installation_scope
-        ON evidence.evidence_annotations
-        USING (installation_id = NULLIF(current_setting('mosaic.installation_id', true), '')::uuid)
-        WITH CHECK (installation_id = NULLIF(current_setting('mosaic.installation_id', true), '')::uuid);
     """)
 
 
 def downgrade() -> None:
     op.execute("""
-        DROP POLICY IF EXISTS rls_evidence_annotations_installation_scope
-        ON evidence.evidence_annotations;
+        -- La policy RLS è già creata dalla migrazione 0004 e non appartiene a questa revisione.
         DROP TRIGGER IF EXISTS trg_evidence_annotations_append_only
         ON evidence.evidence_annotations;
         DROP FUNCTION IF EXISTS evidence.reject_annotation_mutation();
