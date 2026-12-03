@@ -180,7 +180,7 @@ def _checkpoint_json(item: AuditCheckpoint) -> dict:
         "merkle_root": item.merkle_root,
         "previous_checkpoint_hash": item.previous_checkpoint_hash,
         "checkpoint_hash": item.checkpoint_hash,
-        "signature_base64url": base64.urlsafe_b64encode(item.signature).decode("ascii").rstrip("="),
+        "signature_base64url": base64.urlsafe_b64encode(item.signature).decode("ascii").rstrip("="),\n        "signing_key_id": item.signing_key_id,
         "status": item.status,
         "created_at": item.created_at,
     }
