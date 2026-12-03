@@ -150,3 +150,11 @@
 @media (max-width: 560px) {
   .pg-recovery-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+.pg-auth-links{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:15px}
+.pg-auth-links button,.pg-secondary{border:1px solid #303a50;background:#151d2d;color:#aeb8cc;border-radius:7px;padding:10px;font-size:10px;cursor:pointer}
+.pg-auth-links button:last-child{grid-column:1/-1}
+.pg-auth-links button:hover,.pg-secondary:hover{border-color:#8776ed;color:#d9d2ff}
+.pg-auth-links button:disabled{opacity:.5;cursor:not-allowed}
+.pg-form .pg-secondary{width:100%;margin-top:4px}
