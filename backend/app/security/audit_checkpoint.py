@@ -14,6 +14,7 @@ from typing import Iterable, Any
 from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -48,7 +49,10 @@ def load_verification_public_key() -> Ed25519PublicKey:
 
 
 def public_key_base64url(private_key: Ed25519PrivateKey) -> str:
-    raw = private_key.public_key().public_bytes_raw()
+    raw = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
