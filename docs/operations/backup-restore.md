@@ -82,7 +82,43 @@ Le policy retention, i legal hold e il deletion registry MOSAIC sono attualmente
 - non esiste ancora un processo automatico che riapplichi le cancellazioni pendenti dopo il restore;
 - non dichiarare completata una cancellazione fisica solo perché esiste una voce nel registry.
 
-Prima di rendere nuovamente accessibile un restore, confrontare il deletion registry con le richieste di cancellazione esterne/indipendenti e i legal hold; bloccare la riapertura finché le decisioni non sono state riconciliate. La progettazione di un registro cancellazioni indipendente dal DB e di un processo idempotente post-restore è un'attività ancora da completare.
+Prima di rendere nuovamente accessibile un restore, confrontare il deletion registry con le richieste di cancellazione esterne/indipendenti e i legal hold. È stato aggiunto un gate read-only che confronta il database ripristinato con un export JSON custodito fuori dal backup:
+
+```bash
+python -m app.operations.post_restore_gate \
+  --installation-id "<installation-uuid>" \
+  --external-registry "<path-to-protected-registry-export.json>"
+```
+
+Formato minimo dell'export indipendente:
+
+```json
+{
+  "format": "mosaic-deletion-registry-export-v1",
+  "installation_id": "123e4567-e89b-42d3-a456-426614174000",
+  "exported_at": "2026-12-03T12:00:00+00:00",
+  "entries": [
+    {
+      "id": "123e4567-e89b-42d3-a456-426614174001",
+      "target_type": "evidence",
+      "target_id": "123e4567-e89b-42d3-a456-426614174002",
+      "scope_id": null,
+      "status": "pending"
+    }
+  ],
+  "active_legal_holds": [
+    {
+      "id": "123e4567-e89b-42d3-a456-426614174003",
+      "scope_type": "resource",
+      "scope_id": "123e4567-e89b-42d3-a456-426614174002"
+    }
+  ]
+}
+```
+
+Il gate verifica che lo snapshot appartenga alla stessa installazione, confronta ID/stato/identità delle richieste e presenza dei legal hold attivi, e segnala record mancanti o divergenze. Exit code `2` indica blocco/errore; exit code `3` indica nessuna divergenza rilevata ma revisione umana ancora necessaria. Non esiste un esito che autorizzi automaticamente il cutover.
+
+Lo snapshot deve essere prodotto da un sistema indipendente, allineato temporalmente al backup e conservato in un archivio autenticato e protetto da modifiche. Il comando non verifica firme, non cancella dati e non modifica il database. Non sostituisce un registro esterno già operativo: la sua generazione, firma, custodia e riconciliazione con le richieste legali restano responsabilità da implementare e validare.
 
 ## 7. Evidenze da conservare
 
