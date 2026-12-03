@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 
@@ -55,10 +55,19 @@ def _audit(db: Session, actor: CurrentActor, action: str, resource_type: str,
 class RetentionPolicyInput(BaseModel):
     scope_type: str = Field(pattern=r"^(installation|organization|investigation)$")
     scope_id: UUID | None = None
-    data_category: str
+    data_category: str = Field(pattern=r"^(evidence_original|evidence_derivative|investigation_activity|audit_event|operational_log|report_export|temporary_file|backup)$")
     retention_days: int | None = Field(default=None, ge=1, le=36500)
     enabled: bool = True
     reason: str = Field(min_length=8, max_length=2000)
+
+    @field_validator("scope_id")
+    @classmethod
+    def installation_scope_has_no_id(cls, value, info):
+        if info.data.get("scope_type") == "installation" and value is not None:
+            raise ValueError("Lo scope installation non richiede scope_id.")
+        if info.data.get("scope_type") != "installation" and value is None:
+            raise ValueError("scope_id obbligatorio per questo livello.")
+        return value
 
 
 class LegalHoldInput(BaseModel):
@@ -68,11 +77,18 @@ class LegalHoldInput(BaseModel):
 
 
 class DeletionRegistryInput(BaseModel):
-    target_type: str
+    target_type: str = Field(pattern=r"^(evidence|file|report|investigation|temporary_object)$")
     target_id: UUID
     scope_id: UUID | None = None
     due_at: datetime
     reason: str = Field(min_length=8, max_length=2000)
+
+    @field_validator("due_at")
+    @classmethod
+    def due_at_must_be_timezone_aware(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("due_at deve includere il fuso orario.")
+        return value
 
 
 def _validate_scope(db: Session, actor: CurrentActor, scope_type: str, scope_id: UUID | None):
