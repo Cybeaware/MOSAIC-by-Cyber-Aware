@@ -19,17 +19,11 @@ Il server:
 
 La risposta conferma il numero di sessioni revocate e segnala che è necessario autenticarsi di nuovo. Il token corrente diventa inutilizzabile subito dopo il commit.
 
-## Recupero account: non ancora abilitato
+## Recupero account
 
-Il recupero password tramite email non deve essere esposto finché non sono disponibili:
-- un provider email configurato e verificato;
-- token casuali monouso con scadenza, digest persistito e invalidazione atomica;
-- risposte pubbliche uniformi che non rivelino se un indirizzo è registrato;
-- limiti di frequenza per indirizzo, IP e installazione;
-- revoca di tutte le sessioni e audit della procedura;
-- test d'integrazione per riuso, scadenza, concorrenza, enumerazione e invio.
+Sono disponibili registrazione, verifica email e recupero password tramite SMTP STARTTLS, descritti nella sezione dedicata in fondo a questo documento. Il provider deve essere configurato dal deployment owner: senza credenziali SMTP e URL pubblico HTTPS, le route che richiedono invio email falliscono in modo fail-closed con HTTP 503. Non esiste un endpoint di debug e i token non vengono mai restituiti al chiamante API o scritti nei log.
 
-Il modello `UserRecoveryEvent` esiste come base di audit, ma non costituisce da solo un flusso di recupero. Non restituire mai token di recupero al chiamante API, non registrarli nei log e non usare un endpoint di debug per simulare l'invio. Fino all'integrazione del provider, gli account senza accesso devono essere recuperati tramite una procedura amministrativa locale, documentata e con doppio controllo prima di ambienti sensibili.
+La perdita simultanea dell'autenticatore MFA e di tutti i codici di recupero resta soggetta a una procedura break-glass amministrativa non ancora implementata.
 
 ## Stato e limiti
 
@@ -42,7 +36,7 @@ Le route `/api/v1/auth/mfa/totp/status`, `/enroll` e `/verify` gestiscono la con
 
 Gli Owner/Admin senza MFA ricevono al primo login una sessione limitata alle sole route di enrollment TOTP. Le dipendenze API bloccano le altre funzioni finché MFA non è attiva. Questo evita il deadlock del primo accesso senza concedere una sessione operativa non protetta. Gli errori di verifica vengono persistiti; dopo 8 tentativi falliti il metodo pending viene bloccato per 15 minuti. La limitazione è per record MFA e non sostituisce rate limiting a livello IP/WAF.
 
-La gestione di perdita del dispositivo, recovery codes, disattivazione MFA e reset amministrativo controllato non è ancora implementata. Non disabilitare manualmente MFA né cancellare le righe per recuperare un account senza una procedura approvata e auditata.
+La sostituzione del dispositivo tramite codici di recupero monouso è implementata. La disattivazione MFA e il reset amministrativo break-glass non sono ancora implementati. Non disabilitare manualmente MFA né cancellare le righe per recuperare un account senza una procedura approvata e auditata.
 
 
 ## Codici di recupero MFA
