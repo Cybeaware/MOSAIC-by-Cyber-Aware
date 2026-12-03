@@ -1,0 +1,120 @@
+from datetime import datetime, timezone
+
+from app.security.storage_reconciliation import compare_object_inventory
+from app.storage.evidence import (
+    EvidenceObjectVersion,
+    FilesystemEvidenceStorage,
+    S3EvidenceStorage,
+)
+
+
+def test_inventory_diff_reports_missing_orphaned_and_delete_markers():
+    moment = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    expected = {
+        ("installation-a/case-1/original.bin", "v1"),
+        ("installation-a/case-1/missing.bin", "v2"),
+    }
+    observed = [
+        EvidenceObjectVersion(
+            key="installation-a/case-1/original.bin",
+            version_id="v1",
+            size_bytes=100,
+            last_modified=moment,
+        ),
+        EvidenceObjectVersion(
+            key="installation-a/case-1/orphan.bin",
+            version_id="v9",
+            size_bytes=50,
+            last_modified=moment,
+        ),
+        EvidenceObjectVersion(
+            key="installation-a/case-1/original.bin",
+            version_id="delete-marker-1",
+            size_bytes=0,
+            last_modified=moment,
+            is_delete_marker=True,
+        ),
+    ]
+
+    result = compare_object_inventory(expected, observed)
+
+    assert result["expected_count"] == 2
+    assert result["observed_version_count"] == 2
+    assert result["missing"] == [{
+        "key": "installation-a/case-1/missing.bin",
+        "version_id": "v2",
+    }]
+    assert result["orphaned"] == [{
+        "key": "installation-a/case-1/orphan.bin",
+        "version_id": "v9",
+        "size_bytes": 50,
+        "last_modified": moment.isoformat(),
+    }]
+    assert len(result["delete_markers"]) == 1
+
+
+def test_filesystem_inventory_is_scoped_to_requested_installation(tmp_path):
+    root = tmp_path / "evidence"
+    storage = FilesystemEvidenceStorage(root)
+    (root / "installation-a" / "case-1").mkdir(parents=True)
+    (root / "installation-a" / "case-1" / "file.bin").write_bytes(b"one")
+    (root / "installation-b").mkdir(parents=True)
+    (root / "installation-b" / "other.bin").write_bytes(b"two")
+
+    result = list(storage.iter_object_versions("installation-a/"))
+
+    assert len(result) == 1
+    assert result[0].key == "installation-a/case-1/file.bin"
+    assert result[0].version_id is None
+    assert result[0].size_bytes == 3
+
+
+class PaginatedVersionS3:
+    def get_bucket_versioning(self, **kwargs):
+        return {"Status": "Enabled"}
+
+    def list_object_versions(self, **kwargs):
+        if "KeyMarker" not in kwargs:
+            return {
+                "Versions": [{
+                    "Key": "installation-a/case-1/file-a.bin",
+                    "VersionId": "v-a",
+                    "Size": 10,
+                    "LastModified": datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc),
+                }],
+                "DeleteMarkers": [{
+                    "Key": "installation-a/case-1/file-deleted.bin",
+                    "VersionId": "dm-1",
+                    "LastModified": datetime(2026, 12, 3, 10, 1, tzinfo=timezone.utc),
+                }],
+                "IsTruncated": True,
+                "NextKeyMarker": "installation-a/case-1/file-b.bin",
+                "NextVersionIdMarker": "v-b",
+            }
+        return {
+            "Versions": [{
+                "Key": "installation-a/case-1/file-b.bin",
+                "VersionId": "v-b",
+                "Size": 20,
+                "LastModified": datetime(2026, 12, 3, 10, 2, tzinfo=timezone.utc),
+            }],
+            "DeleteMarkers": [],
+            "IsTruncated": False,
+        }
+
+
+def test_s3_inventory_reads_all_version_pages_and_delete_markers():
+    storage = S3EvidenceStorage(
+        PaginatedVersionS3(),
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+    )
+
+    result = list(storage.iter_object_versions("installation-a/"))
+
+    assert [(item.key, item.version_id) for item in result] == [
+        ("installation-a/case-1/file-a.bin", "v-a"),
+        ("installation-a/case-1/file-deleted.bin", "dm-1"),
+        ("installation-a/case-1/file-b.bin", "v-b"),
+    ]
+    assert [item.is_delete_marker for item in result] == [False, True, False]
