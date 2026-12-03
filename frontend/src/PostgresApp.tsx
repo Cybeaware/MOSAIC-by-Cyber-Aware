@@ -1726,7 +1726,7 @@ export default function PostgresApp() {
               <label>Password</label>
               <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
               <label>Codice MFA TOTP <span className="pg-muted">(se configurato)</span></label>
-              <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\\D/g, '').slice(0, 6))} placeholder="000000" />
+              <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
               <label>Codice di recupero <span className="pg-muted">(in alternativa al TOTP)</span></label>
               <input autoComplete="off" maxLength={64} value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} placeholder="Codice monouso" />
               <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Accesso in corso…' : <><KeyRound size={16}/> Accedi</>}</button>
