@@ -237,3 +237,44 @@ def test_outbox_lifecycle_and_inbox_deduplication():
         assert failed_result.retried == 1
         db.refresh(failed_event)
         assert failed_event.status == "pending"
+
+
+@pytest.mark.skipif(
+    not os.environ.get("MOSAIC_DATABASE_URL"),
+    reason="Richiede PostgreSQL migrato.",
+)
+def test_outbox_claim_can_be_scoped_to_specific_event_types():
+    installation_id = uuid4()
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.execute(
+            text("SELECT set_config('mosaic.installation_id', :scope, false)"),
+            {"scope": str(installation_id)},
+        )
+        db.add(Installation(
+            id=installation_id,
+            name="Outbox event filter test",
+            deployment_profile="self_hosted",
+            status="active",
+        ))
+        db.flush()
+        wanted = enqueue_event(
+            db, installation_id=installation_id,
+            event_type="organization.invitation.email_requested",
+            aggregate_type="organization_invitation", aggregate_id=uuid4(),
+            payload={"synthetic": True}, event_key=f"email-filter-{uuid4()}", available_at=now,
+        )
+        enqueue_event(
+            db, installation_id=installation_id,
+            event_type="unrelated.event",
+            aggregate_type="test", aggregate_id=uuid4(),
+            payload={"synthetic": True}, event_key=f"unrelated-filter-{uuid4()}", available_at=now,
+        )
+        db.commit()
+        claimed = claim_outbox_batch(
+            db, installation_id=installation_id, dispatcher_id="email-filter-test",
+            batch_size=10, now=now,
+            event_types={"organization.invitation.email_requested"},
+        )
+        assert [row.id for row in claimed] == [wanted.id]
+        db.rollback()
