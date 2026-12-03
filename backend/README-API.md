@@ -34,6 +34,14 @@ Il bootstrap crea installazione, organizzazione, Owner, email verificata dall'op
 - `POST /api/v1/auth/logout` — revoca sessione corrente
 - `POST /api/v1/auth/logout-all` — revoca tutte le sessioni attive
 - `GET /api/v1/organizations` — organizzazioni dell'utente
+- `GET /api/v1/investigations` — indagini a cui l'utente partecipa
+- `POST /api/v1/investigations` — crea un'indagine nell'organizzazione autorizzata
+- `GET /api/v1/investigations/{id}` e `PATCH /api/v1/investigations/{id}` — lettura e modifica autorizzate
+- `POST /api/v1/investigations/{id}/close` — chiusura
+- `POST /api/v1/investigations/{id}/evidence` — caricamento file originale e creazione acquisizione/custody event
+- `GET /api/v1/investigations/{id}/evidence` — elenco evidenze autorizzato
+- `POST /api/v1/evidence/{id}/verify` — ricalcolo hash e registrazione validazione
+- `GET /api/v1/evidence/{id}/download` — download autorizzato dell'originale
 
 Ogni richiesta, incluso login, deve includere `X-MOSAIC-Installation-ID`. Gli endpoint protetti usano `Authorization: Bearer <token>`. Il token in chiaro viene restituito una sola volta; nel database è conservato soltanto SHA-256 del token.
 
