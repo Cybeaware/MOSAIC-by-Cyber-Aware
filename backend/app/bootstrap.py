@@ -49,8 +49,8 @@ def main() -> None:
     password_hash = hash_password(password)
 
     encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
-    if not encoded_key:
-        raise SystemExit("Configurare MOSAIC_MFA_ENCRYPTION_KEY tramite secret manager.")
+    if not encoded_key and not os.environ.get("MOSAIC_MFA_KEYRING", "").strip():
+        raise SystemExit("Configurare MOSAIC_MFA_ENCRYPTION_KEY legacy oppure MOSAIC_MFA_KEYRING tramite secret manager.")
     totp_secret = generate_totp_secret()
     bootstrap_clearance = os.environ.get("MOSAIC_BOOTSTRAP_OWNER_CLEARANCE", "internal").strip().lower()
     try:
