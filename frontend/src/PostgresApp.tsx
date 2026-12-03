@@ -851,6 +851,22 @@ export default function PostgresApp() {
     }
   }
 
+  async function archiveTeam() {
+    if (!selectedOrganizationId || !selectedTeamId) return
+    try {
+      await api(`/api/v1/organizations/${selectedOrganizationId}/teams/${selectedTeamId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'archived', reason: 'Archiviazione team da console amministrativa' })
+      })
+      setTeamMembers([])
+      await loadTeams(selectedOrganizationId)
+      setNotice('Team archiviato. Le membership attive sono state sospese.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Archiviazione team non riuscita.')
+    }
+  }
+
   async function addTeamMember(event: FormEvent) {
     event.preventDefault()
     if (!selectedOrganizationId || !selectedTeamId || !teamMemberUserId) return
@@ -1743,6 +1759,7 @@ export default function PostgresApp() {
               <div className="pg-toolbar">
                 <label className="pg-select-label">Team<select value={selectedTeamId} onChange={event=>setSelectedTeamId(event.target.value)}><option value="">Seleziona team</option>{teams.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
               </div>
+              {selectedTeamId && teams.find(item=>item.id===selectedTeamId)?.status==='active' && <div className="pg-checkpoint-actions"><button type="button" className="pg-secondary" onClick={()=>void archiveTeam()}>Archivia team selezionato</button></div>}
               <form className="pg-stack-form" onSubmit={addTeamMember}>
                 <label>Membro organizzazione<select required value={teamMemberUserId} onChange={event=>setTeamMemberUserId(event.target.value)}><option value="">Seleziona membro attivo</option>{organizationMembers.filter(item=>item.status==='active').map(item=><option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code}</option>)}</select></label>
                 <label>Ruolo nel team<select value={teamMemberRole} onChange={event=>setTeamMemberRole(event.target.value)}><option value="member">Membro</option><option value="lead">Responsabile</option></select></label>
