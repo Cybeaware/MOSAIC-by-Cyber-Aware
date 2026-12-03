@@ -19,3 +19,10 @@ def test_participant_scope_contains_installation_and_identity_installation():
     assert "identity_installation_id" in table.c
     assert "organization_id" in table.c
     assert "user_id" in table.c
+
+
+def test_database_limits_active_investigation_owner():
+    from sqlalchemy import Index
+    table = Base.metadata.tables["investigations.investigation_participants"]
+    indexes = [item for item in table.indexes if isinstance(item, Index)]
+    assert any(index.name == "uq_investigation_single_active_owner" and index.unique for index in indexes)
