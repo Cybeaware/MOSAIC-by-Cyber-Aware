@@ -7,7 +7,9 @@ MOSAIC is a dark-themed investigation workspace for organizing cases, evidence a
 ## MVP features
 - Dark responsive dashboard
 - Create and track investigations
-- Add evidence records with SHA-256 integrity hashes
+- Upload evidence files (maximum 25 MB per file) to local storage
+- Calculate SHA-256 automatically and verify stored-file integrity
+- Download stored evidence files
 - REST API built with FastAPI
 - SQLite for local development
 - Docker Compose quick start
