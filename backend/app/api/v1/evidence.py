@@ -56,6 +56,12 @@ def _custody_event(
     event_type: str,
     details: dict,
 ) -> None:
+    # Serializza gli eventi della stessa evidenza prima di calcolare l'hash chain.
+    db.scalar(
+        select(Evidence)
+        .where(Evidence.id == evidence.id)
+        .with_for_update()
+    )
     previous = db.scalar(
         select(CustodyEvent)
         .where(
