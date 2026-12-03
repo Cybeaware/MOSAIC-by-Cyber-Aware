@@ -1,6 +1,14 @@
 """Importa i modelli per rendere completa la metadata Alembic."""
 from app.models.auth_attempt import AuthAttemptBucket
 from app.models.identity import User, UserEmail
+from app.models.evidence import (
+    CustodyEvent,
+    Evidence,
+    EvidenceAcquisition,
+    EvidenceAnnotation,
+    EvidenceFile,
+    EvidenceValidation,
+)
 from app.models.investigations import Investigation, InvestigationParticipant
 from app.models.identity_security import (
     ExternalIdentityLink,
@@ -25,4 +33,10 @@ __all__ = [
     "Membership",
     "Investigation",
     "InvestigationParticipant",
+    "Evidence",
+    "EvidenceAcquisition",
+    "EvidenceFile",
+    "CustodyEvent",
+    "EvidenceAnnotation",
+    "EvidenceValidation",
 ]
