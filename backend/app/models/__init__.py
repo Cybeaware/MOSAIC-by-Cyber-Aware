@@ -36,7 +36,7 @@ from app.models.identity_security import (
 )
 from app.models.modules import ModuleDefinition, ModuleVersion
 from app.models.operations import (
-    DeadLetterEvent, InboxMessage, Job, JobAttempt, OutboxEvent, Worker, WorkerCredential,
+    DeadLetterEvent, InboxMessage, Job, JobAttempt, OrganizationQuota, OutboxEvent, Worker, WorkerCredential,
 )
 from app.models.organizations import Installation, Membership, Organization
 from app.models.invitations import InvestigationInvitation
@@ -84,6 +84,7 @@ __all__ = [
     "OutboxEvent",
     "InboxMessage",
     "DeadLetterEvent",
+    "OrganizationQuota",
     "ModuleDefinition",
     "ModuleVersion",
     "InvestigationInvitation",
