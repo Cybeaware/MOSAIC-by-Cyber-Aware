@@ -9,7 +9,7 @@ ENV VITE_MOSAIC_API_MODE=${VITE_MOSAIC_API_MODE} \
     VITE_MOSAIC_INSTALLATION_ID=${VITE_MOSAIC_INSTALLATION_ID}
 
 COPY package*.json ./
-RUN npm ci
+RUN npm install
 COPY . .
 RUN npm run build
 
