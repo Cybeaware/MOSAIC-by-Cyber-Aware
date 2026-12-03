@@ -185,6 +185,9 @@ export default function PostgresApp() {
   const [evidence, setEvidence] = useState<EvidenceItem[]>([])
   const [provenanceEvidenceId, setProvenanceEvidenceId] = useState('')
   const [evidenceProvenance, setEvidenceProvenance] = useState<Record<string, unknown> | null>(null)
+  const [evidenceAnnotations, setEvidenceAnnotations] = useState<Array<{id:string;annotation_type:string;content:string;actor_reference:string;created_at:string}>>([])
+  const [annotationType, setAnnotationType] = useState('fact')
+  const [annotationContent, setAnnotationContent] = useState('')
   const [entities, setEntities] = useState<EntityItem[]>([])
   const [relationships, setRelationships] = useState<RelationshipItem[]>([])
   const [modules, setModules] = useState<ModuleItem[]>([])
@@ -449,8 +452,34 @@ export default function PostgresApp() {
       const result = await api<Record<string, unknown>>(`/api/v1/evidence/${id}/provenance`)
       setEvidenceProvenance(result)
       setProvenanceEvidenceId(id)
+      await loadEvidenceAnnotations(id)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossibile leggere la provenienza del reperto.')
+    }
+  }
+
+  async function loadEvidenceAnnotations(id: string) {
+    const rows = await api<Array<{id:string;annotation_type:string;content:string;actor_reference:string;created_at:string}>>(
+      `/api/v1/evidence/${id}/annotations`
+    )
+    setEvidenceAnnotations(rows)
+  }
+
+  async function createEvidenceAnnotation(event: FormEvent) {
+    event.preventDefault()
+    if (!provenanceEvidenceId || !annotationContent.trim()) return
+    try {
+      await api(`/api/v1/evidence/${provenanceEvidenceId}/annotations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ annotation_type: annotationType, content: annotationContent })
+      })
+      setAnnotationContent('')
+      await loadEvidenceAnnotations(provenanceEvidenceId)
+      await inspectEvidenceProvenance(provenanceEvidenceId)
+      setNotice('Annotazione aggiunta alla cronologia forense. Le annotazioni precedenti non vengono sovrascritte.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile aggiungere l’annotazione.')
     }
   }
 
@@ -1517,7 +1546,15 @@ export default function PostgresApp() {
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE</th><th>STORAGE</th><th>SHA-256</th><th>STATO</th><th>DIMENSIONE</th><th>AZIONI</th></tr></thead><tbody>
                   {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><span className="pg-status">{item.storage_backend === 's3' ? 'S3' : 'FILESYSTEM'}</span></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void inspectEvidenceProvenance(item.id)} title="Provenienza e catena di custodia"><Fingerprint size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
                 </tbody></table></div>}
-              {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null)}}>Chiudi</button></div><pre>{JSON.stringify(evidenceProvenance, null, 2)}</pre></div>}
+              {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null);setEvidenceAnnotations([]);setAnnotationContent('')}}>Chiudi</button></div><pre>{JSON.stringify(evidenceProvenance, null, 2)}</pre>
+                <div className="pg-annotation-area"><h3>Annotazioni forensi</h3><p>Separa fatti osservati, interpretazioni e opinioni. Le annotazioni sono append-only: per correggere un testo aggiungi una nuova annotazione esplicativa.</p>
+                  <form className="pg-stack-form" onSubmit={createEvidenceAnnotation}>
+                    <label>Tipo<select value={annotationType} onChange={event=>setAnnotationType(event.target.value)}><option value="fact">Fatto osservato</option><option value="interpretation">Interpretazione</option><option value="opinion">Opinione</option></select></label>
+                    <label>Contenuto<textarea rows={3} maxLength={12000} value={annotationContent} onChange={event=>setAnnotationContent(event.target.value)} placeholder="Descrivi l'osservazione o l'interpretazione, indicando il contesto…"/></label>
+                    <button className="pg-primary compact" type="submit" disabled={!annotationContent.trim()}>Aggiungi annotazione</button>
+                  </form>
+                  {evidenceAnnotations.length===0 ? <p className="pg-muted">Nessuna annotazione registrata.</p> : <div className="pg-annotation-list">{evidenceAnnotations.map(note=><article key={note.id}><div><b>{note.annotation_type==='fact'?'Fatto':note.annotation_type==='interpretation'?'Interpretazione':'Opinione'}</b><small>{note.actor_reference} · {formatDate(note.created_at)}</small></div><p>{note.content}</p></article>)}</div>}
+                </div></div>}
             </section>
             <p className="pg-disclaimer">La corrispondenza SHA-256 prova l’integrità dei byte rispetto all’impronta registrata, non l’autenticità della fonte o la veridicità del contenuto.</p>
           </>}
