@@ -73,49 +73,61 @@ def enqueue_event(
         raise ValueError("event_key deve contenere da 1 a 200 caratteri.")
 
     payload_hash = canonical_payload_hash(payload)
+    now = _now()
+    event_id = new_uuid7()
+    statement = (
+        insert(OutboxEvent)
+        .values(
+            id=event_id,
+            installation_id=installation_id,
+            event_key=stable_key,
+            event_type=event_type,
+            schema_version=schema_version,
+            aggregate_type=aggregate_type,
+            aggregate_id=aggregate_id,
+            payload=payload,
+            payload_hash=payload_hash,
+            status="pending",
+            attempt_count=0,
+            created_at=now,
+            available_at=available_at or now,
+            locked_at=None,
+            locked_by=None,
+            lease_token=None,
+            published_at=None,
+            last_error=None,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["installation_id", "event_key"]
+        )
+        .returning(OutboxEvent.id)
+    )
+    inserted_id = db.execute(statement).scalar_one_or_none()
+    if inserted_id is not None:
+        event = db.get(OutboxEvent, inserted_id)
+        if event is None:
+            raise RuntimeError("Outbox insert succeeded but the event cannot be reloaded.")
+        return event
+
+    # ON CONFLICT serializza anche l'assenza del record; dopo il conflitto si
+    # rilegge l'evento committato e si verifica che il payload sia identico.
     existing = db.scalar(
         select(OutboxEvent).where(
             OutboxEvent.installation_id == installation_id,
             OutboxEvent.event_key == stable_key,
         ).with_for_update()
     )
-    if existing is not None:
-        if (
-            existing.event_type == event_type
-            and existing.aggregate_type == aggregate_type
-            and existing.aggregate_id == aggregate_id
-            and existing.schema_version == schema_version
-            and existing.payload_hash == payload_hash
-        ):
-            return existing
-        raise OutboxIdempotencyConflict(
-            "event_key già utilizzata con un evento o payload differente."
-        )
-
-    now = _now()
-    event = OutboxEvent(
-        id=new_uuid7(),
-        installation_id=installation_id,
-        event_key=stable_key,
-        event_type=event_type,
-        schema_version=schema_version,
-        aggregate_type=aggregate_type,
-        aggregate_id=aggregate_id,
-        payload=payload,
-        payload_hash=payload_hash,
-        status="pending",
-        attempt_count=0,
-        created_at=now,
-        available_at=available_at or now,
-        locked_at=None,
-        locked_by=None,
-        lease_token=None,
-        published_at=None,
-        last_error=None,
+    if existing is not None and (
+        existing.event_type == event_type
+        and existing.aggregate_type == aggregate_type
+        and existing.aggregate_id == aggregate_id
+        and existing.schema_version == schema_version
+        and existing.payload_hash == payload_hash
+    ):
+        return existing
+    raise OutboxIdempotencyConflict(
+        "event_key già utilizzata con un evento o payload differente."
     )
-    db.add(event)
-    db.flush()
-    return event
 
 
 def claim_outbox_batch(
