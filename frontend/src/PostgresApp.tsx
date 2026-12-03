@@ -151,6 +151,7 @@ export default function PostgresApp() {
   const [totpCode, setTotpCode] = useState('')
   const [totpConfigured, setTotpConfigured] = useState(false)
   const [totpRequired, setTotpRequired] = useState(false)
+  const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
   const [otp, setOtp] = useState('')
   const [token, setToken] = useState('')
   const [user, setUser] = useState<User | null>(null)
@@ -317,8 +318,8 @@ export default function PostgresApp() {
   }, [api, installationId, token])
 
   useEffect(() => {
-    if (token) void loadWorkspace()
-  }, [token, loadWorkspace])
+    if (token && !mfaEnrollmentRequired) void loadWorkspace()
+  }, [token, mfaEnrollmentRequired, loadWorkspace])
 
   const loadInvestigationData = useCallback(async (id: string) => {
     if (!id || !token) {
@@ -365,6 +366,7 @@ export default function PostgresApp() {
       if (!response.ok) throw new Error(payload.detail || 'Accesso non riuscito.')
       setToken(payload.access_token)
       setUser(payload.user)
+      setMfaEnrollmentRequired(Boolean(payload.mfa_enrollment_required))
       if (payload.mfa_enrollment_required) { setView('Account Security'); setTotpRequired(true) }
       setPassword('')
       setOtp('')
@@ -418,6 +420,7 @@ export default function PostgresApp() {
       await api('/api/v1/auth/mfa/totp/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: totpCode }) })
       setTotpConfigured(true); setTotpSecret(''); setTotpUri(''); setTotpCode('')
       setUser(current => current ? { ...current, mfa_verified: true } : current)
+      setMfaEnrollmentRequired(false)
       setView('Overview')
       setNotice('MFA TOTP attivata e verificata. La sessione corrente è ora protetta da MFA.')
       await loadWorkspace()
