@@ -1,0 +1,298 @@
+"""Storage astratto per originali evidenza: filesystem dev o S3-compatible.
+
+Lo storage S3 usa versioning e Server-Side Encryption; questo non equivale
+all'Object Lock/WORM, che deve essere configurato e verificato sul provider.
+Le credenziali AWS seguono la credential chain standard di boto3 (ruolo IAM,
+web identity, environment o profile), mai hardcoded nel codice.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+import logging
+import os
+from pathlib import Path
+import shutil
+from typing import Iterator, Protocol
+from uuid import uuid4
+from urllib.parse import urlparse
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+
+logger = logging.getLogger(__name__)
+DEFAULT_CHUNK_BYTES = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class StoredObject:
+    version_id: str | None
+
+
+class EvidenceStorage(Protocol):
+    def store_file(
+        self,
+        source: Path,
+        key: str,
+        *,
+        content_type: str | None,
+        sha256_hex: str,
+    ) -> StoredObject: ...
+
+    def delete(self, key: str, version_id: str | None = None) -> None: ...
+
+    def exists(self, key: str, version_id: str | None = None) -> bool: ...
+
+    def iter_chunks(
+        self,
+        key: str,
+        version_id: str | None = None,
+        *,
+        chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+    ) -> Iterator[bytes]: ...
+
+
+def _validate_key(key: str) -> None:
+    candidate = Path(key)
+    if (
+        not key
+        or key.startswith("/")
+        or "\\" in key
+        or any(part in {"", ".", ".."} for part in key.split("/"))
+    ):
+        raise ValueError("Storage key non valido.")
+
+
+class FilesystemEvidenceStorage:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, key: str) -> Path:
+        _validate_key(key)
+        candidate = (self.root / key).resolve()
+        if self.root not in candidate.parents:
+            raise ValueError("Storage key fuori dalla directory consentita.")
+        return candidate
+
+    def store_file(
+        self,
+        source: Path,
+        key: str,
+        *,
+        content_type: str | None,
+        sha256_hex: str,
+    ) -> StoredObject:
+        target = self._path(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f".{target.name}.{uuid4().hex}.partial")
+        try:
+            with source.open("rb") as input_stream, temporary.open("xb") as output_stream:
+                shutil.copyfileobj(input_stream, output_stream, length=DEFAULT_CHUNK_BYTES)
+                output_stream.flush()
+                os.fsync(output_stream.fileno())
+            os.replace(temporary, target)
+            source.unlink(missing_ok=True)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+        return StoredObject(version_id=None)
+
+    def delete(self, key: str, version_id: str | None = None) -> None:
+        # Filesystem dev ha un solo oggetto corrente per chiave.
+        self._path(key).unlink(missing_ok=True)
+
+    def exists(self, key: str, version_id: str | None = None) -> bool:
+        return self._path(key).is_file()
+
+    def iter_chunks(
+        self,
+        key: str,
+        version_id: str | None = None,
+        *,
+        chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+    ) -> Iterator[bytes]:
+        path = self._path(key)
+        with path.open("rb") as source:
+            while chunk := source.read(chunk_bytes):
+                yield chunk
+
+
+class S3EvidenceStorage:
+    def __init__(
+        self,
+        client,
+        *,
+        bucket: str,
+        server_side_encryption: str,
+        kms_key_id: str | None = None,
+        require_versioning: bool = True,
+    ):
+        self.client = client
+        self.bucket = bucket
+        self.server_side_encryption = server_side_encryption
+        self.kms_key_id = kms_key_id
+        self.require_versioning = require_versioning
+        if self.server_side_encryption not in {"AES256", "aws:kms"}:
+            raise ValueError("MOSAIC_S3_SSE deve essere AES256 oppure aws:kms.")
+        if self.server_side_encryption == "aws:kms" and not self.kms_key_id:
+            raise ValueError("MOSAIC_S3_KMS_KEY_ID è obbligatorio per SSE-KMS.")
+        if self.require_versioning:
+            self._assert_versioning_enabled()
+
+    def _assert_versioning_enabled(self) -> None:
+        try:
+            status = self.client.get_bucket_versioning(Bucket=self.bucket).get("Status")
+        except Exception as exc:
+            raise RuntimeError(
+                "Impossibile verificare il versioning del bucket S3; storage disabilitato."
+            ) from exc
+        if status != "Enabled":
+            raise RuntimeError(
+                "Il bucket S3 deve avere il versioning Enabled. "
+                "Configurare il provider prima di attivare MOSAIC su S3."
+            )
+
+    def store_file(
+        self,
+        source: Path,
+        key: str,
+        *,
+        content_type: str | None,
+        sha256_hex: str,
+    ) -> StoredObject:
+        _validate_key(key)
+        args: dict = {
+            "Bucket": self.bucket,
+            "Key": key,
+            "Metadata": {"sha256": sha256_hex},
+            "ServerSideEncryption": self.server_side_encryption,
+        }
+        if content_type:
+            args["ContentType"] = content_type
+        if self.kms_key_id:
+            args["SSEKMSKeyId"] = self.kms_key_id
+        with source.open("rb") as body:
+            response = self.client.put_object(Body=body, **args)
+        version_id = response.get("VersionId")
+        if self.require_versioning and not version_id:
+            # Rifiuta un provider che dichiari versioning ma non restituisca
+            # il riferimento della versione per l'oggetto appena creato.
+            raise RuntimeError("Il provider S3 non ha restituito VersionId per l'oggetto.")
+        source.unlink(missing_ok=True)
+        return StoredObject(version_id=str(version_id) if version_id else None)
+
+    def delete(self, key: str, version_id: str | None = None) -> None:
+        _validate_key(key)
+        args = {"Bucket": self.bucket, "Key": key}
+        if version_id:
+            args["VersionId"] = version_id
+        self.client.delete_object(**args)
+
+    def exists(self, key: str, version_id: str | None = None) -> bool:
+        _validate_key(key)
+        args = {"Bucket": self.bucket, "Key": key}
+        if version_id:
+            args["VersionId"] = version_id
+        try:
+            self.client.head_object(**args)
+            return True
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code", ""))
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in {"404", "NoSuchKey", "NotFound"} or status == 404:
+                return False
+            raise
+
+    def iter_chunks(
+        self,
+        key: str,
+        version_id: str | None = None,
+        *,
+        chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+    ) -> Iterator[bytes]:
+        _validate_key(key)
+        args = {"Bucket": self.bucket, "Key": key}
+        if version_id:
+            args["VersionId"] = version_id
+        response = self.client.get_object(**args)
+        body = response["Body"]
+        try:
+            for chunk in body.iter_chunks(chunk_size=chunk_bytes):
+                if chunk:
+                    yield chunk
+        finally:
+            body.close()
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError(f"{name} deve essere true/false.")
+
+
+def create_evidence_storage() -> EvidenceStorage:
+    backend = os.environ.get("MOSAIC_EVIDENCE_STORAGE_BACKEND", "filesystem").strip().lower()
+    if backend in {"filesystem", "local"}:
+        root = Path(
+            os.environ.get(
+                "MOSAIC_EVIDENCE_STORAGE_DIR",
+                str(Path(__file__).resolve().parents[1] / "storage" / "evidence-v1"),
+            )
+        )
+        return FilesystemEvidenceStorage(root)
+    if backend != "s3":
+        raise RuntimeError("MOSAIC_EVIDENCE_STORAGE_BACKEND non supportato.")
+
+    bucket = os.environ.get("MOSAIC_S3_BUCKET", "").strip()
+    if not bucket:
+        raise RuntimeError("MOSAIC_S3_BUCKET è obbligatorio per lo storage S3.")
+    endpoint_url = os.environ.get("MOSAIC_S3_ENDPOINT_URL", "").strip() or None
+    if endpoint_url:
+        parsed = urlparse(endpoint_url)
+        environment = os.environ.get("MOSAIC_ENVIRONMENT", "development").lower()
+        if parsed.scheme != "https" and environment not in {"development", "test"}:
+            raise RuntimeError("Endpoint S3 deve usare HTTPS fuori da development/test.")
+
+    server_side_encryption = os.environ.get("MOSAIC_S3_SSE", "AES256").strip()
+    kms_key_id = os.environ.get("MOSAIC_S3_KMS_KEY_ID", "").strip() or None
+    require_versioning = _env_bool("MOSAIC_S3_REQUIRE_VERSIONING", True)
+    addressing_style = os.environ.get(
+        "MOSAIC_S3_ADDRESSING_STYLE",
+        "path" if endpoint_url else "virtual",
+    ).strip()
+    if addressing_style not in {"path", "virtual", "auto"}:
+        raise RuntimeError("MOSAIC_S3_ADDRESSING_STYLE non valida.")
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=endpoint_url,
+        region_name=os.environ.get("MOSAIC_S3_REGION", "us-east-1"),
+        config=Config(
+            signature_version="s3v4",
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"mode": "standard", "max_attempts": 4},
+            s3={"addressing_style": addressing_style},
+        ),
+    )
+    return S3EvidenceStorage(
+        client,
+        bucket=bucket,
+        server_side_encryption=server_side_encryption,
+        kms_key_id=kms_key_id,
+        require_versioning=require_versioning,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_evidence_storage() -> EvidenceStorage:
+    return create_evidence_storage()
