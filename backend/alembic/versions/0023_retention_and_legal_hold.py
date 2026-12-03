@@ -58,6 +58,21 @@ def upgrade() -> None:
                                name="valid_retention_days"),
         ],
     )
+    op.create_index(
+        "uq_retention_policy_installation_scope",
+        "retention_policies",
+        ["installation_id", "data_category"],
+        unique=True,
+        schema="operations",
+        postgresql_where=sa.text("scope_type = 'installation' AND scope_id IS NULL"),
+    )
+    op.create_check_constraint(
+        "valid_retention_scope_id",
+        "retention_policies",
+        "(scope_type = 'installation' AND scope_id IS NULL) OR "
+        "(scope_type IN ('organization', 'investigation') AND scope_id IS NOT NULL)",
+        schema="operations",
+    )
     _tenant_table(
         "legal_holds",
         [
@@ -114,6 +129,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_constraint("valid_retention_scope_id", "retention_policies", schema="operations", type_="check")
+    op.drop_index("uq_retention_policy_installation_scope", table_name="retention_policies", schema="operations")
     for name in ("deletion_registry", "legal_holds", "retention_policies"):
         op.execute(f'DROP POLICY IF EXISTS rls_{name}_installation_scope ON operations."{name}"')
         op.drop_table(name, schema="operations")
