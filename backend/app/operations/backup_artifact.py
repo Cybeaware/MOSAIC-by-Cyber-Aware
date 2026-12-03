@@ -16,8 +16,11 @@ from uuid import UUID
 
 
 def _regular_file(path: str) -> Path:
-    candidate = Path(path).expanduser().resolve(strict=True)
-    if not candidate.is_file() or candidate.is_symlink():
+    original = Path(path).expanduser()
+    if original.is_symlink():
+        raise ValueError("I percorsi symlink non sono accettati per gli artefatti.")
+    candidate = original.resolve(strict=True)
+    if not candidate.is_file():
         raise ValueError("Il percorso deve indicare un file regolare non-symlink.")
     if candidate.stat().st_size <= 0:
         raise ValueError("L'artefatto backup è vuoto.")
