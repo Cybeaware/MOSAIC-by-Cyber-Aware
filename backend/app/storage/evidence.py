@@ -80,7 +80,13 @@ class FilesystemEvidenceStorage:
 
     def __init__(self, root: Path):
         self.root = root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        # Non tentare mkdir sul volume: il provider può essere montato
+        # read-only dal servizio di riconciliazione.
+        if self.root.exists():
+            if not self.root.is_dir():
+                raise RuntimeError("La root storage filesystem non è una directory.")
+        else:
+            self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
         _validate_key(key)
