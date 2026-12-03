@@ -113,3 +113,17 @@
 .pg-muted {
   color: var(--pg-muted, #94a3b8);
 }
+
+
+.pg-secret-value {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 8px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--pg-border, #2d3748);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, .55);
+  color: inherit;
+  font-size: 13px;
+  user-select: all;
+}
