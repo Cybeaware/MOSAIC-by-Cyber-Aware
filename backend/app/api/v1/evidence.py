@@ -25,6 +25,7 @@ from app.models import (
     EvidenceFile,
     EvidenceValidation,
 )
+from app.security.classification import level_name, most_restrictive
 from app.security.authorization import (
     PolicyDecision,
     Principal,
@@ -111,6 +112,15 @@ def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action
     )
     if evidence is None:
         raise HTTPException(status_code=404, detail="Evidenza non trovata.")
+    from app.models import Investigation
+    investigation = db.get(Investigation, evidence.investigation_id)
+    if investigation is None or investigation.installation_id != actor.installation_id:
+        raise HTTPException(status_code=404, detail="Evidenza non trovata.")
+
+    # La classificazione effettiva non può essere inferiore a quella dell'indagine.
+    effective_classification = level_name(
+        most_restrictive(evidence.classification_level, investigation.classification_level)
+    )
 
     # La partecipazione all'indagine è verificata nuovamente lato server.
     from app.models import InvestigationParticipant
@@ -140,7 +150,7 @@ def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action
         organization_id=evidence.organization_id,
         resource_type="evidence",
         resource_id=evidence.id,
-        classification_level=evidence.classification_level,
+        classification_level=effective_classification,
         owner_user_id=None,
         investigation_id=evidence.investigation_id,
     )
