@@ -200,8 +200,27 @@ def get_job(
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
+    from app.models import JobAttempt
     job, _ = _resolve_job(db, actor, job_id)
-    return _serialize(job)
+    result = _serialize(job)
+    attempt = db.scalar(
+        select(JobAttempt).where(
+            JobAttempt.job_id == job.id,
+            JobAttempt.installation_id == actor.installation_id,
+        ).order_by(JobAttempt.attempt_number.desc())
+    )
+    result["latest_attempt"] = None
+    if attempt is not None:
+        result["latest_attempt"] = {
+            "attempt_number": attempt.attempt_number,
+            "status": attempt.status,
+            "error_code": attempt.error_code,
+            "output_hash": attempt.output_hash,
+            "output": attempt.output_metadata.get("output") if attempt.status == "succeeded" else None,
+            "started_at": attempt.started_at,
+            "completed_at": attempt.completed_at,
+        }
+    return result
 
 
 @router.post("/api/v1/jobs/{job_id}/cancel")
