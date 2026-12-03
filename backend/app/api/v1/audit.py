@@ -186,6 +186,20 @@ def _checkpoint_json(item: AuditCheckpoint) -> dict:
     }
 
 
+@router.get("/api/v1/audit/public-key")
+def get_audit_verification_key():
+    try:
+        public_key = load_verification_public_key()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "algorithm": "Ed25519",
+        "public_key_base64url": public_key_value_base64url(public_key),
+        "key_id": __import__("os").environ.get("MOSAIC_AUDIT_KEY_ID", "default"),
+        "purpose": "Verifica offline delle firme checkpoint MOSAIC",
+    }
+
+
 @router.post("/api/v1/audit/checkpoints", status_code=201)
 def create_audit_checkpoint(
     actor: CurrentActor = Depends(get_current_actor),
