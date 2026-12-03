@@ -15,3 +15,11 @@
 .pg-worker-secret button{justify-self:start}
 .pg-worker-instructions pre{margin:0;padding:13px;border-radius:7px;border:1px solid #29334a;background:#0b111e;color:#b8c5dc;font-size:9px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
 .pg-disclaimer{margin-bottom:0}
+
+.pg-search-form{display:flex;align-items:center;gap:8px}
+.pg-search-form input{height:36px;flex:1;min-width:0;border:1px solid #303a50;background:#0d1422;color:#e9edf7;border-radius:7px;padding:0 12px;outline:none;font-size:10px}
+.pg-search-form input:focus{border-color:#8776ed;box-shadow:0 0 0 2px #8776ed22}
+.pg-search-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pg-search-results .pg-panel{margin-bottom:0}
+.pg-search-results .pg-module{margin-bottom:7px}
+@media(max-width:750px){.pg-search-results{grid-template-columns:1fr}.pg-search-form{align-items:stretch;flex-direction:column}.pg-search-form .pg-primary{align-self:flex-start}}
