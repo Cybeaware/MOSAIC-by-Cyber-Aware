@@ -260,6 +260,74 @@ def get_report(
     return _build_report(db, actor, investigation_id)
 
 
+def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str]:
+    """Costruisce un pacchetto deterministico nei contenuti, con hash verificabili."""
+json_bytes = json.dumps(
+    report, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default
+).encode("utf-8")
+evidence_manifest = {
+    "manifest_version": "1.0",
+    "investigation_id": str(investigation.id),
+    "classification_level": investigation.classification_level,
+    "evidence": [
+        {
+            "evidence_id": item["id"],
+            "title": item["title"],
+            "status": item["status"],
+            "classification_level": item["classification_level"],
+            "original_file": item["original_file"],
+            "annotation_count": len(item["annotations"]),
+            "custody_event_count": item["custody_chain_integrity"]["event_count"],
+            "custody_chain_integrity_valid": item["custody_chain_integrity"]["valid"],
+            "validations": item["validations"],
+        }
+        for item in report["evidence"]
+    ],
+    "limitations": [
+        "I byte dei file originali non sono inclusi in questo pacchetto.",
+        "La verifica della catena controlla gli hash degli eventi registrati, non autenticità o veridicità.",
+        "Le annotazioni sono dichiarazioni attribuite agli attori, non fatti automaticamente verificati.",
+    ],
+}
+evidence_manifest_bytes = json.dumps(
+    evidence_manifest, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default
+).encode("utf-8")
+manifest = {
+    "package_version": "1.1",
+    "created_at": datetime.now(timezone.utc).isoformat(),
+    "investigation_id": str(investigation.id),
+    "classification_level": investigation.classification_level,
+    "files": [
+        {
+            "path": "report.json",
+            "size_bytes": len(json_bytes),
+            "hash_algorithm": "sha256",
+            "sha256": sha256(json_bytes).hexdigest(),
+        },
+        {
+            "path": "evidence-manifest.json",
+            "size_bytes": len(evidence_manifest_bytes),
+            "hash_algorithm": "sha256",
+            "sha256": sha256(evidence_manifest_bytes).hexdigest(),
+        },
+    ],
+    "declassification_performed": False,
+}
+manifest_bytes = json.dumps(
+    manifest, ensure_ascii=False, sort_keys=True, indent=2
+).encode("utf-8")
+
+buffer = io.BytesIO()
+with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("report.json", json_bytes)
+    archive.writestr("evidence-manifest.json", evidence_manifest_bytes)
+    archive.writestr("manifest.json", manifest_bytes)
+buffer.seek(0)
+
+
+    return buffer, sha256(json_bytes).hexdigest(), sha256(manifest_bytes).hexdigest()
+
+
 @router.post("/api/v1/investigations/{investigation_id}/report/export")
 def export_report(
     investigation_id: str,
@@ -268,73 +336,13 @@ def export_report(
 ):
     investigation, _ = _authorized_investigation(db, actor, investigation_id, "report.export")
     report = _build_report(db, actor, investigation_id)
-    json_bytes = json.dumps(
-        report, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default
-    ).encode("utf-8")
-    evidence_manifest = {
-        "manifest_version": "1.0",
-        "investigation_id": str(investigation.id),
-        "classification_level": investigation.classification_level,
-        "evidence": [
-            {
-                "evidence_id": item["id"],
-                "title": item["title"],
-                "status": item["status"],
-                "classification_level": item["classification_level"],
-                "original_file": item["original_file"],
-                "annotation_count": len(item["annotations"]),
-                "custody_event_count": item["custody_chain_integrity"]["event_count"],
-                "custody_chain_integrity_valid": item["custody_chain_integrity"]["valid"],
-                "validations": item["validations"],
-            }
-            for item in report["evidence"]
-        ],
-        "limitations": [
-            "I byte dei file originali non sono inclusi in questo pacchetto.",
-            "La verifica della catena controlla gli hash degli eventi registrati, non autenticità o veridicità.",
-            "Le annotazioni sono dichiarazioni attribuite agli attori, non fatti automaticamente verificati.",
-        ],
-    }
-    evidence_manifest_bytes = json.dumps(
-        evidence_manifest, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default
-    ).encode("utf-8")
-    manifest = {
-        "package_version": "1.1",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "investigation_id": str(investigation.id),
-        "classification_level": investigation.classification_level,
-        "files": [
-            {
-                "path": "report.json",
-                "size_bytes": len(json_bytes),
-                "hash_algorithm": "sha256",
-                "sha256": sha256(json_bytes).hexdigest(),
-            },
-            {
-                "path": "evidence-manifest.json",
-                "size_bytes": len(evidence_manifest_bytes),
-                "hash_algorithm": "sha256",
-                "sha256": sha256(evidence_manifest_bytes).hexdigest(),
-            },
-        ],
-        "declassification_performed": False,
-    }
-    manifest_bytes = json.dumps(
-        manifest, ensure_ascii=False, sort_keys=True, indent=2
-    ).encode("utf-8")
-
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("report.json", json_bytes)
-        archive.writestr("evidence-manifest.json", evidence_manifest_bytes)
-        archive.writestr("manifest.json", manifest_bytes)
-    buffer.seek(0)
+    buffer, report_hash, manifest_hash = _build_export_zip(report, investigation)
 
     _activity(db, investigation, str(actor.user_id), "report.exported", {
         "format": "mosaic-report-package-zip",
         "classification_level": investigation.classification_level,
-        "manifest_sha256": sha256(manifest_bytes).hexdigest(),
-        "report_sha256": sha256(json_bytes).hexdigest(),
+        "manifest_sha256": manifest_hash,
+        "report_sha256": report_hash,
     })
     db.commit()
 
@@ -345,7 +353,7 @@ def export_report(
         headers={
             "Content-Disposition": f'attachment; filename="mosaic-report-{safe_id}.zip"',
             "X-MOSAIC-Classification": investigation.classification_level,
-            "X-Report-SHA256": sha256(json_bytes).hexdigest(),
+            "X-Report-SHA256": report_hash,
         },
     )
 
