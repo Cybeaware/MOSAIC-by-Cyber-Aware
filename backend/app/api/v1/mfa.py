@@ -1,0 +1,140 @@
+"""Enrollment e verifica MFA TOTP per account MOSAIC."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import os
+import pyotp
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.v1.auth import _audit
+from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.models import UserMfaMethod, UserSession
+from app.security.mfa import decrypt_totp_secret, encrypt_totp_secret, generate_totp_secret, verify_totp_once
+
+
+router = APIRouter(prefix="/api/v1/auth/mfa/totp", tags=["Authentication / MFA"])
+
+
+class VerifyTotpRequest(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+def _aad(actor: CurrentActor) -> bytes:
+    return f"{actor.installation_id}:{actor.user_id}:totp".encode("utf-8")
+
+
+def _active_or_pending(db: Session, actor: CurrentActor) -> UserMfaMethod | None:
+    return db.scalar(
+        select(UserMfaMethod)
+        .where(
+            UserMfaMethod.user_id == actor.user_id,
+            UserMfaMethod.identity_installation_id == actor.installation_id,
+            UserMfaMethod.method_type == "totp",
+        )
+        .with_for_update()
+    )
+
+
+@router.get("/status")
+def totp_status(
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    method = _active_or_pending(db, actor)
+    privileged = any(m.role_code.lower() in {"owner", "admin"} for m in actor.memberships)
+    return {
+        "configured": bool(method and method.status == "active" and method.verified_at is not None),
+        "pending": bool(method and method.status == "pending"),
+        "required": privileged,
+        "session_mfa_verified": actor.mfa_verified,
+    }
+
+
+@router.post("/enroll")
+def enroll_totp(
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    method = _active_or_pending(db, actor)
+    if method and method.status == "active" and method.verified_at is not None:
+        raise HTTPException(status_code=409, detail="MFA TOTP è già configurata.")
+    secret = generate_totp_secret()
+    encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
+    try:
+        encrypted = encrypt_totp_secret(secret, encoded_key, _aad(actor))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    now = datetime.now(timezone.utc)
+    if method is None:
+        method = UserMfaMethod(
+            user_id=actor.user_id,
+            identity_installation_id=actor.installation_id,
+            method_type="totp",
+            encrypted_secret=encrypted,
+            verified_at=None,
+            last_used_counter=None,
+            status="pending",
+        )
+        db.add(method)
+    else:
+        method.encrypted_secret = encrypted
+        method.verified_at = None
+        method.last_used_counter = None
+        method.status = "pending"
+
+    _audit(
+        db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment_started",
+        "success", "Configurazione TOTP avviata.", occurred_at=now,
+    )
+    db.flush()
+    uri = pyotp.TOTP(secret).provisioning_uri(
+        name=str(actor.user_id),
+        issuer_name="MOSAIC by Cyber Aware",
+    )
+    # Il segreto in chiaro viene restituito una sola volta su richiesta autenticata.
+    return {"status": "pending", "secret": secret, "otpauth_uri": uri}
+
+
+@router.post("/verify")
+def verify_totp_enrollment(
+    payload: VerifyTotpRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    method = _active_or_pending(db, actor)
+    if method is None or method.status != "pending" or method.verified_at is not None:
+        raise HTTPException(status_code=409, detail="Non esiste una configurazione TOTP in attesa di verifica.")
+
+    encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
+    try:
+        secret = decrypt_totp_secret(method.encrypted_secret, encoded_key, _aad(actor))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Segreto MFA non disponibile; contattare l'amministratore.") from exc
+
+    now = datetime.now(timezone.utc)
+    counter = verify_totp_once(secret, payload.code, method.last_used_counter, now=now)
+    if counter is None:
+        _audit(
+            db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment",
+            "failure", "Codice TOTP di verifica non valido o già utilizzato.", occurred_at=now,
+        )
+        raise HTTPException(status_code=401, detail="Codice TOTP non valido o già utilizzato.")
+
+    method.status = "active"
+    method.verified_at = now
+    method.last_used_counter = counter
+    session = db.get(UserSession, actor.session_id)
+    if session is None or session.revoked_at is not None or session.expires_at <= now:
+        raise HTTPException(status_code=401, detail="Sessione non valida o scaduta.")
+    session.mfa_verified = True
+    _audit(
+        db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment",
+        "success", "Configurazione TOTP verificata e attivata.", occurred_at=now,
+    )
+    db.flush()
+    return {"status": "active", "mfa_verified": True}
