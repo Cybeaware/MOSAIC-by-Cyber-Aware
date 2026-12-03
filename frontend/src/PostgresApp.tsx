@@ -183,6 +183,8 @@ export default function PostgresApp() {
   const [investigations, setInvestigations] = useState<Investigation[]>([])
   const [selectedInvestigationId, setSelectedInvestigationId] = useState('')
   const [evidence, setEvidence] = useState<EvidenceItem[]>([])
+  const [provenanceEvidenceId, setProvenanceEvidenceId] = useState('')
+  const [evidenceProvenance, setEvidenceProvenance] = useState<Record<string, unknown> | null>(null)
   const [entities, setEntities] = useState<EntityItem[]>([])
   const [relationships, setRelationships] = useState<RelationshipItem[]>([])
   const [modules, setModules] = useState<ModuleItem[]>([])
@@ -435,6 +437,21 @@ export default function PostgresApp() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Verifica non riuscita.')
     } finally { setBusy(false) }
+  }
+
+  async function inspectEvidenceProvenance(id: string) {
+    if (provenanceEvidenceId === id) {
+      setProvenanceEvidenceId('')
+      setEvidenceProvenance(null)
+      return
+    }
+    try {
+      const result = await api<Record<string, unknown>>(`/api/v1/evidence/${id}/provenance`)
+      setEvidenceProvenance(result)
+      setProvenanceEvidenceId(id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile leggere la provenienza del reperto.')
+    }
   }
 
   async function downloadEvidence(item: EvidenceItem) {
@@ -1498,8 +1515,9 @@ export default function PostgresApp() {
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Reperti archiviati</h2><p>{selectedInvestigation?.title || 'Seleziona un’indagine'}</p></div><button className="pg-secondary" onClick={() => void loadInvestigationData(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button></div>
               {evidence.length === 0 ? <div className="pg-empty"><Archive size={25}/><b>Nessun reperto</b><p>Carica un file nell’indagine selezionata.</p></div> :
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE</th><th>STORAGE</th><th>SHA-256</th><th>STATO</th><th>DIMENSIONE</th><th>AZIONI</th></tr></thead><tbody>
-                  {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><span className="pg-status">{item.storage_backend === 's3' ? 'S3' : 'FILESYSTEM'}</span></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
+                  {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><span className="pg-status">{item.storage_backend === 's3' ? 'S3' : 'FILESYSTEM'}</span></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void inspectEvidenceProvenance(item.id)} title="Provenienza e catena di custodia"><Fingerprint size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
                 </tbody></table></div>}
+              {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null)}}>Chiudi</button></div><pre>{JSON.stringify(evidenceProvenance, null, 2)}</pre></div>}
             </section>
             <p className="pg-disclaimer">La corrispondenza SHA-256 prova l’integrità dei byte rispetto all’impronta registrata, non l’autenticità della fonte o la veridicità del contenuto.</p>
           </>}
