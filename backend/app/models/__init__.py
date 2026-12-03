@@ -28,6 +28,7 @@ from app.models.graph import (
 )
 from app.models.investigations import Investigation, InvestigationParticipant
 from app.models.investigation_teams import InvestigationTeam
+from app.models.investigation_organization_shares import InvestigationOrganizationShare
 from app.models.identity_security import (
     ExternalIdentityLink,
     UserCredential,
@@ -58,6 +59,7 @@ __all__ = [
     "Investigation",
     "InvestigationParticipant",
     "InvestigationTeam",
+    "InvestigationOrganizationShare",
     "Evidence",
     "EvidenceAcquisition",
     "EvidenceFile",
