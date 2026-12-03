@@ -97,7 +97,16 @@ class JobFailure(BaseModel):
     error_code: str = Field(min_length=1, max_length=120, pattern="^[A-Z0-9_.-]+$")
 
 
-def _audit(db: Session, worker: CurrentWorker, action: str, job_id: UUID, details: dict) -> None:
+def _audit(
+    db: Session,
+    worker: CurrentWorker,
+    action: str,
+    job_id: UUID,
+    details: dict,
+    *,
+    actor_type: str = "worker",
+    source: str = "worker-api",
+) -> None:
     now = _now()
     lock_installation_audit_chain(db, worker.installation_id)
     previous = db.scalar(
@@ -112,7 +121,7 @@ def _audit(db: Session, worker: CurrentWorker, action: str, job_id: UUID, detail
     body = {
         "event_id": str(event_id),
         "installation_id": str(worker.installation_id),
-        "actor_type": "worker",
+        "actor_type": actor_type,
         "actor_reference": str(worker.id),
         "action": action,
         "resource_type": "job",
@@ -129,14 +138,14 @@ def _audit(db: Session, worker: CurrentWorker, action: str, job_id: UUID, detail
     db.add(SecurityAuditEvent(
         id=event_id,
         installation_id=worker.installation_id,
-        actor_type="worker",
+        actor_type=actor_type,
         actor_reference=str(worker.id),
         action=action,
         resource_type="job",
         resource_id=job_id,
         result="success",
         reason=None,
-        source="worker-api",
+        source=source,
         correlation_id=None,
         policy_version="worker-jobs-1",
         occurred_at=now,
@@ -255,7 +264,15 @@ def _mark_stale_workers_offline(
     return len(stale_workers)
 
 
-def _recover_stale_jobs(db: Session, installation_id: UUID, now: datetime) -> int:
+def _recover_stale_jobs(
+    db: Session,
+    installation_id: UUID,
+    now: datetime,
+    observer: CurrentWorker | None = None,
+    *,
+    audit_actor_type: str = "worker",
+    audit_source: str = "worker-api",
+) -> int:
     """Recupera lease scadute e registra il tentativo come timed_out.
 
     Il runtime demo è locale e deve inviare heartbeat almeno ogni 120 secondi.
@@ -307,15 +324,16 @@ def _recover_stale_jobs(db: Session, installation_id: UUID, now: datetime) -> in
             job.assigned_worker_id = None
             job.next_attempt_at = now + timedelta(seconds=min(2 ** job.attempt_count, 60))
 
-        _audit(db, CurrentWorker(
+        audit_actor = observer or CurrentWorker(
             id=stale_worker.id,
             installation_id=installation_id,
             worker=stale_worker,
-        ), "worker.job.lease_expired", job.id, {
+        )
+        _audit(db, audit_actor, "worker.job.lease_expired", job.id, {
             "previous_worker_id": str(stale_worker.id),
             "attempt_number": attempt.attempt_number if attempt else job.attempt_count,
             "next_status": job.status,
-        })
+        }, actor_type=audit_actor_type, source=audit_source)
         recovered += 1
     return recovered
 
@@ -336,7 +354,7 @@ def heartbeat(
     # Il monitor gira ad ogni heartbeat: non richiede una chiamata manuale
     # dell'amministratore. L'ultimo worker vivo individua gli altri nodi scaduti.
     offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
-    recovered_jobs = _recover_stale_jobs(db, worker.installation_id, now)
+    recovered_jobs = _recover_stale_jobs(db, worker.installation_id, now, worker)
     db.commit()
     return {
         "worker_id": str(worker.id),
