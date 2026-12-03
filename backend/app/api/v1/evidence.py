@@ -288,6 +288,23 @@ def list_evidence(
             Evidence.installation_id == actor.installation_id,
         ).order_by(Evidence.created_at.desc())
     ).all()
+    visible_rows = []
+    effective_levels = {}
+    from app.models import Investigation
+    from app.security.classification import level_name, most_restrictive
+    for item in rows:
+        try:
+            _evidence_context(db, actor, str(item.id), "evidence.read")
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                continue
+            raise
+        investigation = db.get(Investigation, item.investigation_id)
+        effective_levels[item.id] = level_name(
+            most_restrictive(item.classification_level, investigation.classification_level)
+        )
+        visible_rows.append(item)
+    rows = visible_rows
     evidence_ids = [item.id for item in rows]
     files = db.scalars(
         select(EvidenceFile).where(
@@ -303,7 +320,7 @@ def list_evidence(
             "title": item.title,
             "description": item.description,
             "status": item.status,
-            "classification_level": item.classification_level,
+            "classification_level": effective_levels[item.id],
             "version": item.version,
             "created_at": item.created_at,
             "filename": original_by_evidence[item.id].original_filename if item.id in original_by_evidence else None,
