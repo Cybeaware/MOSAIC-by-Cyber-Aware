@@ -1,10 +1,9 @@
+import os
+from base64 import urlsafe_b64encode
 from datetime import datetime, timezone
 
 import pyotp
 import pytest
-
-from base64 import urlsafe_b64encode
-import os
 
 from app.security.mfa import (
     decrypt_totp_secret,
