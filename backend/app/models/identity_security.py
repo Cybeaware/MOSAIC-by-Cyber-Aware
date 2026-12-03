@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     ForeignKeyConstraint,
     LargeBinary,
@@ -90,6 +91,7 @@ class UserSession(UUIDPrimaryKey, Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    mfa_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class ExternalIdentityLink(UUIDPrimaryKey, TimestampMixin, Base):
