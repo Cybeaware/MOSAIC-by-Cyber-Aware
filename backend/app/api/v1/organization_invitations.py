@@ -151,11 +151,14 @@ def create_organization_invitation(
         revoked_at=None,
     )
     db.add(invitation)
-    encrypted_token = encrypt_email_outbox_token(
-        token=raw_token,
-        installation_id=str(actor.installation_id),
-        invitation_id=str(invitation.id),
-    )
+    try:
+        encrypted_token = encrypt_email_outbox_token(
+            token=raw_token,
+            installation_id=str(actor.installation_id),
+            invitation_id=str(invitation.id),
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail="Cifratura sicura della coda email non configurata.") from exc
     enqueue_event(
         db,
         installation_id=actor.installation_id,
