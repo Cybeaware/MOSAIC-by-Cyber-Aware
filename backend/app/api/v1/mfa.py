@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.auth import _audit
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
-from app.models import UserMfaMethod, UserMfaRecoveryCode, UserSession
+from app.models import UserMfaMethod, UserMfaRecoveryCode, UserRecoveryEvent, UserSession
 from app.security.mfa import decrypt_totp_secret, encrypt_totp_secret, generate_totp_secret, verify_totp_once
 
 
@@ -190,6 +190,15 @@ def verify_totp_enrollment(
     ).all()
     for previous in previous_codes:
         previous.revoked_at = now
+    if previous_codes:
+        db.add(UserRecoveryEvent(
+            user_id=actor.user_id,
+            identity_installation_id=actor.installation_id,
+            event_type="mfa_recovery_codes_revoked",
+            occurred_at=now,
+            actor_reference=str(actor.user_id),
+            details=f"Revocati {len(previous_codes)} codici precedenti dopo sostituzione del fattore MFA.",
+        ))
 
     recovery_codes = [secrets.token_urlsafe(18) for _ in range(10)]
     for recovery_code in recovery_codes:
@@ -202,6 +211,14 @@ def verify_totp_enrollment(
             revoked_at=None,
         ))
 
+    db.add(UserRecoveryEvent(
+        user_id=actor.user_id,
+        identity_installation_id=actor.installation_id,
+        event_type="mfa_recovery_codes_issued",
+        occurred_at=now,
+        actor_reference=str(actor.user_id),
+        details="Generati 10 codici di recupero monouso; i valori in chiaro sono stati restituiti una sola volta.",
+    ))
     _audit(
         db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment",
         "success", "Configurazione TOTP verificata; codici di recupero monouso generati.", occurred_at=now,
