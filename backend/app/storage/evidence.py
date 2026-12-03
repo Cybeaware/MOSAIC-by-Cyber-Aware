@@ -217,8 +217,8 @@ class S3EvidenceStorage:
             not version_id or str(version_id).strip().lower() == "null"
         ):
             # Non registrare mai un oggetto che non possiamo puntare a una
-            # versione immutabile. Tentiamo la rimozione della chiave corrente;
-            # il provider potrebbe conservare versioni pregresse, da verificare.
+            # versione immutabile. Il ruolo runtime non esegue delete: l'oggetto
+            # viene segnalato per riconciliazione amministrativa read-only.
             logger.error(
                 "Oggetto S3 non referenziabile lasciato per riconciliazione amministrativa: bucket=%s key=%s",
                 self.bucket,
