@@ -775,8 +775,6 @@ class OrganizationQuota(UUIDPrimaryKey, TimestampMixin, Base):
         CheckConstraint("max_queued_jobs BETWEEN 1 AND 100000", name="valid_quota_queued_jobs"),
         CheckConstraint("max_concurrent_jobs BETWEEN 1 AND 10000", name="valid_quota_concurrent_jobs"),
         CheckConstraint("max_jobs_per_day BETWEEN 1 AND 10000000", name="valid_quota_jobs_per_day"),
-        CheckConstraint("max_worker_cpu BETWEEN 1 AND 100000", name="valid_quota_worker_cpu"),
-        CheckConstraint("max_worker_memory_mb BETWEEN 256 AND 1099511627776", name="valid_quota_worker_memory"),
         {"schema": "operations"},
     )
 
@@ -785,5 +783,3 @@ class OrganizationQuota(UUIDPrimaryKey, TimestampMixin, Base):
     max_queued_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     max_concurrent_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     max_jobs_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1000)
-    max_worker_cpu: Mapped[int] = mapped_column(Integer, nullable=False, default=64)
-    max_worker_memory_mb: Mapped[int] = mapped_column(BigInteger, nullable=False, default=262144)
