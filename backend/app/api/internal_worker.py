@@ -396,6 +396,45 @@ def _recover_stale_jobs(
 
 
 
+def _expire_queued_jobs(
+    db: Session,
+    installation_id: UUID,
+    now: datetime,
+    observer: CurrentWorker,
+) -> int:
+    """Chiude i job ancora in coda la cui scadenza è stata superata."""
+    expired = db.scalars(
+        select(Job)
+        .where(
+            Job.installation_id == installation_id,
+            Job.status == "queued",
+            Job.deadline_at.is_not(None),
+            Job.deadline_at <= now,
+        )
+        .order_by(Job.deadline_at.asc(), Job.id.asc())
+        .limit(500)
+        .with_for_update(skip_locked=True)
+    ).all()
+
+    for job in expired:
+        job.status = "timed_out"
+        job.completed_at = now
+        job.next_attempt_at = None
+        _audit(
+            db,
+            observer,
+            "worker.job.deadline_expired",
+            job.id,
+            {
+                "deadline_at": job.deadline_at.isoformat(),
+                "expired_while": "queued",
+            },
+            actor_type="service",
+            source="job-deadline-monitor",
+        )
+    return len(expired)
+
+
 @router.post("/heartbeat")
 def heartbeat(
     worker: CurrentWorker = Depends(get_current_worker),
@@ -412,6 +451,7 @@ def heartbeat(
     # dell'amministratore. L'ultimo worker vivo individua gli altri nodi scaduti.
     offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
     recovered_jobs = _recover_stale_jobs(db, worker.installation_id, now, worker)
+    expired_jobs = _expire_queued_jobs(db, worker.installation_id, now, worker)
     db.commit()
     return {
         "worker_id": str(worker.id),
@@ -420,6 +460,7 @@ def heartbeat(
         "monitor": {
             "workers_marked_offline": offline_count,
             "jobs_recovered": recovered_jobs,
+            "queued_jobs_expired": expired_jobs,
             "heartbeat_timeout_seconds": int(LEASE_TIMEOUT.total_seconds()),
         },
     }
@@ -434,10 +475,11 @@ def claim_next_job(
     db.refresh(worker.worker)
     _mark_stale_workers_offline(db, worker.installation_id, now, worker)
     recovered = _recover_stale_jobs(db, worker.installation_id, now)
+    expired = _expire_queued_jobs(db, worker.installation_id, now, worker)
     if worker.worker.status in {"revoked", "quarantined", "offline"}:
         raise HTTPException(status_code=403, detail="Worker non abilitato all'esecuzione.")
     if worker.worker.status == "busy":
-        if recovered:
+        if recovered or expired:
             db.commit()
         return {"job": None, "reason": "worker_busy"}
 
@@ -452,7 +494,12 @@ def claim_next_job(
             ModuleVersion.status == "active",
             ModuleDefinition.status == "active",
         )
-        .order_by(Job.created_at.asc())
+        .order_by(
+            Job.priority.desc(),
+            Job.deadline_at.asc().nullslast(),
+            Job.created_at.asc(),
+            Job.id.asc(),
+        )
         .limit(100)
         .with_for_update(of=Job, skip_locked=True)
     ).all()
@@ -500,6 +547,8 @@ def claim_next_job(
             }
         }
 
+    if recovered or expired:
+        db.commit()
     return {"job": None, "reason": "no_compatible_job"}
 
 
