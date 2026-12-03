@@ -11,6 +11,7 @@ from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.evidence import _evidence_context
 from app.api.v1.investigations import _authorized_investigation
 from app.models import CustodyEvent, InvestigationActivity, SecurityAuditEvent
+from app.security.classification import level_name, most_restrictive
 from app.security.integrity import (
     custody_event_body,
     investigation_activity_body,
@@ -139,6 +140,11 @@ def verify_evidence_custody(
         {
             "investigation_id": str(investigation.id),
             "evidence_id": str(evidence.id),
-            "effective_classification": evidence.classification_level,
+            "effective_classification": level_name(
+                most_restrictive(
+                    evidence.classification_level,
+                    investigation.classification_level,
+                )
+            ),
         },
     )
