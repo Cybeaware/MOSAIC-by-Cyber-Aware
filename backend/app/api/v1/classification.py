@@ -72,6 +72,12 @@ def _resolve_resource(
             ).with_for_update()
         )
     elif resource_type == "evidence":
+        # La classificazione del reperto è accessibile solo a chi possiede
+        # clearance effettiva per leggerlo, non basta leggere l'indagine.
+        from app.api.v1.evidence import _evidence_context
+        resource = _evidence_context(db, actor, str(resource_id), "evidence.read")
+        if resource.investigation_id != investigation.id:
+            raise HTTPException(status_code=404, detail="Risorsa non trovata nell'indagine.")
         resource = db.scalar(
             select(Evidence).where(
                 Evidence.id == resource_id,
@@ -190,6 +196,16 @@ def get_classification(
             Evidence.installation_id == actor.installation_id,
         ).order_by(Evidence.created_at)
     ).all()
+    from app.api.v1.evidence import _evidence_context
+    visible_evidence = []
+    for item in evidence_rows:
+        try:
+            _evidence_context(db, actor, str(item.id), "evidence.read")
+            visible_evidence.append(item)
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                continue
+            raise
     return {
         "investigation": {
             "id": str(investigation.id),
@@ -201,7 +217,7 @@ def get_classification(
                 "title": item.title,
                 "classification_level": _effective_level(db, "evidence", item),
             }
-            for item in evidence_rows
+            for item in visible_evidence
         ],
         "policy_version": POLICY_VERSION,
     }
@@ -433,6 +449,17 @@ def list_declassification_requests(
     if participant.role_code not in {"owner", "admin"}:
         query = query.where(DeclassificationRequest.requester_id == actor.user_id)
     rows = db.scalars(query).all()
+    from app.api.v1.evidence import _evidence_context
+    visible_rows = []
+    for item in rows:
+        if item.resource_type == "evidence":
+            try:
+                _evidence_context(db, actor, str(item.resource_id), "evidence.read")
+            except HTTPException as exc:
+                if exc.status_code in {403, 404}:
+                    continue
+                raise
+        visible_rows.append(item)
     return [
         {
             "request_id": str(item.id),
@@ -449,7 +476,7 @@ def list_declassification_requests(
             "decision_reason": item.decision_reason,
             "created_at": item.created_at,
         }
-        for item in rows
+        for item in visible_rows
     ]
 
 
