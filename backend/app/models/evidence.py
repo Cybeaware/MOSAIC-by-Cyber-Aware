@@ -140,7 +140,7 @@ class EvidenceFile(UUIDPrimaryKey, Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
     storage_backend: Mapped[str] = mapped_column(String(24), nullable=False, default="filesystem", server_default="filesystem")
-    storage_version_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    storage_version_id: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     media_type: Mapped[str | None] = mapped_column(String(160), nullable=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
