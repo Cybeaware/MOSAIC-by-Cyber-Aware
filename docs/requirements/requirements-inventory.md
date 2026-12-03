@@ -127,3 +127,16 @@ Nel branch `feature/frontend-postgres-api` sono stati aggiunti gli endpoint:
 Entrambe le operazioni richiedono un Owner attivo con MFA. Letture e risoluzioni vengono aggiunte alla catena Security Audit. Sono stati aggiunti test di contratto per registrazione rotte e requisito di autenticazione; l'esecuzione CI di questi test è **IN ATTESA/DA VERIFICARE**.
 
 La DLQ non dispone ancora di una procedura di replay controllato, approvazione a doppio controllo, adapter broker reale o daemon di dispatch sempre attivo. La risoluzione amministrativa è una registrazione di trattamento, non prova dell'avvenuta consegna.
+
+
+## Ciclo credenziali worker — 03/12/2026
+
+Aggiunto `POST /api/v1/workers/{worker_id}/credentials/rotate`:
+- accesso riservato a Owner/Admin con MFA;
+- verifica installazione e stato del worker;
+- rifiuta worker revocati o in quarantena;
+- revoca tutte le credenziali precedenti attive e crea un nuovo token casuale;
+- persiste esclusivamente l'hash del token;
+- restituisce il token una sola volta e registra l'evento nella catena Security Audit.
+
+Aggiunti test di contratto per registrazione endpoint, autenticazione e presenza della revoca. I test non risultano ancora eseguiti da CI al momento dell'aggiornamento. Il provisioning e la revoca già esistenti, insieme a heartbeat e recupero dei lease scaduti nel worker API, non equivalgono ancora a un orchestratore sempre attivo: daemon di monitoraggio, scheduler di riconciliazione e adapter broker restano da realizzare.
