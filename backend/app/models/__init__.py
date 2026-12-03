@@ -38,6 +38,7 @@ from app.models.modules import ModuleDefinition, ModuleVersion
 from app.models.operations import Job, JobAttempt, Worker, WorkerCredential
 from app.models.organizations import Installation, Membership, Organization
 from app.models.invitations import InvestigationInvitation
+from app.models.declassification import DeclassificationRequest
 
 __all__ = [
     "AuthAttemptBucket",
@@ -81,4 +82,5 @@ __all__ = [
     "ModuleDefinition",
     "ModuleVersion",
     "InvestigationInvitation",
+    "DeclassificationRequest",
 ]
