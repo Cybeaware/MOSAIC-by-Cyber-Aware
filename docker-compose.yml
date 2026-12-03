@@ -59,6 +59,8 @@ services:
       MOSAIC_EMAIL_SMTP_PASSWORD: ${MOSAIC_EMAIL_SMTP_PASSWORD:-}
       MOSAIC_EMAIL_FROM: ${MOSAIC_EMAIL_FROM:-}
       MOSAIC_PUBLIC_APP_URL: ${MOSAIC_PUBLIC_APP_URL:-http://localhost:5173}
+      MOSAIC_EMAIL_OUTBOX_KEYRING: ${MOSAIC_EMAIL_OUTBOX_KEYRING:-}
+      MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID: ${MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID:-}
       MOSAIC_MFA_ENCRYPTION_KEY: ${MOSAIC_MFA_ENCRYPTION_KEY:-}
       MOSAIC_MFA_KEYRING: ${MOSAIC_MFA_KEYRING:-}
       MOSAIC_MFA_ACTIVE_KEY_ID: ${MOSAIC_MFA_ACTIVE_KEY_ID:-}
@@ -166,6 +168,38 @@ services:
       MOSAIC_AUDIT_VERIFY_KEY: ${MOSAIC_AUDIT_VERIFY_KEY:-}
       MOSAIC_AUDIT_KEY_ID: ${MOSAIC_AUDIT_KEY_ID:-default}
       MOSAIC_SQL_ECHO: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  email-outbox-dispatcher:
+    build: ./backend
+    container_name: mosaic-email-outbox-dispatcher
+    profiles: ["operations"]
+    command:
+      - python
+      - -m
+      - app.operations.email_outbox_dispatcher
+      - --installation-id
+      - ${MOSAIC_EMAIL_OUTBOX_INSTALLATION_ID:-${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}}
+      - --loop
+      - --interval-seconds
+      - ${MOSAIC_EMAIL_OUTBOX_INTERVAL_SECONDS:-15}
+      - --batch-size
+      - ${MOSAIC_EMAIL_OUTBOX_BATCH_SIZE:-20}
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_SQL_ECHO: "false"
+      MOSAIC_EMAIL_SMTP_HOST: ${MOSAIC_EMAIL_SMTP_HOST:-}
+      MOSAIC_EMAIL_SMTP_PORT: ${MOSAIC_EMAIL_SMTP_PORT:-587}
+      MOSAIC_EMAIL_SMTP_USERNAME: ${MOSAIC_EMAIL_SMTP_USERNAME:-}
+      MOSAIC_EMAIL_SMTP_PASSWORD: ${MOSAIC_EMAIL_SMTP_PASSWORD:-}
+      MOSAIC_EMAIL_FROM: ${MOSAIC_EMAIL_FROM:-}
+      MOSAIC_PUBLIC_APP_URL: ${MOSAIC_PUBLIC_APP_URL:-http://localhost:5173}
+      MOSAIC_EMAIL_OUTBOX_KEYRING: ${MOSAIC_EMAIL_OUTBOX_KEYRING:-}
+      MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID: ${MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
