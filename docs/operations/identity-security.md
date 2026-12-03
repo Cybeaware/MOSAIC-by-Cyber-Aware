@@ -73,6 +73,6 @@ Gli endpoint pubblici applicano rate limiting persistente per installazione, ind
 ### Limiti e verifiche richieste
 
 - Il provider SMTP deve essere configurato e collaudato dal deployment owner: nessuna credenziale reale è inclusa nel repository.
-- Il link email contiene un token nella query string della pagina frontend; il client lo rimuove dalla barra indirizzi subito dopo averlo letto. Il reverse proxy e i sistemi di analytics non devono registrare query string sensibili.
+- Il link email contiene il token nel fragment URL (non viene inviato nella richiesta HTTP); il client lo rimuove dalla barra indirizzi subito dopo averlo letto. Evitare comunque analytics di terze parti sulla pagina di autenticazione.
 - Non è ancora implementata una verifica DNS del dominio mittente (SPF/DKIM/DMARC) né un provider API dedicato.
 - Le suite CI verificano schema, contratti, migrazioni e build, ma occorrono test end-to-end con SMTP sandbox per deliverability, link, rate limiting, concorrenza, riuso/scadenza token e revoca sessioni.
