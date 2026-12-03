@@ -33,6 +33,7 @@ from app.models import (
     User,
     Job,
     JobAttempt,
+    OutboxEvent,
     Worker,
 )
 from app.modules.builtin import run_builtin
@@ -232,6 +233,16 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             db,
         )
         assert duplicate["id"] == first["id"]
+        queued_event = db.scalar(
+            select(OutboxEvent).where(
+                OutboxEvent.installation_id == installation_id,
+                OutboxEvent.event_type == "job.created",
+                OutboxEvent.aggregate_id == UUID(first["id"]),
+            )
+        )
+        assert queued_event is not None
+        assert queued_event.status == "pending"
+        assert queued_event.payload["module_key"] == MANIFEST["module_key"]
 
         with pytest.raises(HTTPException) as idempotency_conflict:
             create_job(
