@@ -143,6 +143,11 @@ export default function PostgresApp() {
   const [installationId, setInstallationId] = useState(DEFAULT_INSTALLATION)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot' | 'verify' | 'reset'>('login')
+  const [registrationName, setRegistrationName] = useState('')
+  const [resetToken, setResetToken] = useState('')
+  const [resetPassword, setResetPassword] = useState('')
+  const [confirmResetPassword, setConfirmResetPassword] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
@@ -263,6 +268,24 @@ export default function PostgresApp() {
   const [retentionReason, setRetentionReason] = useState('')
   const [holdReason, setHoldReason] = useState('')
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const action = params.get('mosaic_action')
+    const actionToken = params.get('token') || ''
+    const queryInstallation = params.get('installation_id') || ''
+    if (queryInstallation) setInstallationId(queryInstallation)
+    if (action === 'verify_email' && actionToken) {
+      setResetToken(actionToken)
+      setAuthMode('verify')
+      setNotice('Conferma il tuo indirizzo email per attivare l’account.')
+    } else if (action === 'reset_password' && actionToken) {
+      setResetToken(actionToken)
+      setAuthMode('reset')
+      setNotice('Scegli una nuova password per il tuo account.')
+    }
+    if (action) window.history.replaceState({}, '', window.location.pathname)
+  }, [])
+
   const selectedInvestigation = useMemo(
     () => investigations.find(item => item.id === selectedInvestigationId) || null,
     [investigations, selectedInvestigationId]
@@ -349,6 +372,69 @@ export default function PostgresApp() {
   useEffect(() => {
     if (selectedInvestigationId && token) void loadInvestigationData(selectedInvestigationId)
   }, [selectedInvestigationId, token, loadInvestigationData])
+
+  async function publicAuthRequest<T>(path: string, payload: Record<string, string>): Promise<T> {
+    if (!installationId.trim()) throw new Error('Inserisci l’ID installazione.')
+    const response = await fetch(API + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-MOSAIC-Installation-ID': installationId.trim() },
+      body: JSON.stringify(payload)
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Richiesta non riuscita.')
+    return result as T
+  }
+
+  async function submitRegistration(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await publicAuthRequest<{ message: string }>('/api/v1/auth/register', {
+        display_name: registrationName.trim(), email: email.trim(), password
+      })
+      setPassword(''); setAuthMode('login'); setNotice(result.message)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Registrazione non riuscita.') }
+    finally { setBusy(false) }
+  }
+
+  async function submitForgotPassword(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await publicAuthRequest<{ message: string }>('/api/v1/auth/password/forgot', { email: email.trim() })
+      setAuthMode('login'); setNotice(result.message)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Richiesta non riuscita.') }
+    finally { setBusy(false) }
+  }
+
+  async function resendVerification() {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await publicAuthRequest<{ message: string }>('/api/v1/auth/resend-verification', { email: email.trim() })
+      setNotice(result.message)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Invio non riuscito.') }
+    finally { setBusy(false) }
+  }
+
+  async function submitEmailVerification() {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await publicAuthRequest<{ message: string }>('/api/v1/auth/verify-email', { token: resetToken })
+      setResetToken(''); setAuthMode('login'); setNotice(result.message)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Verifica email non riuscita.') }
+    finally { setBusy(false) }
+  }
+
+  async function submitPasswordReset(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('')
+    try {
+      if (resetPassword !== confirmResetPassword) throw new Error('Le password non coincidono.')
+      const result = await publicAuthRequest<{ status: string }>('/api/v1/auth/password/reset', {
+        token: resetToken, new_password: resetPassword
+      })
+      setResetToken(''); setResetPassword(''); setConfirmResetPassword('')
+      setAuthMode('login'); setNotice('Password aggiornata. Accedi con la nuova password e completa MFA se richiesto.')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Reimpostazione non riuscita.') }
+    finally { setBusy(false) }
+  }
 
   async function login(event: FormEvent) {
     event.preventDefault()
@@ -1623,24 +1709,67 @@ export default function PostgresApp() {
       <div className="pg-login-shell">
         <div className="pg-login-card">
           <div className="pg-brand"><div className="pg-brand-mark">M</div><div><strong>MOSAIC</strong><small>BY CYBER AWARE</small></div></div>
-          <div className="pg-eyebrow">INTELLIGENCE PLATFORM / ACCESSO</div>
-          <h1>Benvenuto in MOSAIC<span>.</span></h1>
-          <p className="pg-muted">Accedi al tuo ambiente investigativo protetto.</p>
+          <div className="pg-eyebrow">INTELLIGENCE PLATFORM / ACCOUNT</div>
+          <h1>{authMode === 'register' ? 'Crea il tuo account' : authMode === 'forgot' ? 'Recupera l’accesso' : authMode === 'verify' ? 'Verifica email' : authMode === 'reset' ? 'Nuova password' : 'Benvenuto in MOSAIC'}<span>.</span></h1>
+          <p className="pg-muted">{authMode === 'register' ? 'La registrazione crea un’identità in attesa di verifica. Per accedere a un’organizzazione servirà un invito.' : authMode === 'forgot' ? 'Inserisci l’indirizzo associato all’account. Se esiste, riceverai un collegamento sicuro.' : authMode === 'verify' ? 'Conferma l’indirizzo email per attivare l’identità.' : authMode === 'reset' ? 'Il collegamento è monouso e scade dopo 30 minuti.' : 'Accedi al tuo ambiente investigativo protetto.'}</p>
           {error && <div className="pg-alert error">{error}</div>}
           {notice && <div className="pg-alert success">{notice}</div>}
-          <form onSubmit={login} className="pg-form">
+          <div className="pg-form">
             <label>ID installazione</label>
             <input value={installationId} onChange={event => setInstallationId(event.target.value)} placeholder="UUID installazione" required />
+          </div>
+
+          {authMode === 'login' && <>
+            <form onSubmit={login} className="pg-form">
+              <label>Email</label>
+              <input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} placeholder="nome@azienda.it" required />
+              <label>Password</label>
+              <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
+              <label>Codice MFA TOTP <span className="pg-muted">(se configurato)</span></label>
+              <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\\D/g, '').slice(0, 6))} placeholder="000000" />
+              <label>Codice di recupero <span className="pg-muted">(in alternativa al TOTP)</span></label>
+              <input autoComplete="off" maxLength={64} value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} placeholder="Codice monouso" />
+              <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Accesso in corso…' : <><KeyRound size={16}/> Accedi</>}</button>
+            </form>
+            <div className="pg-auth-links">
+              <button type="button" onClick={() => { setError(''); setNotice(''); setAuthMode('register') }}>Crea account</button>
+              <button type="button" onClick={() => { setError(''); setNotice(''); setAuthMode('forgot') }}>Password dimenticata?</button>
+              <button type="button" disabled={busy || !email.trim()} onClick={() => void resendVerification()}>Invia di nuovo la verifica email</button>
+            </div>
+          </>}
+
+          {authMode === 'register' && <form onSubmit={submitRegistration} className="pg-form">
+            <label>Nome visualizzato</label>
+            <input value={registrationName} onChange={event => setRegistrationName(event.target.value)} minLength={2} maxLength={160} required />
             <label>Email</label>
-            <input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} placeholder="nome@azienda.it" required />
-            <label>Password</label>
-            <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
-            <label>Codice MFA TOTP <span className="pg-muted">(se configurato)</span></label>
-            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
-            <label>Codice di recupero <span className="pg-muted">(in alternativa al TOTP)</span></label>
-            <input autoComplete="off" maxLength={64} value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} placeholder="Codice monouso" />
-            <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Accesso in corso…' : <><KeyRound size={16}/> Accedi</>}</button>
-          </form>
+            <input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required />
+            <label>Password (almeno 12 caratteri)</label>
+            <input type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} minLength={12} maxLength={256} required />
+            <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Creazione…' : 'Crea account'}</button>
+            <button className="pg-secondary" type="button" onClick={() => setAuthMode('login')}>Torna all’accesso</button>
+          </form>}
+
+          {authMode === 'forgot' && <form onSubmit={submitForgotPassword} className="pg-form">
+            <label>Email dell’account</label>
+            <input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required />
+            <button className="pg-primary" type="submit" disabled={busy}>{busy ? 'Invio…' : 'Invia istruzioni'}</button>
+            <button className="pg-secondary" type="button" onClick={() => setAuthMode('login')}>Torna all’accesso</button>
+          </form>}
+
+          {authMode === 'verify' && <div className="pg-form">
+            <button className="pg-primary" type="button" disabled={busy || !resetToken} onClick={() => void submitEmailVerification()}>{busy ? 'Verifica…' : 'Conferma indirizzo email'}</button>
+            <button className="pg-secondary" type="button" onClick={() => setAuthMode('login')}>Torna all’accesso</button>
+          </div>}
+
+          {authMode === 'reset' && <form onSubmit={submitPasswordReset} className="pg-form">
+            <label>Nuova password</label>
+            <input type="password" autoComplete="new-password" value={resetPassword} onChange={event => setResetPassword(event.target.value)} minLength={12} maxLength={256} required />
+            <label>Conferma nuova password</label>
+            <input type="password" autoComplete="new-password" value={confirmResetPassword} onChange={event => setConfirmResetPassword(event.target.value)} minLength={12} maxLength={256} required />
+            <button className="pg-primary" type="submit" disabled={busy || !resetToken}>{busy ? 'Aggiornamento…' : 'Reimposta password'}</button>
+            <button className="pg-secondary" type="button" onClick={() => setAuthMode('login')}>Torna all’accesso</button>
+          </form>}
+
           <div className="pg-login-foot"><ShieldCheck size={16}/> Sessioni revocabili · MFA · Controlli lato server</div>
           <p className="pg-small">La sessione non viene salvata in localStorage. Ricaricando la pagina dovrai autenticarti di nuovo.</p>
         </div>
