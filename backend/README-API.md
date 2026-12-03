@@ -55,9 +55,13 @@ Boto3 usa la propria credential chain (preferire workload identity/ruolo del ser
 
 Upload invia i byte al provider dopo aver calcolato SHA-256 localmente; il provider riceve anche metadata `sha256` e l'opzione SSE configurata. Il `VersionId` restituito (fino a 1.024 byte secondo le specifiche S3) viene salvato nell'EvidenceFile immutabile. Verifica e download richiedono espressamente quella versione. Le letture sono in streaming e non caricano l'intero oggetto in memoria. Il valore `null` o assente viene rifiutato quando il versioning è richiesto.
 
-### Privilegi del ruolo runtime
+### Identità e privilegi S3 separati
 
-Concedere al ruolo API solo i permessi strettamente necessari: `s3:GetBucketVersioning`, `s3:PutObject` e `s3:GetObjectVersion` sul bucket/prefix MOSAIC. **Non concedere `s3:DeleteObject` o `s3:DeleteObjectVersion`** al servizio runtime e non concedere `s3:PutBucketVersioning`: il versioning è configurato separatamente dall'amministratore del bucket. Per SSE-KMS, assegnare alla service identity i permessi KMS minimi per scrivere/leggere con la specifica key. La policy finale dipende dal provider e deve essere verificata nel deployment.
+Usare due service identity distinte:
+- **Runtime API** — solo `s3:GetBucketVersioning`, `s3:PutObject` e `s3:GetObjectVersion` sul bucket/prefix MOSAIC. Non concedere `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion` o `s3:PutBucketVersioning`.
+- **Reconciler** — solo `s3:GetBucketVersioning` e `s3:ListBucketVersions` sul bucket/prefix richiesto. Non concedere `s3:GetObjectVersion`, `s3:PutObject` o permessi di delete: il report richiede solo i metadati delle versioni.
+
+In Docker Compose le due credenziali sono configurate separatamente tramite `MOSAIC_S3_RUNTIME_*` e `MOSAIC_S3_RECONCILE_*`. In ambienti gestiti preferire IAM roles/workload identity distinti anziché chiavi statiche. Per SSE-KMS, assegnare alla service identity runtime i permessi KMS minimi per scrivere/leggere con la specifica key; il reconciler non deve avere accesso ai byte o alla key KMS. La policy finale dipende dal provider e deve essere verificata nel deployment.
 
 Se il caricamento S3 riesce ma la transazione PostgreSQL fallisce, l'oggetto non viene cancellato dal servizio runtime: viene segnalato come possibile orfano da riconciliare con un processo amministrativo separato. Questo processo di riconciliazione non è ancora implementato. La scelta evita di attribuire al ruolo API il potere di cancellare versioni di evidenze già acquisite.
 
@@ -235,6 +239,6 @@ Impostare `MOSAIC_AUDIT_INSTALLATION_ID` nel file `.env` all'UUID effettivo dell
 
 `docker compose --profile operations run --rm storage-reconcile`
 
-Il servizio usa il ruolo PostgreSQL `mosaic_reconciler` e monta il volume filesystem in sola lettura. Per S3 configurare credenziali/ruolo separati con permessi di listing versioni read-only (ad esempio `s3:ListBucketVersions` sul bucket/prefix); non riutilizzare il ruolo API. La riconciliazione S3 è paginata e include anche i delete marker.
+Il servizio usa il ruolo PostgreSQL `mosaic_reconciler` e monta il volume filesystem in sola lettura. Per S3 configurare credenziali/ruolo separati con permessi read-only `s3:ListBucketVersions` e `s3:GetBucketVersioning` sul bucket/prefix; non riutilizzare il ruolo API. La riconciliazione S3 è paginata e include anche i delete marker.
 
 Il processo restituisce JSON e termina con codice 0 se non trova differenze, 2 quando è richiesta revisione e codice diverso da zero in caso di configurazione/errore. Gli orfani sono solo segnalati: eventuali interventi richiedono un processo amministrativo separato e approvato. Non è implementata alcuna cancellazione automatica.
