@@ -25,6 +25,7 @@ from app.api.v1.quotas import router as quotas_router
 from app.api.v1.teams import router as teams_router
 from app.api.v1.organization_invitations import router as organization_invitations_router
 from app.api.v1.investigation_teams import router as investigation_teams_router
+from app.api.v1.investigation_organizations import router as investigation_organizations_router
 
 
 app = FastAPI(
@@ -65,6 +66,7 @@ app.include_router(quotas_router)
 app.include_router(teams_router)
 app.include_router(organization_invitations_router)
 app.include_router(investigation_teams_router)
+app.include_router(investigation_organizations_router)
 
 
 @app.get("/api/health")
