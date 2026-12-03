@@ -33,7 +33,7 @@ from app.models import (
     UserSession,
 )
 from app.security.mfa import decrypt_totp_secret, verify_totp_once
-from app.security.passwords import dummy_password_hash, verify_password
+from app.security.passwords import dummy_password_hash, hash_password, validate_password_policy, verify_password
 from app.security.tokens import create_session_token, hash_session_token
 from app.security.audit_chain import lock_installation_audit_chain
 
@@ -48,6 +48,12 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)
     otp: str | None = Field(default=None, pattern=r"^\d{6}$")
+
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
 
 
 def _now() -> datetime:
@@ -304,6 +310,70 @@ def login(
         "mfa_verified": session.mfa_verified,
         "user": {"id": str(user.id), "display_name": user.display_name, "email": email_row.email, "mfa_verified": session.mfa_verified},
     }
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Cambia la password solo dopo verifica della credenziale corrente.
+
+    Tutte le sessioni vengono revocate nella stessa transazione: l'utente
+    dovrà autenticarsi nuovamente con la nuova password.
+    """
+    credential = db.scalar(
+        select(UserCredential).where(
+            UserCredential.user_id == actor.user_id,
+            UserCredential.identity_installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if credential is None or not verify_password(payload.current_password, credential.password_hash):
+        raise HTTPException(status_code=403, detail="Password attuale non corretta.")
+
+    active_mfa = db.scalar(
+        select(UserMfaMethod.id).where(
+            UserMfaMethod.user_id == actor.user_id,
+            UserMfaMethod.identity_installation_id == actor.installation_id,
+            UserMfaMethod.status == "active",
+            UserMfaMethod.verified_at.is_not(None),
+        ).limit(1)
+    )
+    if active_mfa is not None and not actor.mfa_verified:
+        raise HTTPException(status_code=403, detail="Per cambiare la password è richiesta una sessione verificata con MFA.")
+
+    try:
+        validate_password_policy(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if verify_password(payload.new_password, credential.password_hash):
+        raise HTTPException(status_code=422, detail="La nuova password deve essere diversa da quella attuale.")
+
+    now = _now()
+    credential.password_hash = hash_password(payload.new_password)
+    credential.password_changed_at = now
+    credential.failed_attempts = 0
+    credential.locked_until = None
+
+    sessions = db.scalars(
+        select(UserSession).where(
+            UserSession.user_id == actor.user_id,
+            UserSession.identity_installation_id == actor.installation_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        ).with_for_update()
+    ).all()
+    for session in sessions:
+        session.revoked_at = now
+        session.revoke_reason = "password_changed"
+
+    _audit(
+        db, actor.installation_id, str(actor.user_id), "auth.password_changed", "success",
+        "Password aggiornata; tutte le sessioni attive sono state revocate.", occurred_at=now,
+    )
+    db.flush()
+    return {"status": "password_changed", "revoked_sessions": len(sessions), "reauthentication_required": True}
 
 
 @router.get("/me")
