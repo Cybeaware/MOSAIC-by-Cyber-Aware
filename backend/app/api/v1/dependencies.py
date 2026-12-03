@@ -19,6 +19,15 @@ from app.security.tokens import hash_session_token
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def session_matches_installation(session, requested_installation_id: UUID | None) -> bool:
+    """Fail closed quando token e tenant richiesto non coincidono."""
+    return bool(
+        session is not None
+        and requested_installation_id is not None
+        and session.identity_installation_id == requested_installation_id
+    )
+
+
 @dataclass(frozen=True)
 class CurrentActor:
     user_id: UUID
@@ -75,8 +84,7 @@ def get_current_actor(
         session is None
         or session.revoked_at is not None
         or session.expires_at <= now
-        or requested_installation_id is None
-        or session.identity_installation_id != requested_installation_id
+        or not session_matches_installation(session, requested_installation_id)
     ):
         raise HTTPException(status_code=401, detail="Sessione non valida o scaduta.")
 
