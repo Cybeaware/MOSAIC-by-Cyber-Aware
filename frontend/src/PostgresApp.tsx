@@ -1645,7 +1645,7 @@ export default function PostgresApp() {
                 <button className="pg-primary compact" type="submit" disabled={busy || !currentPassword || !newPassword || !confirmNewPassword}><LockKeyhole size={15}/> Aggiorna password</button>
               </form>
             </section>
-          </>
+          </>}
           {view === 'Overview' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">INVESTIGATION OPERATIONS</div><h1>Benvenuto, {user.display_name}<span>.</span></h1><p>Panoramica delle indagini e delle attività autorizzate.</p></div><button className="pg-primary compact" onClick={() => setModal(true)}><Plus size={16}/> Nuova indagine</button></section>
             <div className="pg-stats">
