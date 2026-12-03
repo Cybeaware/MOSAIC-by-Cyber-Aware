@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import logging
+import secrets
 import hashlib
 import hmac
 import json
 import os
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -20,10 +22,12 @@ from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.models import (
     AuthAttemptBucket,
+    EmailActionToken,
     Membership,
     SecurityAuditEvent,
     User,
@@ -38,12 +42,19 @@ from app.security.mfa import decrypt_totp_secret, verify_totp_once
 from app.security.passwords import dummy_password_hash, hash_password, validate_password_policy, verify_password
 from app.security.tokens import create_session_token, hash_session_token
 from app.security.audit_chain import lock_installation_audit_chain
+from app.security.email_delivery import (
+    EmailDeliveryError,
+    send_account_action_email,
+    validate_email_delivery_configuration,
+)
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 MAX_AUTH_ATTEMPTS = 8
 AUTH_WINDOW = timedelta(minutes=15)
 AUTH_BLOCK = timedelta(minutes=15)
+EMAIL_ACTION_TTL = timedelta(minutes=30)
+logger = logging.getLogger(__name__)
 
 
 class LoginRequest(BaseModel):
@@ -58,6 +69,361 @@ class LoginRequest(BaseModel):
             raise ValueError("Usa il codice TOTP oppure un codice di recupero, non entrambi.")
         return self
 
+
+
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    display_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=12, max_length=256)
+
+
+class EmailTokenRequest(BaseModel):
+    token: str = Field(min_length=30, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(EmailTokenRequest):
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
+def _public_action_bucket(
+    db: Session, installation_id: UUID, email_or_subject: str, remote_ip: str, now: datetime
+) -> AuthAttemptBucket:
+    key = _rate_limit_key(installation_id, email_or_subject, remote_ip)
+    return _auth_bucket(db, installation_id, key, now)
+
+
+def _new_email_action_token(
+    db: Session, user: User, installation_id: UUID, purpose: str, now: datetime
+) -> str:
+    previous = db.scalars(
+        select(EmailActionToken).where(
+            EmailActionToken.user_id == user.id,
+            EmailActionToken.identity_installation_id == installation_id,
+            EmailActionToken.purpose == purpose,
+            EmailActionToken.used_at.is_(None),
+            EmailActionToken.revoked_at.is_(None),
+        ).with_for_update()
+    ).all()
+    for item in previous:
+        item.revoked_at = now
+    raw_token = secrets.token_urlsafe(32)
+    db.add(EmailActionToken(
+        user_id=user.id,
+        identity_installation_id=installation_id,
+        purpose=purpose,
+        token_hash=sha256(raw_token.encode("utf-8")).hexdigest(),
+        created_at=now,
+        expires_at=now + EMAIL_ACTION_TTL,
+        used_at=None,
+        revoked_at=None,
+    ))
+    return raw_token
+
+
+def _deliver_account_action(
+    *, recipient: str, display_name: str, token: str, installation_id: UUID, purpose: str
+) -> None:
+    try:
+        send_account_action_email(
+            recipient=recipient,
+            display_name=display_name,
+            token=token,
+            installation_id=str(installation_id),
+            purpose=purpose,
+        )
+    except EmailDeliveryError as exc:
+        # Non registrare mai destinatario, URL o token. La risposta pubblica
+        # resta uniforme; l'utente può richiedere un nuovo invio.
+        logger.warning("Consegna email account non riuscita (%s).", type(exc).__name__)
+
+
+@router.post("/register", status_code=202)
+def register(
+    payload: RegisterRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Crea un'identità pending; nessuna membership viene assegnata automaticamente."""
+    installation_id = request.headers.get("X-MOSAIC-Installation-ID")
+    try:
+        installation_uuid = UUID(installation_id or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+    try:
+        validate_email_delivery_configuration()
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    try:
+        validate_password_policy(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    now = _now()
+    normalized = str(payload.email).strip().lower()
+    remote_ip = request.client.host if request.client else "unknown"
+    bucket = _public_action_bucket(db, installation_uuid, f"register:{normalized}", remote_ip, now)
+    if bucket.blocked_until is not None and bucket.blocked_until > now:
+        return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
+
+    existing = db.scalar(select(UserEmail.id).where(
+        UserEmail.identity_installation_id == installation_uuid,
+        UserEmail.normalized_email == normalized,
+    ))
+    if existing is not None:
+        bucket.attempts += 1
+        if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+            bucket.blocked_until = now + AUTH_BLOCK
+        return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
+
+    user = User(
+        id=uuid4(),
+        identity_installation_id=installation_uuid,
+        display_name=payload.display_name.strip(),
+        status="pending",
+    )
+    email_row = UserEmail(
+        id=uuid4(),
+        user_id=user.id,
+        identity_installation_id=installation_uuid,
+        email=normalized,
+        normalized_email=normalized,
+        verified_at=None,
+    )
+    credential = UserCredential(
+        id=uuid4(),
+        user_id=user.id,
+        identity_installation_id=installation_uuid,
+        password_hash=hash_password(payload.password),
+        password_changed_at=now,
+        failed_attempts=0,
+        locked_until=None,
+    )
+    db.add_all([user, email_row, credential])
+    raw_token = _new_email_action_token(db, user, installation_uuid, "email_verification", now)
+    bucket.attempts = 0
+    bucket.blocked_until = None
+    _audit(db, installation_uuid, "anonymous", "auth.registration_requested", "success",
+           "Creata identità pending in attesa di verifica email.", occurred_at=now)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
+    _deliver_account_action(
+        recipient=normalized, display_name=user.display_name, token=raw_token,
+        installation_id=installation_uuid, purpose="email_verification",
+    )
+    return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
+
+
+@router.post("/verify-email")
+def verify_email(
+    payload: EmailTokenRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    installation_id = request.headers.get("X-MOSAIC-Installation-ID")
+    try:
+        installation_uuid = UUID(installation_id or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+    now = _now()
+    token_hash = sha256(payload.token.encode("utf-8")).hexdigest()
+    item = db.scalar(select(EmailActionToken).where(
+        EmailActionToken.identity_installation_id == installation_uuid,
+        EmailActionToken.purpose == "email_verification",
+        EmailActionToken.token_hash == token_hash,
+        EmailActionToken.used_at.is_(None),
+        EmailActionToken.revoked_at.is_(None),
+        EmailActionToken.expires_at > now,
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(status_code=400, detail="Il collegamento non è valido o è scaduto.")
+    user = db.scalar(select(User).where(
+        User.id == item.user_id,
+        User.identity_installation_id == installation_uuid,
+    ).with_for_update())
+    email_row = db.scalar(select(UserEmail).where(
+        UserEmail.user_id == item.user_id,
+        UserEmail.identity_installation_id == installation_uuid,
+    ).with_for_update())
+    if user is None or email_row is None or user.status not in {"pending", "active"}:
+        raise HTTPException(status_code=400, detail="Il collegamento non è valido o è scaduto.")
+    item.used_at = now
+    email_row.verified_at = email_row.verified_at or now
+    user.status = "active"
+    _audit(db, installation_uuid, str(user.id), "auth.email_verified", "success",
+           "Indirizzo email verificato; identità attivata.", occurred_at=now)
+    db.flush()
+    return {"status": "verified", "message": "Email verificata. Ora puoi accedere o accettare un invito organizzativo."}
+
+
+@router.post("/resend-verification", status_code=202)
+def resend_verification(
+    payload: ResendVerificationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    installation_id = request.headers.get("X-MOSAIC-Installation-ID")
+    try:
+        installation_uuid = UUID(installation_id or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+    try:
+        validate_email_delivery_configuration()
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    now = _now()
+    normalized = str(payload.email).strip().lower()
+    remote_ip = request.client.host if request.client else "unknown"
+    bucket = _public_action_bucket(db, installation_uuid, f"resend:{normalized}", remote_ip, now)
+    if bucket.blocked_until is not None and bucket.blocked_until > now:
+        return {"message": "Se l'account necessita di verifica, riceverai un messaggio."}
+    pair = db.execute(
+        select(UserEmail, User)
+        .join(User, (User.id == UserEmail.user_id) & (User.identity_installation_id == UserEmail.identity_installation_id))
+        .where(UserEmail.identity_installation_id == installation_uuid, UserEmail.normalized_email == normalized)
+        .with_for_update()
+    ).first()
+    if pair and pair[0].verified_at is None and pair[1].status == "pending":
+        raw_token = _new_email_action_token(db, pair[1], installation_uuid, "email_verification", now)
+        db.flush()
+        db.commit()
+        _deliver_account_action(
+            recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
+            installation_id=installation_uuid, purpose="email_verification",
+        )
+    else:
+        bucket.attempts += 1
+        if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+            bucket.blocked_until = now + AUTH_BLOCK
+    return {"message": "Se l'account necessita di verifica, riceverai un messaggio."}
+
+
+@router.post("/password/forgot", status_code=202)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    installation_id = request.headers.get("X-MOSAIC-Installation-ID")
+    try:
+        installation_uuid = UUID(installation_id or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+    try:
+        validate_email_delivery_configuration()
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    now = _now()
+    normalized = str(payload.email).strip().lower()
+    remote_ip = request.client.host if request.client else "unknown"
+    bucket = _public_action_bucket(db, installation_uuid, f"password-reset:{normalized}", remote_ip, now)
+    if bucket.blocked_until is not None and bucket.blocked_until > now:
+        return {"message": "Se l'account esiste, riceverai le istruzioni per reimpostare la password."}
+    pair = db.execute(
+        select(UserEmail, User)
+        .join(User, (User.id == UserEmail.user_id) & (User.identity_installation_id == UserEmail.identity_installation_id))
+        .where(
+            UserEmail.identity_installation_id == installation_uuid,
+            UserEmail.normalized_email == normalized,
+            UserEmail.verified_at.is_not(None),
+            User.status == "active",
+        ).with_for_update()
+    ).first()
+    if pair:
+        raw_token = _new_email_action_token(db, pair[1], installation_uuid, "password_reset", now)
+        bucket.attempts = 0
+        bucket.blocked_until = None
+        db.flush()
+        db.commit()
+        _deliver_account_action(
+            recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
+            installation_id=installation_uuid, purpose="password_reset",
+        )
+    else:
+        bucket.attempts += 1
+        if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+            bucket.blocked_until = now + AUTH_BLOCK
+    return {"message": "Se l'account esiste, riceverai le istruzioni per reimpostare la password."}
+
+
+@router.post("/password/reset")
+def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    installation_id = request.headers.get("X-MOSAIC-Installation-ID")
+    try:
+        installation_uuid = UUID(installation_id or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+    try:
+        validate_password_policy(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    now = _now()
+    token_hash = sha256(payload.token.encode("utf-8")).hexdigest()
+    item = db.scalar(select(EmailActionToken).where(
+        EmailActionToken.identity_installation_id == installation_uuid,
+        EmailActionToken.purpose == "password_reset",
+        EmailActionToken.token_hash == token_hash,
+        EmailActionToken.used_at.is_(None),
+        EmailActionToken.revoked_at.is_(None),
+        EmailActionToken.expires_at > now,
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(status_code=400, detail="Il collegamento non è valido o è scaduto.")
+    user = db.scalar(select(User).where(
+        User.id == item.user_id,
+        User.identity_installation_id == installation_uuid,
+        User.status == "active",
+    ).with_for_update())
+    credential = db.scalar(select(UserCredential).where(
+        UserCredential.user_id == item.user_id,
+        UserCredential.identity_installation_id == installation_uuid,
+    ).with_for_update())
+    if user is None or credential is None:
+        raise HTTPException(status_code=400, detail="Il collegamento non è valido o è scaduto.")
+    credential.password_hash = hash_password(payload.new_password)
+    credential.password_changed_at = now
+    credential.failed_attempts = 0
+    credential.locked_until = None
+    item.used_at = now
+    other_tokens = db.scalars(select(EmailActionToken).where(
+        EmailActionToken.user_id == item.user_id,
+        EmailActionToken.identity_installation_id == installation_uuid,
+        EmailActionToken.purpose == "password_reset",
+        EmailActionToken.id != item.id,
+        EmailActionToken.used_at.is_(None),
+        EmailActionToken.revoked_at.is_(None),
+    ).with_for_update()).all()
+    for other in other_tokens:
+        other.revoked_at = now
+    sessions = db.scalars(select(UserSession).where(
+        UserSession.user_id == item.user_id,
+        UserSession.identity_installation_id == installation_uuid,
+        UserSession.revoked_at.is_(None),
+        UserSession.expires_at > now,
+    ).with_for_update()).all()
+    for session in sessions:
+        session.revoked_at = now
+        session.revoke_reason = "password_reset"
+    _audit(db, installation_uuid, str(user.id), "auth.password_reset", "success",
+           "Password reimpostata tramite token email; sessioni attive revocate.", occurred_at=now)
+    db.flush()
+    return {"status": "password_reset", "reauthentication_required": True}
 
 
 class ChangePasswordRequest(BaseModel):
