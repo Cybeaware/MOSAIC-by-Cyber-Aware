@@ -186,7 +186,7 @@ def replay_dead_letter(
             installation_id=str(actor.installation_id),
             invitation_id=str(invitation_id),
         )
-    except (KeyError, TypeError, ValueError, EmailDeliveryError) as exc:
+    except (KeyError, TypeError, ValueError, AttributeError, EmailDeliveryError) as exc:
         raise HTTPException(
             status_code=409,
             detail="Token invito non decifrabile: verificare il keyring storico prima del replay.",
