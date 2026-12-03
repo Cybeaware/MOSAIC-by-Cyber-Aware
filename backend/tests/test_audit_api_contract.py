@@ -9,6 +9,9 @@ from app.security.authorization import PolicyDecision, Principal, ResourceContex
 def test_audit_integrity_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/audit/security/integrity" in paths
+    assert "/api/v1/audit/public-key" in paths
+    assert "/api/v1/audit/checkpoints" in paths
+    assert "/api/v1/audit/checkpoints/{checkpoint_id}/verify" in paths
     assert "/api/v1/investigations/{investigation_id}/audit/integrity" in paths
     assert "/api/v1/investigations/{investigation_id}/evidence/{evidence_id}/custody/integrity" in paths
 
@@ -16,6 +19,14 @@ def test_audit_integrity_routes_are_registered():
 def test_security_audit_integrity_requires_authentication():
     response = TestClient(app).get(
         "/api/v1/audit/security/integrity",
+        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
+    )
+    assert response.status_code == 401
+
+
+def test_checkpoint_creation_requires_authentication():
+    response = TestClient(app).post(
+        "/api/v1/audit/checkpoints",
         headers={"X-MOSAIC-Installation-ID": str(uuid4())},
     )
     assert response.status_code == 401
