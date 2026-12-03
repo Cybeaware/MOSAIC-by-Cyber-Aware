@@ -90,3 +90,33 @@ def test_load_snapshot_rejects_invalid_shape(tmp_path):
 
     with pytest.raises((ValueError, KeyError)):
         _load_snapshot(str(path))
+
+
+def test_restore_gate_blocks_when_deletion_target_identity_changed():
+    entry_id = str(uuid4())
+    external_target = str(uuid4())
+    restored_target = str(uuid4())
+    external = snapshot(entries=[{
+        "id": entry_id, "target_type": "evidence", "target_id": external_target,
+        "scope_id": None, "status": "pending",
+    }])
+    restored = [{
+        "id": entry_id, "target_type": "evidence", "target_id": restored_target,
+        "scope_id": None, "status": "pending",
+    }]
+
+    report = build_restore_gate_report(INSTALLATION, restored, [], external)
+
+    assert any(item["type"] == "deletion_entry_identity_divergence" for item in report["blockers"])
+
+
+def test_restore_gate_blocks_unexpected_restored_registry_entries():
+    restored_id = str(uuid4())
+    restored = [{
+        "id": restored_id, "target_type": "report", "target_id": str(uuid4()),
+        "scope_id": None, "status": "pending",
+    }]
+
+    report = build_restore_gate_report(INSTALLATION, restored, [], snapshot())
+
+    assert any(item["type"] == "restored_deletion_entry_not_in_external_snapshot" for item in report["blockers"])
