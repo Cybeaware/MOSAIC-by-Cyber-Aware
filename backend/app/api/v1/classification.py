@@ -332,22 +332,14 @@ def request_declassification(
     if target >= current:
         raise HTTPException(status_code=422, detail="La richiesta deve ridurre il livello di classificazione.")
 
-    if payload.resource_type == "evidence":
-        parent_level = parse_level(investigation.classification_level)
-        if target < parent_level:
-            raise HTTPException(
-                status_code=422,
-                detail="Un reperto non può essere declassificato al di sotto della classificazione dell'indagine che lo contiene.",
-            )
-    else:
+    if payload.resource_type == "investigation":
         child_levels = db.scalars(
             select(Evidence.classification_level).where(
                 Evidence.investigation_id == investigation.id,
                 Evidence.installation_id == actor.installation_id,
             )
         ).all()
-        highest_child = most_restrictive(*child_levels)
-        if highest_child > target:
+        if child_levels and most_restrictive(*child_levels) > target:
             raise HTTPException(
                 status_code=409,
                 detail="Prima di declassificare l'indagine occorre rivalutare separatamente i reperti con classificazione superiore.",
@@ -485,11 +477,23 @@ def approve_declassification(
     resource = _resolve_resource(
         db, actor, investigation, request.resource_type, request.resource_id
     )
-    if resource.classification_level != request.current_level:
+    if _effective_level(db, request.resource_type, resource) != request.current_level:
         raise HTTPException(
             status_code=409,
-            detail="La classificazione è cambiata dopo la richiesta. È necessaria una nuova valutazione.",
+            detail="La classificazione effettiva è cambiata dopo la richiesta. È necessaria una nuova valutazione.",
         )
+    if request.resource_type == "investigation":
+        child_levels = db.scalars(
+            select(Evidence.classification_level).where(
+                Evidence.investigation_id == investigation.id,
+                Evidence.installation_id == actor.installation_id,
+            )
+        ).all()
+        if child_levels and most_restrictive(*child_levels) > parse_level(request.requested_level):
+            raise HTTPException(
+                status_code=409,
+                detail="Un reperto mantiene una classificazione superiore al livello richiesto per l'indagine.",
+            )
     try:
         target = validate_declassification(
             PolicyDeclassificationRequest(
@@ -556,6 +560,7 @@ def approve_declassification(
         "status": request.status,
         "previous_level": previous,
         "new_level": new_level,
+        "effective_level": _effective_level(db, request.resource_type, resource),
         "approver_id": str(request.approver_id),
         "approval_reference": request.approval_reference,
     }
