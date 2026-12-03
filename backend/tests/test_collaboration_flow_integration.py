@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, text
+from fastapi import HTTPException
+from sqlalchemy import delete, select, text
 
 from app.api.v1.collaboration import (
     InvitationAccept,
@@ -166,10 +167,13 @@ def test_invitation_acceptance_and_owner_transfer_are_atomic_and_scoped():
                 db,
             )
             assert created["token"]
-            assert "token" not in db.scalar(
-                __import__("sqlalchemy").select(InvestigationInvitation)
-                .where(InvestigationInvitation.id == created["invitation_id"])
-            ).__dict__
+            invitation_before_accept = db.scalar(
+                select(InvestigationInvitation).where(
+                    InvestigationInvitation.id == created["invitation_id"]
+                )
+            )
+            assert invitation_before_accept.token_hash != created["token"]
+            assert not hasattr(invitation_before_accept, "token")
 
             accepted = accept_invitation(
                 InvitationAccept(token=created["token"]),
@@ -179,7 +183,7 @@ def test_invitation_acceptance_and_owner_transfer_are_atomic_and_scoped():
             assert accepted["status"] == "active"
             assert accepted["role_code"] == "operator"
 
-            invitation_row = db.get(InvestigationInvitation, __import__("uuid").UUID(created["invitation_id"]))
+            invitation_row = db.get(InvestigationInvitation, UUID(created["invitation_id"]))
             assert invitation_row.status == "accepted"
             assert invitation_row.token_hash
             assert invitation_row.token_hash != created["token"]
@@ -195,7 +199,7 @@ def test_invitation_acceptance_and_owner_transfer_are_atomic_and_scoped():
             db.refresh(investigation)
             db.refresh(owner_participant)
             analyst_participant = db.scalar(
-                __import__("sqlalchemy").select(InvestigationParticipant).where(
+                select(InvestigationParticipant).where(
                     InvestigationParticipant.investigation_id == investigation_id,
                     InvestigationParticipant.user_id == analyst_user_id,
                 )
@@ -204,12 +208,13 @@ def test_invitation_acceptance_and_owner_transfer_are_atomic_and_scoped():
             assert owner_participant.role_code == "admin"
             assert analyst_participant.role_code == "owner"
 
-            with pytest.raises(Exception):
+            with pytest.raises(HTTPException) as replay_error:
                 accept_invitation(
                     InvitationAccept(token=created["token"]),
                     analyst_actor,
                     db,
                 )
+            assert replay_error.value.status_code == 409
             db.rollback()
         finally:
             # La cleanup viene eseguita con il contesto dell'installazione di test.
