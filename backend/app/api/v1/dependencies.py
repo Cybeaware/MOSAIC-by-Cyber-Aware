@@ -34,6 +34,7 @@ class CurrentActor:
     installation_id: UUID
     session_id: UUID
     mfa_verified: bool
+    mfa_recovery_used: bool
     memberships: tuple[Membership, ...]
 
 
@@ -130,11 +131,19 @@ def get_current_actor(
         if active_mfa is not None and not session.mfa_verified:
             raise HTTPException(status_code=403, detail="Sessione non verificata con MFA.")
 
+    if session.mfa_recovery_used and request.url.path not in {
+        "/api/v1/auth/mfa/totp/status",
+        "/api/v1/auth/mfa/totp/enroll",
+        "/api/v1/auth/mfa/totp/verify",
+    }:
+        raise HTTPException(status_code=403, detail="È stato usato un codice di recupero: sostituisci il dispositivo MFA prima di continuare.")
+
     session.last_used_at = now
     return CurrentActor(
         user_id=user.id,
         installation_id=session.identity_installation_id,
         session_id=session.id,
         mfa_verified=bool(session.mfa_verified),
+        mfa_recovery_used=bool(session.mfa_recovery_used),
         memberships=memberships,
     )
