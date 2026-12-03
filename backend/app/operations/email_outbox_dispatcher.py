@@ -92,6 +92,7 @@ def dispatch_once(installation_id: UUID, *, batch_size: int = 20) -> dict[str, i
                 display_name = user.display_name
                 organization_name = organization.name
                 role_code = invitation.role_code
+                expires_at = invitation.expires_at
 
             token = decrypt_email_outbox_token(
                 envelope=payload["encrypted_token"],
@@ -101,7 +102,7 @@ def dispatch_once(installation_id: UUID, *, batch_size: int = 20) -> dict[str, i
             send_organization_invitation_email(
                 recipient=recipient, display_name=display_name,
                 organization_name=organization_name, role_code=role_code,
-                token=token, installation_id=str(installation_id),
+                token=token, installation_id=str(installation_id), expires_at=expires_at,
             )
 
             with tenant_session(installation_id) as db:
