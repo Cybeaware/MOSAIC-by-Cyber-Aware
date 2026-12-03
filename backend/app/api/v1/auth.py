@@ -174,15 +174,15 @@ def register(
     bucket = _public_action_bucket(db, installation_uuid, f"register:{normalized}", remote_ip, now)
     if bucket.blocked_until is not None and bucket.blocked_until > now:
         return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
+    bucket.attempts += 1
+    if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+        bucket.blocked_until = now + AUTH_BLOCK
 
     existing = db.scalar(select(UserEmail.id).where(
         UserEmail.identity_installation_id == installation_uuid,
         UserEmail.normalized_email == normalized,
     ))
     if existing is not None:
-        bucket.attempts += 1
-        if bucket.attempts >= MAX_AUTH_ATTEMPTS:
-            bucket.blocked_until = now + AUTH_BLOCK
         return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
 
     user = User(
@@ -210,8 +210,6 @@ def register(
     )
     db.add_all([user, email_row, credential])
     raw_token = _new_email_action_token(db, user, installation_uuid, "email_verification", now)
-    bucket.attempts = 0
-    bucket.blocked_until = None
     _audit(db, installation_uuid, "anonymous", "auth.registration_requested", "success",
            "Creata identità pending in attesa di verifica email.", occurred_at=now)
     try:
@@ -238,6 +236,13 @@ def verify_email(
     except ValueError:
         raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
     now = _now()
+    remote_ip = request.client.host if request.client else "unknown"
+    bucket = _public_action_bucket(db, installation_uuid, f"verify:{sha256(payload.token.encode('utf-8')).hexdigest()}", remote_ip, now)
+    if bucket.blocked_until is not None and bucket.blocked_until > now:
+        raise HTTPException(status_code=429, detail="Verifiche temporaneamente limitate.")
+    bucket.attempts += 1
+    if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+        bucket.blocked_until = now + AUTH_BLOCK
     token_hash = sha256(payload.token.encode("utf-8")).hexdigest()
     item = db.scalar(select(EmailActionToken).where(
         EmailActionToken.identity_installation_id == installation_uuid,
@@ -289,6 +294,9 @@ def resend_verification(
     bucket = _public_action_bucket(db, installation_uuid, f"resend:{normalized}", remote_ip, now)
     if bucket.blocked_until is not None and bucket.blocked_until > now:
         return {"message": "Se l'account necessita di verifica, riceverai un messaggio."}
+    bucket.attempts += 1
+    if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+        bucket.blocked_until = now + AUTH_BLOCK
     pair = db.execute(
         select(UserEmail, User)
         .join(User, (User.id == UserEmail.user_id) & (User.identity_installation_id == UserEmail.identity_installation_id))
@@ -303,10 +311,6 @@ def resend_verification(
             recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
             installation_id=installation_uuid, purpose="email_verification",
         )
-    else:
-        bucket.attempts += 1
-        if bucket.attempts >= MAX_AUTH_ATTEMPTS:
-            bucket.blocked_until = now + AUTH_BLOCK
     return {"message": "Se l'account necessita di verifica, riceverai un messaggio."}
 
 
@@ -331,6 +335,9 @@ def forgot_password(
     bucket = _public_action_bucket(db, installation_uuid, f"password-reset:{normalized}", remote_ip, now)
     if bucket.blocked_until is not None and bucket.blocked_until > now:
         return {"message": "Se l'account esiste, riceverai le istruzioni per reimpostare la password."}
+    bucket.attempts += 1
+    if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+        bucket.blocked_until = now + AUTH_BLOCK
     pair = db.execute(
         select(UserEmail, User)
         .join(User, (User.id == UserEmail.user_id) & (User.identity_installation_id == UserEmail.identity_installation_id))
@@ -343,18 +350,12 @@ def forgot_password(
     ).first()
     if pair:
         raw_token = _new_email_action_token(db, pair[1], installation_uuid, "password_reset", now)
-        bucket.attempts = 0
-        bucket.blocked_until = None
         db.flush()
         db.commit()
         _deliver_account_action(
             recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
             installation_id=installation_uuid, purpose="password_reset",
         )
-    else:
-        bucket.attempts += 1
-        if bucket.attempts >= MAX_AUTH_ATTEMPTS:
-            bucket.blocked_until = now + AUTH_BLOCK
     return {"message": "Se l'account esiste, riceverai le istruzioni per reimpostare la password."}
 
 
@@ -374,6 +375,13 @@ def reset_password(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     now = _now()
+    remote_ip = request.client.host if request.client else "unknown"
+    bucket = _public_action_bucket(db, installation_uuid, f"reset:{sha256(payload.token.encode('utf-8')).hexdigest()}", remote_ip, now)
+    if bucket.blocked_until is not None and bucket.blocked_until > now:
+        raise HTTPException(status_code=429, detail="Tentativi temporaneamente limitati.")
+    bucket.attempts += 1
+    if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+        bucket.blocked_until = now + AUTH_BLOCK
     token_hash = sha256(payload.token.encode("utf-8")).hexdigest()
     item = db.scalar(select(EmailActionToken).where(
         EmailActionToken.identity_installation_id == installation_uuid,
