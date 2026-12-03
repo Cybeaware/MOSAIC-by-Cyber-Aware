@@ -60,8 +60,8 @@ def _staging_path(file_id: UUID) -> Path:
 def _storage_or_503(backend_name: str | None = None):
     try:
         return get_evidence_storage(backend_name)
-    except RuntimeError as exc:
-        logger.error("Storage evidenze non disponibile: %s", exc)
+    except Exception as exc:
+        logger.exception("Configurazione/provider storage evidenze non disponibile")
         raise HTTPException(
             status_code=503,
             detail="Storage evidenze non configurato o non disponibile.",
@@ -227,12 +227,19 @@ async def upload_evidence(
             destination.flush()
             os.fsync(destination.fileno())
 
-        stored_object = storage.store_file(
-            temporary_path,
-            storage_key,
-            content_type=file.content_type,
-            sha256_hex=digest.hexdigest(),
-        )
+        try:
+            stored_object = storage.store_file(
+                temporary_path,
+                storage_key,
+                content_type=file.content_type,
+                sha256_hex=digest.hexdigest(),
+            )
+        except Exception as exc:
+            logger.exception("Upload storage fallito per evidence file %s", file_id)
+            raise HTTPException(
+                status_code=503,
+                detail="Storage evidenze temporaneamente non disponibile.",
+            ) from exc
 
         record = Evidence(
             id=evidence_id,
@@ -281,6 +288,8 @@ async def upload_evidence(
             "size_bytes": size,
             "hash_algorithm": "sha256",
             "content_hash": digest.hexdigest(),
+            "storage_backend": storage.backend_name,
+            "storage_version_id": stored_object.version_id,
         })
         db.commit()
     except Exception:
@@ -398,7 +407,12 @@ def verify_evidence(
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
     storage = _storage_or_503(evidence_file.storage_backend)
-    if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
+    try:
+        object_exists = storage.exists(evidence_file.storage_key, evidence_file.storage_version_id)
+    except Exception as exc:
+        logger.exception("Controllo esistenza storage fallito per evidenza %s", evidence.id)
+        raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
+    if not object_exists:
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
 
     digest = sha256()
@@ -428,6 +442,8 @@ def verify_evidence(
             "evidence_file_id": str(evidence_file.id),
             "algorithm": evidence_file.hash_algorithm,
             "result": "match" if matches else "mismatch",
+            "storage_backend": evidence_file.storage_backend,
+            "storage_version_id": evidence_file.storage_version_id,
         },
         occurred_at=now,
     )
