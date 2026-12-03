@@ -1504,7 +1504,7 @@ export default function PostgresApp() {
 
           {view === 'Evidence vault' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">DIGITAL FORENSICS / EVIDENCE</div><h1>Evidence Vault<span>.</span></h1><p>Originali immutabili, acquisizioni distinte, hash e provenienza.</p></div><div className="pg-counter"><Fingerprint size={18}/><b>{evidence.length}</b><small>reperti nell’indagine</small></div></section>
-            <div className="pg-panel pg-upload-panel"><div className="pg-panel-head"><div><h2>Nuovo reperto</h2><p>Limite di sviluppo: 25 MB per file. Storage su filesystem locale.</p></div><span className="pg-status">SHA-256</span></div>
+            <div className="pg-panel pg-upload-panel"><div className="pg-panel-head"><div><h2>Nuovo reperto</h2><p>Limite di sviluppo: 25 MB per file. Storage filesystem per sviluppo o bucket S3-compatible versionato, secondo configurazione.</p></div><span className="pg-status">SHA-256</span></div>
               <form className="pg-upload-form" onSubmit={uploadEvidence}>
                 <label>Indagine<select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)} required><option value="">Seleziona un’indagine</option>{investigations.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}</select></label>
                 <label>File originale<input type="file" onChange={event => setSelectedFile(event.target.files?.[0] || null)} required/></label>
