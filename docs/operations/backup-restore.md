@@ -1,0 +1,91 @@
+# MOSAIC — Runbook backup, verifica e restore PostgreSQL
+
+**Stato:** procedura operativa proposta per ambienti controllati. Non costituisce prova di disaster recovery né certificazione. RPO/RTO, frequenza, retention, regioni, cifratura e responsabilità operative sono ancora **APERTO**.
+
+## 1. Principi obbligatori
+
+- Backup PostgreSQL e backup/versioning dello storage evidenze sono due flussi distinti: un dump DB non contiene i byte degli oggetti S3/filesystem.
+- Usare un account/ruolo backup separato, privilegiato solo quanto necessario, credenziali temporanee e archivio cifrato/immutabile gestito fuori dal database.
+- Conservare copie indipendenti, idealmente in account/progetto e regione separati; testare periodicamente il recupero.
+- Non ripristinare mai sopra l'unico database operativo come prima prova. Eseguire il primo restore in un database/ambiente isolato.
+- Non considerare un digest corretto come prova di autenticità o completezza.
+- Non includere password, token o chiavi nei comandi, manifest o log.
+
+## 2. Creazione manuale di un dump PostgreSQL
+
+Eseguire da un host amministrativo controllato con client PostgreSQL compatibile con il server:
+
+```bash
+umask 077
+export PGHOST="<db-host>"
+export PGPORT="5432"
+export PGUSER="<backup-role>"
+export PGDATABASE="<mosaic-db>"
+export PGPASSFILE="<path-to-protected-pgpass>"
+pg_dump --format=custom --no-owner --no-acl --file="mosaic-$(date -u +%Y%m%dT%H%M%SZ).dump"
+```
+
+Usare TLS con verifica del certificato e il metodo di autenticazione previsto dall'ambiente. Non inserire password in chiaro nella command line. Conservare il dump in un volume temporaneo protetto e trasferirlo subito all'archivio backup cifrato approvato.
+
+Il comando sopra è manuale: **non esiste ancora uno scheduler/servizio backup automatico MOSAIC**.
+
+## 3. Generare e verificare il manifest locale
+
+Dalla directory `backend`, con `pg_restore` installato:
+
+```bash
+python -m app.operations.backup_artifact create-manifest \
+  --backup "<path-to-dump>" \
+  --output "<path-to-dump.manifest.json>" \
+  --installation-id "<installation-uuid>"
+
+python -m app.operations.backup_artifact verify \
+  --manifest "<path-to-dump.manifest.json>" \
+  --backup "<path-to-dump>"
+```
+
+Il comando controlla che `pg_restore --list` riconosca l'archivio custom, calcola SHA-256 in streaming e confronta dimensione e digest durante la verifica. Il manifest prodotto non è firmato: per uso reale va firmato o autenticato con un sistema KMS/HSM e conservato separatamente dal dump. Un manifest e un dump modificabili dallo stesso attore non costituiscono una radice di fiducia.
+
+## 4. Storage evidenze
+
+Il dump PostgreSQL contiene riferimenti, hash, version ID e metadati, non i file evidenza. Configurare separatamente:
+- S3-compatible: versioning abilitato e replica/copia verso un account o bucket indipendente; conservare le versioni esatte referenziate da `EvidenceFile`;
+- filesystem: snapshot/backup coerente del volume con permessi, ACL e metadati; non copiare mentre sono in corso upload se non si usa uno snapshot consistente.
+
+Prima del rilascio, definire e testare Object Lock/WORM, retention, cifratura, gestione chiavi, separazione credenziali e restore delle versioni. Non sono attualmente configurati o verificati dal codice.
+
+Dopo il ripristino DB e storage, eseguire il report read-only:
+```bash
+python -m app.security.storage_reconciliation --installation-id "<installation-uuid>"
+```
+Il report confronta inventario e riferimenti e ricalcola i digest dei contenuti disponibili. Qualsiasi stato diverso da `ok` richiede revisione prima di riaprire l'installazione.
+
+## 5. Restore controllato in ambiente isolato
+
+1. Creare un nuovo database vuoto isolato con accesso di rete limitato e senza credenziali di produzione per le applicazioni.
+2. Verificare hash e manifest del dump.
+3. Ispezionare l'archivio con `pg_restore --list`.
+4. Ripristinare nel database isolato con un ruolo amministrativo dedicato:
+   ```bash
+   pg_restore --exit-on-error --no-owner --no-acl --dbname="<isolated-restore-db>" "<path-to-dump>"
+   ```
+5. Applicare la procedura migrazioni prevista per la versione del codice che si intende ripristinare; non applicare automaticamente migrazioni da una versione più nuova senza change review.
+6. Verificare schema, conteggi, vincoli, RLS/ FORCE RLS, policy tenant, ruoli runtime e accesso negato cross-tenant.
+7. Ripristinare le versioni storage indipendentemente e verificare che gli oggetti referenziati esistano.
+8. Eseguire test applicativi, audit chain e riconciliazione storage. Registrare risultati, eccezioni e approvazioni.
+9. Prima di un eventuale cutover, eseguire una revisione formale del restore e un piano di rollback. Il cutover non è automatizzato da questo runbook.
+
+## 6. Registro cancellazioni e legal hold
+
+Le policy retention, i legal hold e il deletion registry MOSAIC sono attualmente registrati nel database, ma il worker che esegue la cancellazione fisica non è implementato. Di conseguenza:
+- un restore può reintrodurre record che erano stati cancellati dopo il backup;
+- non esiste ancora un processo automatico che riapplichi le cancellazioni pendenti dopo il restore;
+- non dichiarare completata una cancellazione fisica solo perché esiste una voce nel registry.
+
+Prima di rendere nuovamente accessibile un restore, confrontare il deletion registry con le richieste di cancellazione esterne/indipendenti e i legal hold; bloccare la riapertura finché le decisioni non sono state riconciliate. La progettazione di un registro cancellazioni indipendente dal DB e di un processo idempotente post-restore è un'attività ancora da completare.
+
+## 7. Evidenze da conservare
+
+Per ogni prova di backup/restore registrare: installation ID, ambiente, versione MOSAIC, versione PostgreSQL/client, timestamp UTC, ID backup, digest, posizione protetta del manifest, esito `pg_restore --list`, esito restore, controlli RLS, esito riconciliazione storage, tempi effettivi, eccezioni, operatore e approvatore.
+
+**Non dichiarare RPO/RTO raggiunti** finché non sono stati definiti formalmente e misurati con prove end-to-end ripetibili.
