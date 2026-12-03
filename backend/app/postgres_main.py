@@ -10,6 +10,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.organizations import router as organizations_router
 from app.api.v1.investigations import router as investigations_router
 from app.api.v1.evidence import router as evidence_router
+from app.api.v1.graph import router as graph_router
 
 
 app = FastAPI(
@@ -35,6 +36,7 @@ app.include_router(auth_router)
 app.include_router(organizations_router)
 app.include_router(investigations_router)
 app.include_router(evidence_router)
+app.include_router(graph_router)
 
 
 @app.get("/api/health")
