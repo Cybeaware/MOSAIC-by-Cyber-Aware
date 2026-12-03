@@ -188,7 +188,6 @@ export default function PostgresApp() {
   const [organizationInviteEmail, setOrganizationInviteEmail] = useState('')
   const [organizationInviteRole, setOrganizationInviteRole] = useState('viewer')
   const [organizationInviteExpiry, setOrganizationInviteExpiry] = useState(() => new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16))
-  const [organizationInviteToken, setOrganizationInviteToken] = useState('')
   const [acceptOrganizationInviteToken, setAcceptOrganizationInviteToken] = useState('')
   const [membershipRole, setMembershipRole] = useState('operator')
   const [membershipStatus, setMembershipStatus] = useState('active')
@@ -282,6 +281,9 @@ export default function PostgresApp() {
       setResetToken(actionToken)
       setAuthMode('reset')
       setNotice('Scegli una nuova password per il tuo account.')
+    } else if (action === 'accept_organization_invitation' && actionToken) {
+      setAcceptOrganizationInviteToken(actionToken)
+      setNotice('Invito organizzativo ricevuto. Accedi con l’account destinatario, poi conferma l’accettazione nella sezione Organizzazione.')
     }
     if (action) window.history.replaceState({}, '', window.location.pathname)
   }, [])
@@ -953,7 +955,7 @@ export default function PostgresApp() {
     event.preventDefault()
     if (!selectedOrganizationId) return
     try {
-      const result = await api<{ token: string }>(`/api/v1/organizations/${selectedOrganizationId}/invitations`, {
+      const result = await api<{ delivery_status: string }>(`/api/v1/organizations/${selectedOrganizationId}/invitations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -962,10 +964,9 @@ export default function PostgresApp() {
           expires_at: new Date(organizationInviteExpiry).toISOString()
         })
       })
-      setOrganizationInviteToken(result.token)
       setOrganizationInviteEmail('')
       await loadOrganizationInvitations(selectedOrganizationId)
-      setNotice('Invito organizzativo creato. Il token è visibile una sola volta.')
+      setNotice(result.delivery_status === 'queued' ? 'Invito creato e inserito nella coda email. La consegna avverrà in background.' : 'Invito creato.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Creazione invito non riuscita.')
     }
@@ -2225,7 +2226,6 @@ export default function PostgresApp() {
                 <label>Scadenza<input type="datetime-local" required value={organizationInviteExpiry} onChange={event=>setOrganizationInviteExpiry(event.target.value)}/></label>
                 <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !organizationInviteEmail.trim()}>Crea invito</button>
               </form>
-              {organizationInviteToken && <div className="pg-worker-secret"><b>Token mostrato una sola volta</b><textarea readOnly rows={3} value={organizationInviteToken}/><button className="pg-secondary" onClick={()=>void navigator.clipboard.writeText(organizationInviteToken)}>Copia token</button></div>}
               {organizationInvitations.length>0 && <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th></th></tr></thead><tbody>
                 {organizationInvitations.map(item=><tr key={item.id}><td>{item.invited_user_id.slice(0,12)}</td><td>{item.role_code}</td><td>{item.status}</td><td>{formatDate(item.expires_at)}</td><td>{item.status==='pending'&&<button className="pg-secondary" onClick={()=>void revokeOrganizationInvitation(item.id)}>Revoca</button>}</td></tr>)}
               </tbody></table></div>}
