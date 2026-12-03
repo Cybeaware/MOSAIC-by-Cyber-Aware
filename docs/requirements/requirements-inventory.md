@@ -115,3 +115,15 @@ Aggiunto `backend/app/operations/dispatcher.py`: acquisisce un batch con lease e
 ### Copertura test Outbox/Inbox — aggiornamento
 
 I test PostgreSQL includono ora anche: ACK del publisher sintetico e stato `published`, errore di pubblicazione e riprogrammazione, creazione della Dead Letter al dodicesimo tentativo, deduplicazione Inbox per payload identico, rifiuto del riuso di `message_id` con payload differente e rifiuto del riuso di `event_key` con payload differente. Questi sono test scritti nel repository ma **non ancora eseguiti/confermati da CI** sul commit corrente.
+
+
+## Gestione amministrativa DLQ — 03/12/2026
+
+Nel branch `feature/frontend-postgres-api` sono stati aggiunti gli endpoint:
+
+- `GET /api/v1/operations/dead-letters`: elenca gli eventi non risolti (o include i risolti su richiesta), con limite massimo 100. Non restituisce il payload dell'evento.
+- `POST /api/v1/operations/dead-letters/{dead_letter_id}/resolve`: registra un riferimento amministrativo e l'istante UTC di risoluzione. Non ripubblica il messaggio, non cambia il payload e non dichiara completata la consegna al sistema esterno.
+
+Entrambe le operazioni richiedono un Owner attivo con MFA. Letture e risoluzioni vengono aggiunte alla catena Security Audit. Sono stati aggiunti test di contratto per registrazione rotte e requisito di autenticazione; l'esecuzione CI di questi test è **IN ATTESA/DA VERIFICARE**.
+
+La DLQ non dispone ancora di una procedura di replay controllato, approvazione a doppio controllo, adapter broker reale o daemon di dispatch sempre attivo. La risoluzione amministrativa è una registrazione di trattamento, non prova dell'avvenuta consegna.
