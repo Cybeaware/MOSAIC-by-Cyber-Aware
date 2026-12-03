@@ -132,3 +132,8 @@ Il report contiene metadati di evidenze, hash file originali, entità, relazioni
 - `POST /api/v1/investigations/{id}/transfer-ownership` — trasferimento atomico dell'Owner a un partecipante attivo; solo Owner e MFA.
 
 I token invito vengono mostrati una sola volta e non sono conservati in chiaro. In alpha non è previsto l'invio email automatico: l'operatore consegna il token tramite un canale sicuro. Il destinatario deve già esistere ed appartenere all'organizzazione dell'indagine. Durata/scadenza, promozione dell'ex Owner ad Admin e supporto cross-organizzazione restano PROPOSTA/APERTI: vedere [ADR-0007](../docs/adr/ADR-0007-investigation-invitations.md).
+
+
+## Immutabilità dei file e catena di custodia
+
+La migrazione `0012_evidence_files_immutable` installa un trigger PostgreSQL che blocca ogni `UPDATE` o `DELETE` su `evidence.evidence_files`. Questo vale per originali, copie normalizzate e derivati: una trasformazione deve creare una nuova riga/versione con `original_file_id` e lineage esplicito, non sovrascrivere il record precedente. La catena di custodia rimane append-only tramite trigger DB; gli hash servono a verificare l'integrità dei byte acquisiti, non l'autenticità della fonte.
