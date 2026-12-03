@@ -147,3 +147,34 @@ def test_audit_keyring_missing_historical_public_key_fails_closed(monkeypatch):
     monkeypatch.setenv("MOSAIC_AUDIT_VERIFY_KEYRING", json.dumps({"current": encoded}))
     with pytest.raises(RuntimeError, match="storica .* non disponibile"):
         load_verification_public_key("retired-key")
+
+
+def test_legacy_checkpoint_verification_does_not_follow_active_keyring(monkeypatch):
+    import base64
+    import json
+    from cryptography.hazmat.primitives import serialization
+    from app.security.audit_checkpoint import (
+        load_legacy_verification_public_key,
+        load_verification_public_key,
+    )
+
+    legacy = Ed25519PrivateKey.generate()
+    active = Ed25519PrivateKey.generate()
+
+    def public_encoded(key):
+        raw = key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    monkeypatch.setenv("MOSAIC_AUDIT_KEY_ID", "default")
+    monkeypatch.setenv("MOSAIC_AUDIT_VERIFY_KEY", public_encoded(legacy))
+    monkeypatch.setenv(
+        "MOSAIC_AUDIT_VERIFY_KEYRING",
+        json.dumps({"new-key": public_encoded(active)}),
+    )
+    monkeypatch.setenv("MOSAIC_AUDIT_SIGNING_KEYRING", "{}")
+    assert load_legacy_verification_public_key().public_numbers() == legacy.public_key().public_numbers()
+    with pytest.raises(RuntimeError, match="storica .* non disponibile"):
+        load_verification_public_key("default")
