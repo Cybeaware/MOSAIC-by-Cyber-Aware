@@ -1,4 +1,23 @@
 services:
+  postgres:
+    image: postgres:16
+    container_name: mosaic-postgres-dev
+    environment:
+      POSTGRES_DB: mosaic
+      POSTGRES_USER: mosaic_dev
+      # Solo per ambiente locale: definire nel file .env non versionato.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD nel file .env locale}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - mosaic_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mosaic_dev -d mosaic"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   api:
     build: ./backend
     ports:
@@ -11,5 +30,7 @@ services:
       - "5173:80"
     depends_on:
       - api
+
 volumes:
   mosaic-data:
+  mosaic_postgres_data:

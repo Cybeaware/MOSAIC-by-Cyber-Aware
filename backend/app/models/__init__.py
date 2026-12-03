@@ -1,0 +1,82 @@
+"""Importa i modelli per rendere completa la metadata Alembic."""
+from app.models.audit import (
+    AuditAnchor,
+    AuditCheckpoint,
+    InvestigationActivity,
+    OperationalLog,
+    SecurityAuditEvent,
+)
+from app.models.classification import ClassificationEvent, ClassificationPolicy, ClassificationRecord
+from app.models.auth_attempt import AuthAttemptBucket
+from app.models.identity import User, UserEmail
+from app.models.evidence import (
+    CustodyEvent,
+    Evidence,
+    EvidenceAcquisition,
+    EvidenceAnnotation,
+    EvidenceFile,
+    EvidenceValidation,
+)
+from app.models.graph import (
+    Correlation,
+    Entity,
+    EntityAttribute,
+    EntityResolutionEvent,
+    Identifier,
+    Observation,
+    Relationship,
+)
+from app.models.investigations import Investigation, InvestigationParticipant
+from app.models.identity_security import (
+    ExternalIdentityLink,
+    UserCredential,
+    UserMfaMethod,
+    UserRecoveryEvent,
+    UserSession,
+)
+from app.models.modules import ModuleDefinition, ModuleVersion
+from app.models.operations import Job, JobAttempt, Worker, WorkerCredential
+from app.models.organizations import Installation, Membership, Organization
+
+__all__ = [
+    "AuthAttemptBucket",
+    "User",
+    "UserEmail",
+    "UserCredential",
+    "UserMfaMethod",
+    "UserSession",
+    "ExternalIdentityLink",
+    "UserRecoveryEvent",
+    "Installation",
+    "Organization",
+    "Membership",
+    "Investigation",
+    "InvestigationParticipant",
+    "Evidence",
+    "EvidenceAcquisition",
+    "EvidenceFile",
+    "CustodyEvent",
+    "EvidenceAnnotation",
+    "EvidenceValidation",
+    "Entity",
+    "Observation",
+    "Identifier",
+    "EntityAttribute",
+    "Relationship",
+    "Correlation",
+    "EntityResolutionEvent",
+    "SecurityAuditEvent",
+    "InvestigationActivity",
+    "OperationalLog",
+    "AuditCheckpoint",
+    "AuditAnchor",
+    "ClassificationPolicy",
+    "ClassificationRecord",
+    "ClassificationEvent",
+    "Worker",
+    "WorkerCredential",
+    "Job",
+    "JobAttempt",
+    "ModuleDefinition",
+    "ModuleVersion",
+]
