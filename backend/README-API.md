@@ -11,7 +11,7 @@ Il client desktop/web non deve connettersi direttamente al database. L'API usa P
 Impostare tramite variabili d'ambiente o secret manager:
 - `MOSAIC_DATABASE_URL`: connessione PostgreSQL
 - `MOSAIC_AUTH_RATE_LIMIT_PEPPER`: segreto casuale di almeno 32 caratteri, per HMAC dei contatori anti brute-force
-- `MOSAIC_MFA_ENCRYPTION_KEY`: chiave AES-256 URL-safe Base64 che decodifica in 32 byte
+- `MOSAIC_MFA_ENCRYPTION_KEY`: chiave AES-256 URL-safe Base64 legacy (32 byte), mantenuta per leggere ciphertext MFA precedenti durante la migrazione;\n- `MOSAIC_MFA_KEYRING`: opzionale oggetto JSON `{\"v1\":\"<base64url-32-byte>\",\"v2\":\"...\"}`; conserva le chiavi attive e storiche;\n- `MOSAIC_MFA_ACTIVE_KEY_ID`: ID presente nel keyring usato per cifrare i nuovi segreti MFA. Le nuove cifrature includono magic/versione e key ID; le vecchie cifrature senza header continuano a usare `MOSAIC_MFA_ENCRYPTION_KEY`.
 - `MOSAIC_SESSION_TTL_MINUTES`: durata sessione, configurabile fra 5 e 1440 minuti; il default 480 è una proposta iniziale, non un parametro contrattuale approvato
 
 Mai committare file `.env` o valori reali.
@@ -95,7 +95,7 @@ Ogni richiesta, incluso login, deve includere `X-MOSAIC-Installation-ID`. Gli en
 
 - Questa è una API alpha per ambiente di sviluppo controllato.
 - Registrazione pubblica, verifica email automatizzata, inviti, recovery, passkey, OIDC, SAML e SCIM non sono ancora implementati.
-- MFA TOTP è supportata per login; flussi di recupero e rotazione chiavi richiedono ulteriori implementazioni e test.
+- MFA TOTP è supportata per login. È disponibile un keyring applicativo AES-256-GCM con key ID, selezione della chiave attiva e lettura delle chiavi storiche; i ciphertext legacy restano leggibili tramite `MOSAIC_MFA_ENCRYPTION_KEY`. La migrazione dei record legacy richiede un processo esplicito, non viene eseguita automaticamente. Il keyring via environment/secret manager non equivale a KMS/HSM: gestione hardware, rotazione orchestrata, audit delle operazioni e recovery restano da integrare e verificare.
 - Sono disponibili adapter filesystem (sviluppo) e S3-compatible con versioning e Server-Side Encryption; Object Lock/WORM, KMS/HSM gestito, retention e backup indipendente restano da configurare/implementare.
 - Non usare dati investigativi reali né esporre questa API su Internet prima di threat review, test di sicurezza e hardening.
 
