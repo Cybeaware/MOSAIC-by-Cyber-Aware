@@ -156,6 +156,7 @@ export default function PostgresApp() {
   const [membershipRole, setMembershipRole] = useState('operator')
   const [membershipStatus, setMembershipStatus] = useState('active')
   const [membershipReason, setMembershipReason] = useState('')
+  const [membershipExpiry, setMembershipExpiry] = useState('')
   const [targetMemberUserId, setTargetMemberUserId] = useState('')
   const [targetClearance, setTargetClearance] = useState('internal')
   const [clearanceReason, setClearanceReason] = useState('')
@@ -734,6 +735,7 @@ export default function PostgresApp() {
           body: JSON.stringify({
             role_code: membershipRole,
             status: membershipStatus,
+            expires_at: membershipExpiry ? new Date(membershipExpiry).toISOString() : null,
             reason: membershipReason
           })
         }
@@ -1605,9 +1607,10 @@ export default function PostgresApp() {
             <section className="pg-panel">
               <div className="pg-panel-head"><div><h2>Ruolo, sospensione e scadenza membership</h2><p>Owner/Admin con MFA. Il ruolo Owner non è modificabile da questo endpoint.</p></div><Users size={18}/></div>
               <form className="pg-stack-form" onSubmit={updateOrganizationMembership}>
-                <label>Membro<select required value={targetMemberUserId} onChange={event=>setTargetMemberUserId(event.target.value)}><option value="">Seleziona membro</option>{organizationMembers.filter(item=>item.user_id!==user.id).map(item=><option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code} · {item.status}</option>)}</select></label>
+                <label>Membro<select required value={targetMemberUserId} onChange={event=>{const id=event.target.value;const item=organizationMembers.find(member=>member.user_id===id);setTargetMemberUserId(id);if(item){setMembershipRole(item.role_code==='owner'?'operator':item.role_code);setMembershipStatus(item.status==='invited'?'active':item.status);setMembershipExpiry(item.expires_at?new Date(item.expires_at).toISOString().slice(0,16):'')}}}><option value="">Seleziona membro</option>{organizationMembers.filter(item=>item.user_id!==user.id).map(item=><option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code} · {item.status}</option>)}</select></label>
                 <label>Ruolo<select value={membershipRole} onChange={event=>setMembershipRole(event.target.value)}><option value="admin">Admin</option><option value="operator">Operator</option><option value="viewer">Viewer</option></select></label>
                 <label>Stato<select value={membershipStatus} onChange={event=>setMembershipStatus(event.target.value)}><option value="active">Attiva</option><option value="suspended">Sospesa</option><option value="revoked">Revocata</option></select></label>
+                <label>Scadenza membership (facoltativa)<input type="datetime-local" value={membershipExpiry} onChange={event=>setMembershipExpiry(event.target.value)}/></label>
                 <label>Motivazione audit<textarea required minLength={8} maxLength={2000} value={membershipReason} onChange={event=>setMembershipReason(event.target.value)} placeholder="Motivazione della modifica…"/></label>
                 <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !targetMemberUserId || membershipReason.trim().length<8}>Aggiorna membership</button>
               </form>
