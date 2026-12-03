@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.security.classification import parse_level
 from app.security.tokens import hash_session_token
+from app.security.audit_chain import lock_installation_audit_chain
 
 
 router = APIRouter(prefix="/internal/v1/worker", tags=["Worker internal"])
@@ -88,6 +89,7 @@ class JobFailure(BaseModel):
 
 def _audit(db: Session, worker: CurrentWorker, action: str, job_id: UUID, details: dict) -> None:
     now = _now()
+    lock_installation_audit_chain(db, worker.installation_id)
     previous = db.scalar(
         select(SecurityAuditEvent)
         .where(SecurityAuditEvent.installation_id == worker.installation_id)
