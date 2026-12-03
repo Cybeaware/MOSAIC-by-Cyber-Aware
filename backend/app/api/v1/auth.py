@@ -55,7 +55,7 @@ def _now() -> datetime:
 
 def _rate_limit_key(installation_id: UUID, email: str, remote_ip: str) -> str:
     pepper = os.environ.get("MOSAIC_AUTH_RATE_LIMIT_PEPPER", "")
-    if len(pepper) < 32:
+    if len(pepper) < 32 or pepper.startswith("REPLACE_WITH"):
         raise RuntimeError("MOSAIC_AUTH_RATE_LIMIT_PEPPER deve contenere almeno 32 caratteri.")
     value = f"{installation_id}:{email.strip().lower()}:{remote_ip}".encode("utf-8")
     return hmac.new(pepper.encode("utf-8"), value, hashlib.sha256).hexdigest()
@@ -249,6 +249,7 @@ def login(
         )
     if mfa_method is not None:
         if not payload.otp:
+            _audit(db, installation_uuid, str(user.id), "auth.login", "denied", "Codice MFA richiesto.", occurred_at=now)
             return JSONResponse(status_code=401, content={"detail": "Codice MFA richiesto."})
         encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
         aad = f"{installation_uuid}:{user.id}:totp".encode("utf-8")
@@ -265,7 +266,10 @@ def login(
     bucket.blocked_until = None
 
     raw_token = create_session_token()
-    ttl_minutes = int(os.environ.get("MOSAIC_SESSION_TTL_MINUTES", "480"))
+    try:
+        ttl_minutes = int(os.environ.get("MOSAIC_SESSION_TTL_MINUTES", "480"))
+    except ValueError:
+        raise HTTPException(status_code=503, detail="MOSAIC_SESSION_TTL_MINUTES deve essere un numero intero.")
     if not 5 <= ttl_minutes <= 1440:
         raise HTTPException(status_code=503, detail="MOSAIC_SESSION_TTL_MINUTES deve essere compreso tra 5 e 1440.")
     expires_at = now + timedelta(minutes=ttl_minutes)
