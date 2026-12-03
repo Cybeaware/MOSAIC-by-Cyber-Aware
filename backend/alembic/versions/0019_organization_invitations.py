@@ -51,6 +51,14 @@ def upgrade() -> None:
         schema="organizations",
     )
     op.create_index(
+        "uq_organization_invitation_pending",
+        "organization_invitations",
+        ["organization_id", "invited_user_id"],
+        unique=True,
+        schema="organizations",
+        postgresql_where=sa.text("status = 'pending'"),
+    )
+    op.create_index(
         "ix_organization_invitations_scope_status",
         "organization_invitations",
         ["installation_id", "organization_id", "status"],
@@ -73,6 +81,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("uq_organization_invitation_pending", table_name="organization_invitations", schema="organizations")
     op.drop_index("ix_organization_invitations_invited_user", table_name="organization_invitations", schema="organizations")
     op.drop_index("ix_organization_invitations_scope_status", table_name="organization_invitations", schema="organizations")
     op.drop_table("organization_invitations", schema="organizations")
