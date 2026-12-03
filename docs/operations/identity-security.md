@@ -66,7 +66,7 @@ Il backend supporta SMTP con STARTTLS e verifica TLS del certificato. Configurar
 - `MOSAIC_EMAIL_FROM`
 - `MOSAIC_PUBLIC_APP_URL` (HTTPS obbligatorio fuori da localhost)
 
-Non viene fornito un provider preconfigurato né un fallback che restituisca i token via API. Se le variabili non sono configurate, le operazioni che richiedono email falliscono con HTTP 503 prima di creare nuovi token. Gli errori transitori di consegna non vengono esposti all'utente né registrano destinatario/token nei log; è possibile richiedere un nuovo invio. La consegna viene eseguita tramite BackgroundTasks nel processo API dopo la risposta HTTP. Non è una coda durevole: un arresto improvviso del processo può perdere l'invio, anche se il token è già persistito. Per carichi elevati o requisiti di consegna garantita va spostata su outbox/worker con retry e osservabilità dedicati.
+Non viene fornito un provider preconfigurato né un fallback che restituisca i token via API. Se le variabili non sono configurate, le operazioni che richiedono email falliscono con HTTP 503 prima di creare nuovi token. Gli errori transitori di consegna non vengono esposti all'utente né registrano destinatario/token nei log; è possibile richiedere un nuovo invio. Le email di verifica, reinvio verifica, recupero password e invito organizzativo vengono accodate nella stessa transazione PostgreSQL del token e dell'evento di dominio. Il payload Outbox conserva solo identificativi e token cifrato AES-256-GCM; il destinatario viene riletto dall'identità. Il dispatcher dedicato esegue SMTP STARTTLS, retry e Dead Letter. L'API non invia più questi messaggi tramite BackgroundTasks.
 
 Gli endpoint pubblici applicano rate limiting persistente per installazione, indirizzo/subject e IP. La registrazione è opt-in e resta disabilitata per impostazione predefinita. Le risposte di registrazione, reinvio e richiesta reset non confermano se un indirizzo è registrato. Le operazioni sono tenant-scoped con RLS FORCE.
 
@@ -78,11 +78,11 @@ Gli endpoint pubblici applicano rate limiting persistente per installazione, ind
 - Le suite CI verificano schema, contratti, migrazioni e build, ma occorrono test end-to-end con SMTP sandbox per deliverability, link, rate limiting, concorrenza, riuso/scadenza token e revoca sessioni.
 
 
-## Inviti organizzativi via email e Outbox durevole
+## Email account e inviti organizzativi via Outbox durevole
 
 La creazione di un invito organizzativo ora accoda l'evento `organization.invitation.email_requested` nella stessa transazione PostgreSQL dell'invito e dell'evento Security Audit. La risposta API restituisce solo `delivery_status=queued`: il bearer token non viene più restituito al chiamante.
 
-Il payload Outbox contiene solo gli identificativi e il token cifrato con AES-256-GCM. Il token in chiaro viene ricostruito esclusivamente dal dispatcher per la consegna SMTP. L'AAD vincola il ciphertext all'installazione e all'ID invito. Le chiavi sono configurate tramite:
+Il payload Outbox contiene solo gli identificativi e il token cifrato con AES-256-GCM. Il token in chiaro viene ricostruito esclusivamente dal dispatcher per la consegna SMTP. L'AAD vincola il ciphertext all'installazione, all'ID della risorsa e allo scopo (`organization-invitation` o `account-action`), impedendo il riuso del ciphertext tra domini. Le chiavi sono configurate tramite:
 - `MOSAIC_EMAIL_OUTBOX_KEYRING`: JSON con mappa `key_id -> chiave AES-256 in base64url`
 - `MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID`: identificativo della chiave usata per nuove cifrature
 
@@ -94,7 +94,7 @@ python -m app.operations.email_outbox_dispatcher --installation-id <UUID> --loop
 ```
 In Docker Compose è disponibile nel profilo `operations` come `email-outbox-dispatcher`. Usa il ruolo PostgreSQL runtime, RLS limitata a una sola installazione, claim con `FOR UPDATE SKIP LOCKED`, lease, retry esponenziale e Dead Letter dopo 12 tentativi. I messaggi non pertinenti non vengono acquisiti dal dispatcher email.
 
-Il worker controlla che l'invito sia ancora pendente e non scaduto prima di inviarlo. Se è stato revocato, accettato o è scaduto, marca l'evento come completato senza inviare il collegamento. Il destinatario viene riletto dall'identità verificata; l'indirizzo email non è copiato nel payload Outbox. Il frontend riceve il collegamento tramite fragment URL e precompila l'accettazione dopo il login con l'account destinatario.
+Il worker gestisce sia inviti organizzativi sia azioni account. Prima di inviare verifica che l'invito sia pendente/non scaduto oppure che il token account sia non usato, non revocato e non scaduto; per verifica email l'identità deve essere pending e l'email non ancora verificata, per reset password l'identità deve essere active e l'email verificata. Eventi revocati, consumati o scaduti vengono completati senza invio. Il destinatario viene riletto da PostgreSQL e non è copiato nel payload Outbox. I link usano fragment URL.
 
 ### Semantica e limiti
 
@@ -115,9 +115,9 @@ Per riaccodare un invito email dopo aver risolto la causa tecnica, l'Owner inser
 3. ricalcola l'hash canonico e confronta payload, hash e tipo evento tra DLQ e Outbox;
 4. verifica che la chiave storica sia presente e che il token cifrato sia autenticabile, senza restituire il plaintext;
 5. verifica che l'invito associato sia ancora pendente e non scaduto;
-6. riporta l'evento Outbox a `pending`, azzera il contatore dei tentativi e marca la voce DLQ come risolta con il riferimento operativo;
+6. crea un nuovo evento Outbox `pending` con lo stesso payload/hash e una nuova event key, mantenendo immutato l'evento fallito originale; marca la voce DLQ come risolta con il riferimento operativo;
 7. registra l'azione nel Security Audit e committa tutto atomicamente.
 
-Il pulsante **Chiudi** usa invece l'endpoint di risoluzione esistente e marca la voce come gestita senza riaccodare l'email. Un invito scaduto o revocato non può essere riprodotto: l'operatore deve creare un nuovo invito. Le voci DLQ per tipi di evento diversi dalle email invito non sono replayabili da questa UI.
+Il pulsante **Chiudi** usa invece l'endpoint di risoluzione esistente e marca la voce come gestita senza riaccodare l'email. Un invito scaduto o revocato non può essere riprodotto: l'operatore deve creare un nuovo invito. Le voci DLQ per verifica email e reset password non sono replayabili dalla UI: l'utente deve richiedere un nuovo link, che crea un nuovo token e un nuovo evento Outbox; la vecchia voce può essere chiusa.
 
 Il replay non garantisce exactly-once: il dispatcher continua a usare consegna at-least-once e un crash dopo SMTP ACK può produrre duplicati. L'operatore deve prima correggere la causa (SMTP, keyring o configurazione) e verificare la deliverability prima di riprovare.
