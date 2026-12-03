@@ -97,6 +97,11 @@ def register_module(
 
     _validate_json_schema(manifest.parameters_schema, "dei parametri")
     _validate_json_schema(manifest.output_schema, "dell'output")
+    if manifest.timeout_seconds > 60:
+        raise HTTPException(
+            status_code=422,
+            detail="Il runtime worker alpha richiede timeout_seconds <= 60; heartbeat lease di 120 secondi.",
+        )
 
     # Il runtime alpha esegue soltanto moduli locali di test e non effettua
     # richieste di rete. Altre sorgenti possono essere registrate come bozza
@@ -184,6 +189,8 @@ def publish_module(
     except Exception as exc:
         raise HTTPException(status_code=422, detail="Manifest salvato non più valido.") from exc
 
+    if manifest.timeout_seconds > 60:
+        raise HTTPException(status_code=422, detail="Il runtime worker alpha richiede timeout_seconds <= 60.")
     if any(source.source_type != "local_fixture" for source in manifest.sources):
         raise HTTPException(status_code=422, detail="L'alpha pubblica esclusivamente moduli local_fixture.")
     if manifest.network_policy != "none":
