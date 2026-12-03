@@ -20,12 +20,14 @@ from sqlalchemy.orm import Session
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.models import (
     CustodyEvent,
+    SecurityAuditEvent,
     Evidence,
     EvidenceAcquisition,
     EvidenceFile,
     EvidenceValidation,
 )
 from app.security.classification import level_name, most_restrictive
+from app.security.security_audit import append_resource_access_event
 from app.security.authorization import (
     PolicyDecision,
     Principal,
@@ -367,6 +369,20 @@ def verify_evidence(
     now = _now()
     evidence.status = "verified" if matches else "untrusted"
     evidence.version += 1
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.integrity_check",
+        resource_type="evidence",
+        resource_id=evidence.id,
+        details={
+            "evidence_file_id": str(evidence_file.id),
+            "algorithm": evidence_file.hash_algorithm,
+            "result": "match" if matches else "mismatch",
+        },
+        occurred_at=now,
+    )
     db.add(EvidenceValidation(
         id=uuid4(),
         evidence_id=evidence.id,
@@ -413,6 +429,33 @@ def download_evidence(
     path = _file_path(evidence_file.storage_key)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.download",
+        resource_type="evidence_file",
+        resource_id=evidence_file.id,
+        details={
+            "evidence_id": str(evidence.id),
+            "filename": evidence_file.original_filename,
+            "size_bytes": evidence_file.size_bytes,
+            "hash_algorithm": evidence_file.hash_algorithm,
+            "content_hash": evidence_file.content_hash,
+        },
+    )
+    from app.api.v1.investigations import _authorized_investigation, _activity
+    investigation, _ = _authorized_investigation(
+        db, actor, str(evidence.investigation_id), "investigation.read"
+    )
+    _activity(
+        db,
+        investigation,
+        str(actor.user_id),
+        "evidence.downloaded",
+        {"evidence_id": str(evidence.id), "evidence_file_id": str(evidence_file.id)},
+    )
+    db.commit()
     return FileResponse(
         path=path,
         media_type=evidence_file.media_type or "application/octet-stream",
