@@ -342,7 +342,7 @@ def verify_relationship(
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.merge")
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.verify")
     item = db.scalar(
         select(Relationship).where(
             Relationship.id == relationship_id,
