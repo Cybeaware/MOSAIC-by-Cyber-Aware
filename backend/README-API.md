@@ -137,3 +137,12 @@ I token invito vengono mostrati una sola volta e non sono conservati in chiaro. 
 ## Immutabilità dei file e catena di custodia
 
 La migrazione `0012_evidence_files_immutable` installa un trigger PostgreSQL che blocca ogni `UPDATE` o `DELETE` su `evidence.evidence_files`. Questo vale per originali, copie normalizzate e derivati: una trasformazione deve creare una nuova riga/versione con `original_file_id` e lineage esplicito, non sovrascrivere il record precedente. La catena di custodia rimane append-only tramite trigger DB; gli hash servono a verificare l'integrità dei byte acquisiti, non l'autenticità della fonte.
+
+
+## Verifica catene di audit e custody
+
+- `GET /api/v1/audit/security/integrity` — verifica della hash-chain security a livello installazione; nella alpha è riservata all'Owner attivo con MFA.
+- `GET /api/v1/investigations/{id}/audit/integrity` — verifica append-only delle attività di un'indagine; Owner/Admin con MFA.
+- `GET /api/v1/investigations/{id}/evidence/{evidence_id}/custody/integrity` — verifica della catena di custodia di un reperto; richiede audit.read e clearance evidence.read.
+
+Il verificatore ricostruisce i payload canonici dei formati attualmente scritti, ricalcola SHA-256, controlla il genesis, i collegamenti `previous_hash`, i fork e gli eventi disconnessi. Non modifica i registri. Una catena valida riguarda solo gli eventi attualmente presenti nel database e non prova completezza storica, verità o autenticità. I checkpoint firmati, Merkle root e ancoraggio TSA/RFC3161 esterno restano da realizzare.
