@@ -11,6 +11,9 @@ from app.api.v1.organizations import router as organizations_router
 from app.api.v1.investigations import router as investigations_router
 from app.api.v1.evidence import router as evidence_router
 from app.api.v1.graph import router as graph_router
+from app.api.v1.modules import router as modules_router
+from app.api.v1.workers import router as workers_router
+from app.api.v1.jobs import router as jobs_router
 
 
 app = FastAPI(
@@ -37,6 +40,10 @@ app.include_router(organizations_router)
 app.include_router(investigations_router)
 app.include_router(evidence_router)
 app.include_router(graph_router)
+app.include_router(modules_router)
+app.include_router(workers_router)
+app.include_router(jobs_router)
+app.include_router(worker_internal_router)
 
 
 @app.get("/api/health")
