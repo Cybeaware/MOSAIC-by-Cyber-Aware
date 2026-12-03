@@ -1,15 +1,23 @@
-"""Checkpoint Merkle + Ed25519 per le catene security audit.
+"""Checkpoint Merkle + Ed25519 con key ID e verifica storica.
 
-La chiave privata deve arrivare da secret manager/KMS. Il codice non genera
-chiavi automaticamente e non simula un timestamp authority esterno.
+Legacy:
+  MOSAIC_AUDIT_SIGNING_KEY / MOSAIC_AUDIT_VERIFY_KEY (Base64 URL-safe raw 32 byte)
+
+Keyring:
+  MOSAIC_AUDIT_SIGNING_KEYRING={"key-2026-01":"<base64url-private-32-byte>"}
+  MOSAIC_AUDIT_VERIFY_KEYRING={"key-2026-01":"<base64url-public-32-byte>"}
+  MOSAIC_AUDIT_ACTIVE_KEY_ID=key-2026-01
+
+Le chiavi pubbliche storiche devono restare disponibili finché esistono checkpoint
+firmati con il relativo ID. Nessuna chiave viene generata o ruotata dal codice.
 """
 from __future__ import annotations
 
 import base64
-from datetime import datetime
-from hashlib import sha256
 import json
 import os
+from datetime import datetime
+from hashlib import sha256
 from typing import Iterable, Any
 from uuid import UUID
 
@@ -25,20 +33,81 @@ def _decode_urlsafe(value: str) -> bytes:
     raw = value.strip()
     if not raw:
         raise ValueError("Chiave audit non configurata.")
-    return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    try:
+        return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise ValueError("Chiave audit Base64 URL-safe non valida.") from exc
 
 
-def load_signing_private_key() -> Ed25519PrivateKey:
-    encoded = os.environ.get("MOSAIC_AUDIT_SIGNING_KEY", "").strip()
-    if not encoded:
-        raise RuntimeError("MOSAIC_AUDIT_SIGNING_KEY non configurata nel secret manager.")
-    raw = _decode_urlsafe(encoded)
+def _load_keyring(setting: str) -> dict[str, bytes] | None:
+    raw = os.environ.get(setting, "").strip()
+    if not raw:
+        return None
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"{setting} deve essere un oggetto JSON valido.") from exc
+    if not isinstance(values, dict) or not values:
+        raise RuntimeError(f"{setting} deve contenere almeno una chiave.")
+    result: dict[str, bytes] = {}
+    for key_id, encoded in values.items():
+        if (
+            not isinstance(key_id, str)
+            or not key_id
+            or not key_id.isascii()
+            or len(key_id.encode("ascii")) > 64
+            or not isinstance(encoded, str)
+        ):
+            raise RuntimeError(f"{setting} contiene un key ID o valore non valido.")
+        try:
+            key = _decode_urlsafe(encoded)
+        except ValueError as exc:
+            raise RuntimeError(f"{setting} contiene una chiave non valida.") from exc
+        if len(key) != 32:
+            raise RuntimeError(f"{setting}[{key_id}] deve codificare esattamente 32 byte.")
+        result[key_id] = key
+    return result
+
+
+def active_signing_key_id() -> str:
+    ring = _load_keyring("MOSAIC_AUDIT_SIGNING_KEYRING")
+    if ring is None:
+        return os.environ.get("MOSAIC_AUDIT_KEY_ID", "default")
+    key_id = os.environ.get("MOSAIC_AUDIT_ACTIVE_KEY_ID", "").strip()
+    if not key_id or key_id not in ring:
+        raise RuntimeError("MOSAIC_AUDIT_ACTIVE_KEY_ID deve identificare una chiave privata presente nel keyring.")
+    return key_id
+
+
+def load_signing_private_key(key_id: str | None = None) -> Ed25519PrivateKey:
+    ring = _load_keyring("MOSAIC_AUDIT_SIGNING_KEYRING")
+    if ring is not None:
+        selected = key_id or active_signing_key_id()
+        if selected not in ring:
+            raise RuntimeError(f"Chiave privata audit {selected} non disponibile.")
+        raw = ring[selected]
+    else:
+        if key_id is not None and key_id != os.environ.get("MOSAIC_AUDIT_KEY_ID", "default"):
+            raise RuntimeError(f"Chiave privata audit {key_id} non disponibile.")
+        encoded = os.environ.get("MOSAIC_AUDIT_SIGNING_KEY", "").strip()
+        if not encoded:
+            raise RuntimeError("MOSAIC_AUDIT_SIGNING_KEY non configurata nel secret manager.")
+        raw = _decode_urlsafe(encoded)
     if len(raw) != 32:
-        raise RuntimeError("MOSAIC_AUDIT_SIGNING_KEY deve codificare esattamente 32 byte Ed25519.")
+        raise RuntimeError("La chiave privata audit deve codificare esattamente 32 byte Ed25519.")
     return Ed25519PrivateKey.from_private_bytes(raw)
 
 
-def load_verification_public_key() -> Ed25519PublicKey:
+def load_verification_public_key(key_id: str | None = None) -> Ed25519PublicKey:
+    ring = _load_keyring("MOSAIC_AUDIT_VERIFY_KEYRING")
+    if ring is not None:
+        if key_id is None:
+            key_id = active_signing_key_id()
+        if key_id not in ring:
+            raise RuntimeError(f"Chiave pubblica audit storica {key_id} non disponibile; verifica bloccata.")
+        return Ed25519PublicKey.from_public_bytes(ring[key_id])
+    if key_id is not None and key_id != os.environ.get("MOSAIC_AUDIT_KEY_ID", "default"):
+        raise RuntimeError(f"Chiave pubblica audit {key_id} non disponibile; verifica bloccata.")
     encoded = os.environ.get("MOSAIC_AUDIT_VERIFY_KEY", "").strip()
     if encoded:
         raw = _decode_urlsafe(encoded)
@@ -105,13 +174,13 @@ def merkle_root(event_hashes: Iterable[str]) -> str:
             raise ValueError("Formato event_hash non valido.") from exc
         if len(digest) != 32:
             raise ValueError("Gli event_hash devono essere SHA-256.")
-        level.append(sha256(b"\x00" + digest).digest())
+        level.append(sha256(b"\\x00" + digest).digest())
     while len(level) > 1:
         if len(level) % 2:
             level.append(level[-1])
         next_level = []
         for index in range(0, len(level), 2):
-            next_level.append(sha256(b"\x01" + level[index] + level[index + 1]).digest())
+            next_level.append(sha256(b"\\x01" + level[index] + level[index + 1]).digest())
         level = next_level
     return level[0].hex()
 
@@ -142,12 +211,7 @@ def checkpoint_payload(
 
 
 def canonical_checkpoint_hash(payload: dict) -> str:
-    encoded = json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return sha256(encoded).hexdigest()
 
 
@@ -164,12 +228,12 @@ def verify_checkpoint_signature(
     signature: bytes,
     public_key: Ed25519PublicKey | None = None,
 ) -> bool:
-    key = public_key or load_verification_public_key()
-    digest = bytes.fromhex(checkpoint_hash)
-    if len(digest) != 32:
-        return False
     try:
+        key = public_key or load_verification_public_key()
+        digest = bytes.fromhex(checkpoint_hash)
+        if len(digest) != 32:
+            return False
         key.verify(signature, digest)
         return True
-    except (InvalidSignature, ValueError):
+    except (InvalidSignature, ValueError, RuntimeError):
         return False
