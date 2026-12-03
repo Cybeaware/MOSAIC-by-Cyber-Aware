@@ -28,8 +28,9 @@ def test_retention_policy_rejects_unknown_categories_and_unbounded_values():
             retention_days=30, reason="Motivazione di test",
         )
     except ValidationError:
-        # La categoria viene validata dal servizio dopo la validazione del payload.
         pass
+    else:
+        raise AssertionError("Categoria retention non valida accettata.")
     try:
         RetentionPolicyInput(
             scope_type="installation", data_category="evidence_original",
@@ -41,7 +42,7 @@ def test_retention_policy_rejects_unknown_categories_and_unbounded_values():
         raise AssertionError("Periodo di retention fuori limite accettato.")
 
 
-def test_deletion_registry_requires_timezone_aware_future_timestamp():
+def test_deletion_registry_requires_timezone_aware_timestamp():
     try:
         DeletionRegistryInput(
             target_type="evidence", target_id=uuid4(),
@@ -49,7 +50,6 @@ def test_deletion_registry_requires_timezone_aware_future_timestamp():
             reason="Richiesta di conservazione",
         )
     except ValidationError:
-        # La validazione timezone viene eseguita nel servizio.
         pass
     else:
-        assert True  # La route effettua il controllo timezone prima della registrazione.
+        raise AssertionError("Timestamp senza fuso orario accettato.")
