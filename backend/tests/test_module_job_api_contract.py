@@ -46,3 +46,13 @@ def test_manifest_for_local_fixture_is_valid():
 def test_api_health_remains_available():
     response = TestClient(app).get("/api/health")
     assert response.status_code == 200
+
+
+
+def test_module_manifest_accepts_explicit_local_fixture_only_source():
+    from app.seed_demo_module import MANIFEST
+    source = MANIFEST["sources"][0]
+    assert source["source_type"] == "local_fixture"
+    manifest = ModuleManifest.model_validate(MANIFEST)
+    assert manifest.network_policy == "none"
+    assert manifest.network_allowlist == []
