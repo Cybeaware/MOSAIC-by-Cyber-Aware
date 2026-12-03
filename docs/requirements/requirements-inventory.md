@@ -100,3 +100,8 @@ Nel branch `feature/frontend-postgres-api` è stata aggiunta la migrazione `0014
 ## Report PDF/DOCX — 03/12/2026
 
 Aggiunti gli endpoint `POST /api/v1/investigations/{id}/report/export/pdf` e `/docx`. Entrambi applicano il controllo `report.export`, ricostruiscono il report tramite il percorso autorizzativo esistente, includono la classificazione, le sezioni investigative e le avvertenze sui limiti probatori, registrano l'evento di export e restituiscono l'hash SHA-256 nell'header. Dipendenze `reportlab` e `python-docx` aggiunte al backend; il test OpenAPI verifica la registrazione della nuova route. La generazione effettiva dei file, la compatibilità Unicode completa, la gestione di report molto grandi e i test di integrazione end-to-end sono **DA VERIFICARE** in CI.
+
+
+### Revisione Outbox/Inbox e DLQ — 03/12/2026
+
+Durante la revisione di coerenza tra modelli SQLAlchemy e migrazione è stata rilevata una discrepanza: i modelli Outbox/Inbox erano stati estesi con chiavi di idempotenza, hash payload, lease token, stato Inbox e archivio Dead Letter, mentre la migrazione 0014 iniziale non conteneva ancora tutte le colonne. La migrazione 0014 è stata aggiornata per riflettere il modello effettivo, inclusa `operations.dead_letter_events`, vincolo composito di tenant scope, indici e RLS FORCE su tutte e tre le tabelle. Il test PostgreSQL è stato aggiornato per usare i contratti correnti (dispatcher ID, lease token, payload Inbox) e verificare anche la creazione della DLQ al dodicesimo tentativo. **Verifica CI ancora pendente**: non dichiarare la migrazione applicata né i test superati finché non esiste un run verde sul commit aggiornato.
