@@ -165,3 +165,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Timeout attuale 120 secondi: valore operativo provvisorio/proposta da configurare e validare in deployment, non requisito definitivo della specifica. Limite batch 100 per ciclo.
 - Aggiunta la funzione pura `_is_heartbeat_stale` usata dai test di soglia; prima mancava nel modulo importato dai test.
 - Non è ancora presente un servizio scheduler always-on, una configurazione systemd/Kubernetes/Compose o test d'integrazione PostgreSQL per il processo schedulato. Esecuzione e permessi del ruolo runtime devono essere verificati prima dell'uso.
+
+
+### Politica di scheduling worker (2026-12-03)
+- Estratta in `_worker_compatible_with_job` la verifica di compatibilità prima dell'assegnazione: stato esclusivamente `online`, versione worker compatibile, capacità dichiarate, CPU/RAM minime, timeout massimo corrente, clearance worker e modulo, policy di rete e tipi di sorgente.
+- La valutazione è fail-closed: manifest malformati, capacità non tipizzate o classificazioni sconosciute non producono assegnazioni.
+- Il comportamento corrente continua a consentire soltanto moduli con `network_policy=none` e sorgenti `local_fixture`; non equivale ancora a un catalogo di policy di rete generale o a un sistema completo di autorizzazione per ogni singola sorgente.
+- Aggiunti test unitari per compatibilità, classificazione, risorse, stato, versione, sorgenti e manifest non validi. I test sono stati aggiunti ma non eseguiti/validati dalla CI al momento della modifica.
+- Il limite di timeout di 60 secondi e il requisito di worker `online` sono parametri operativi attuali, da riesaminare tramite ADR prima di ampliarli.
