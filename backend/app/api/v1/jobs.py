@@ -18,6 +18,7 @@ from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
 from app.models import Job, ModuleDefinition, ModuleVersion
 from app.security.classification import parse_level
+from app.operations.outbox import enqueue_event
 
 
 router = APIRouter(tags=["Jobs"])
@@ -163,6 +164,22 @@ def create_job(
             "module_version": version.version,
             "classification_level": job.classification_level,
         })
+        # Outbox nella stessa transazione: il job non può essere committato
+        # senza il relativo evento durevole di dispatch.
+        enqueue_event(
+            db,
+            installation_id=actor.installation_id,
+            event_type="job.created",
+            aggregate_type="job",
+            aggregate_id=job.id,
+            payload={
+                "job_id": str(job.id),
+                "investigation_id": str(investigation.id),
+                "module_key": definition.module_key,
+                "module_version": version.version,
+                "classification_level": job.classification_level,
+            },
+        )
         db.commit()
     except IntegrityError:
         db.rollback()
