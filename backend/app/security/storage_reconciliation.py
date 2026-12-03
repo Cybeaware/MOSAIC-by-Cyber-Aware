@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import hashlib
 import logging
 import os
 import sys
@@ -23,6 +24,30 @@ from app.storage.evidence import EvidenceObjectVersion, get_evidence_storage
 
 
 logger = logging.getLogger(__name__)
+
+
+def verify_content_digest(chunks: Iterable[bytes], expected_hash: str, algorithm: str = "sha256") -> dict:
+    """Verifica il digest del contenuto senza caricare l'intero oggetto in memoria."""
+    normalized = algorithm.lower()
+    if normalized not in {"sha256", "sha384"}:
+        return {"status": "unsupported_algorithm", "algorithm": normalized}
+    if not expected_hash or len(expected_hash) != hashlib.new(normalized).digest_size * 2:
+        return {"status": "invalid_expected_digest", "algorithm": normalized}
+    digest = hashlib.new(normalized)
+    total_bytes = 0
+    for chunk in chunks:
+        if not isinstance(chunk, (bytes, bytearray, memoryview)):
+            raise TypeError("Lo storage provider deve restituire chunk binari.")
+        digest.update(chunk)
+        total_bytes += len(chunk)
+    actual = digest.hexdigest()
+    return {
+        "status": "match" if actual.lower() == expected_hash.lower() else "mismatch",
+        "algorithm": normalized,
+        "expected_hash": expected_hash.lower(),
+        "actual_hash": actual,
+        "size_bytes": total_bytes,
+    }
 
 
 def compare_object_inventory(
