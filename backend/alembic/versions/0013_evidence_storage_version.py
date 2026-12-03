@@ -14,6 +14,16 @@ depends_on = None
 def upgrade() -> None:
     op.add_column(
         "evidence_files",
+        sa.Column(
+            "storage_backend",
+            sa.String(length=24),
+            nullable=False,
+            server_default="filesystem",
+        ),
+        schema="evidence",
+    )
+    op.add_column(
+        "evidence_files",
         sa.Column("storage_version_id", sa.String(length=512), nullable=True),
         schema="evidence",
     )
@@ -21,3 +31,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_column("evidence_files", "storage_version_id", schema="evidence")
+    op.drop_column("evidence_files", "storage_backend", schema="evidence")
