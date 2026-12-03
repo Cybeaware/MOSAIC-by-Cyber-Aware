@@ -17,6 +17,7 @@ CREATE ROLE mosaic_runtime
 
 GRANT CONNECT ON DATABASE mosaic TO mosaic_runtime;
 GRANT USAGE ON SCHEMA identity, organizations TO mosaic_runtime;
+GRANT SELECT ON organizations.installations TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA identity TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA organizations TO mosaic_runtime;
 
