@@ -134,6 +134,8 @@ def test_evidence_file_records_reject_update_and_delete_at_database_level():
             file_role="original",
             version=1,
             storage_key=f"{installation_id}/{investigation_id}/{file_id}.bin",
+            storage_backend="s3",
+            storage_version_id="version-synthetic-001",
             original_filename="synthetic-original.txt",
             media_type="text/plain",
             size_bytes=12,
@@ -154,6 +156,8 @@ def test_evidence_file_records_reject_update_and_delete_at_database_level():
 
         stored = db.get(EvidenceFile, file_id)
         assert stored.content_hash == "a" * 64
+        assert stored.storage_backend == "s3"
+        assert stored.storage_version_id == "version-synthetic-001"
 
         with pytest.raises(DBAPIError, match="evidence_files are immutable"):
             db.execute(delete(EvidenceFile).where(EvidenceFile.id == file_id))
