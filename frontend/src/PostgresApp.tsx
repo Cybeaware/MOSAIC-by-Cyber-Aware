@@ -52,6 +52,17 @@ type InvitationItem = {
   id: string; invited_user_id: string; role_code: string; status: string
   created_at: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null
 }
+type ClassificationRequestItem = {
+  request_id: string; resource_type: string; resource_id: string
+  current_level: string; requested_level: string; requester_id: string
+  reason: string; status: string; approver_id?: string | null
+  approval_reference?: string | null; decision_reason?: string | null; created_at: string
+}
+type ClassificationSnapshot = {
+  investigation: { id: string; classification_level: string }
+  evidence: Array<{ id: string; title: string; classification_level: string }>
+  policy_version: string
+}
 type SearchResults = {
   query: string; investigation_id: string; limit_per_category: number
   results: {
@@ -102,6 +113,16 @@ export default function PostgresApp() {
   const [invitationExpiry, setInvitationExpiry] = useState(() => new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16))
   const [invitationToken, setInvitationToken] = useState('')
   const [acceptInvitationToken, setAcceptInvitationToken] = useState('')
+  const [classification, setClassification] = useState<ClassificationSnapshot | null>(null)
+  const [declassificationRequests, setDeclassificationRequests] = useState<ClassificationRequestItem[]>([])
+  const [classificationTarget, setClassificationTarget] = useState('confidential')
+  const [classificationEvidenceId, setClassificationEvidenceId] = useState('')
+  const [declassificationResourceType, setDeclassificationResourceType] = useState('investigation')
+  const [declassificationResourceId, setDeclassificationResourceId] = useState('')
+  const [declassificationTarget, setDeclassificationTarget] = useState('internal')
+  const [declassificationReason, setDeclassificationReason] = useState('')
+  const [approvalReference, setApprovalReference] = useState('')
+  const [decisionReason, setDecisionReason] = useState('')
   const [searchText, setSearchText] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null)
   const [view, setView] = useState('Overview')
