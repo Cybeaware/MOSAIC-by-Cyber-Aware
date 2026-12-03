@@ -99,7 +99,25 @@ Il worker controlla che l'invito sia ancora pendente e non scaduto prima di invi
 ### Semantica e limiti
 
 - La consegna è **at-least-once**, non exactly-once: un crash dopo l'accettazione SMTP ma prima del commit Outbox può causare un'email duplicata. Il token rimane monouso e l'invito accettabile una sola volta.
-- Un evento in Dead Letter richiede monitoraggio e intervento operativo; non è garantita la consegna senza un processo di supervisione DLQ.
+- Gli eventi in Dead Letter sono consultabili nella sezione Operations DLQ, riservata a Owner con MFA. Il replay controllato è disponibile solo per inviti email organizzativi e verifica integrità del payload, corrispondenza Outbox/DLQ, chiave storica e invito ancora pendente/non scaduto. Il replay riporta l'evento Outbox a pending, azzera il contatore dei tentativi e chiude la voce DLQ con riferimento operativo, tutto nella stessa transazione e con Security Audit. La chiusura manuale non riaccoda l'evento.
 - Il dispatcher è scoped a una installazione per processo. Per più installazioni, avviare un'istanza per ciascuna installazione autorizzata.
 - La configurazione SMTP e le chiavi AES devono essere fornite dal deployment. Nessun segreto reale è incluso.
 - I test automatici verificano cifratura/AAD, key rotation di lettura, link fragment e consegna SMTP simulata; la deliverability va collaudata con un provider sandbox/reale.
+
+
+## Amministrazione e replay controllato della Dead Letter Queue
+
+La sezione frontend **Operations DLQ** interroga `GET /api/v1/operations/dead-letters` e mostra solo metadati: tipo evento, codice errore, tentativi, timestamp e hash del payload. Non restituisce destinatari, payload o token. L'accesso richiede un Owner attivo con MFA verificata.
+
+Per riaccodare un invito email dopo aver risolto la causa tecnica, l'Owner inserisce un riferimento operativo (ad esempio ticket/incidente) e usa `POST /api/v1/operations/dead-letters/{id}/replay`. Il server:
+1. blocca la voce DLQ e l'evento Outbox;
+2. accetta solo il tipo `organization.invitation.email_requested`;
+3. ricalcola l'hash canonico e confronta payload, hash e tipo evento tra DLQ e Outbox;
+4. verifica che la chiave storica sia presente e che il token cifrato sia autenticabile, senza restituire il plaintext;
+5. verifica che l'invito associato sia ancora pendente e non scaduto;
+6. riporta l'evento Outbox a `pending`, azzera il contatore dei tentativi e marca la voce DLQ come risolta con il riferimento operativo;
+7. registra l'azione nel Security Audit e committa tutto atomicamente.
+
+Il pulsante **Chiudi** usa invece l'endpoint di risoluzione esistente e marca la voce come gestita senza riaccodare l'email. Un invito scaduto o revocato non può essere riprodotto: l'operatore deve creare un nuovo invito. Le voci DLQ per tipi di evento diversi dalle email invito non sono replayabili da questa UI.
+
+Il replay non garantisce exactly-once: il dispatcher continua a usare consegna at-least-once e un crash dopo SMTP ACK può produrre duplicati. L'operatore deve prima correggere la causa (SMTP, keyring o configurazione) e verificare la deliverability prima di riprovare.
