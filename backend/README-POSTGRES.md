@@ -13,7 +13,7 @@ Questa cartella contiene la prima base di migrazione verso PostgreSQL. Non sosti
 
 ## Modello iniziale
 
-La migrazione iniziale crea gli schemi `identity` e `organizations` e le tabelle iniziali:
+La migrazione iniziale crea tutti i 12 schemi logici approvati; in questa prima fase solo `identity` e `organizations` contengono tabelle. Le tabelle iniziali sono:
 - `organizations.installations`
 - `organizations.organizations`
 - `identity.users`
@@ -26,7 +26,7 @@ Le chiavi primarie sono UUIDv7; i timestamp sono timezone-aware. I vincoli compo
 
 Le policy usano il parametro transaction-local `mosaic.installation_id`. Il valore deve essere impostato dal backend solo dopo autenticazione e autorizzazione. Non accettare il valore direttamente dal client.
 
-**Attenzione:** il ruolo che esegue le migrazioni è proprietario delle tabelle. Per l'esercizio reale dell'applicazione deve essere creato un ruolo runtime distinto, non-owner, con privilegi minimi e senza capacità di bypass RLS. La procedura di provisioning del ruolo runtime e i test RLS end-to-end sono ancora da completare.
+**Attenzione:** il ruolo che esegue le migrazioni è proprietario delle tabelle. Per l'esercizio reale dell'applicazione deve essere creato un ruolo runtime distinto, non-owner, con privilegi minimi e senza capacità di bypass RLS. Il template iniziale per il ruolo runtime è `backend/sql/provision-runtime-role.sql`. Va eseguito da un amministratore DB con password passata tramite variabile psql. I test RLS end-to-end con questo ruolo sono ancora da completare.
 
 ## Stato e limiti
 
