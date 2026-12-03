@@ -63,8 +63,16 @@ def enroll_totp(
     db: Session = Depends(get_db),
 ):
     method = _active_or_pending(db, actor)
+    now = datetime.now(timezone.utc)
     if method and method.status == "active" and method.verified_at is not None:
         raise HTTPException(status_code=409, detail="MFA TOTP è già configurata.")
+    if method and method.locked_until is not None and method.locked_until > now:
+        retry_after = max(1, int((method.locked_until - now).total_seconds()))
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Configurazione MFA temporaneamente bloccata. Riprova più tardi."},
+            headers={"Retry-After": str(retry_after)},
+        )
     secret = generate_totp_secret()
     encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
     try:
@@ -72,7 +80,6 @@ def enroll_totp(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    now = datetime.now(timezone.utc)
     if method is None:
         method = UserMfaMethod(
             user_id=actor.user_id,
@@ -89,8 +96,9 @@ def enroll_totp(
         method.verified_at = None
         method.last_used_counter = None
         method.status = "pending"
-        method.failed_attempts = 0
-        method.locked_until = None
+        if method.locked_until is not None and method.locked_until <= now:
+            method.failed_attempts = 0
+            method.locked_until = None
 
     _audit(
         db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment_started",
@@ -115,6 +123,9 @@ def verify_totp_enrollment(
     if method is None or method.status != "pending" or method.verified_at is not None:
         raise HTTPException(status_code=409, detail="Non esiste una configurazione TOTP in attesa di verifica.")
     now = datetime.now(timezone.utc)
+    if method.locked_until is not None and method.locked_until <= now:
+        method.failed_attempts = 0
+        method.locked_until = None
     if method.locked_until is not None and method.locked_until > now:
         retry_after = max(1, int((method.locked_until - now).total_seconds()))
         return JSONResponse(
