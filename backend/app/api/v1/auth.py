@@ -257,12 +257,8 @@ def login(
             UserMfaMethod.status == "active",
         ).with_for_update()
     )
-    if privileged and mfa_method is None:
-        _audit(db, installation_uuid, str(user.id), "auth.login", "denied", "MFA obbligatoria non configurata.", occurred_at=now)
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "Questo account amministrativo richiede MFA TOTP. Contatta l'amministratore dell'installazione."},
-        )
+    # Owner/Admin senza MFA ricevono una sessione limitata: dependencies.py
+    # consente solo il completamento dell'enrollment TOTP, non le API operative.
     if mfa_method is not None:
         if not payload.otp:
             _audit(db, installation_uuid, str(user.id), "auth.login", "denied", "Codice MFA richiesto.", occurred_at=now)
