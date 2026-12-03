@@ -544,6 +544,33 @@ export default function PostgresApp() {
     }
   }, [api, token])
 
+  const loadClassification = useCallback(async (id: string) => {
+    if (!id || !token) {
+      setClassification(null)
+      setDeclassificationRequests([])
+      return
+    }
+    try {
+      const snapshot = await api<ClassificationSnapshot>(`/api/v1/investigations/${id}/classification`)
+      setClassification(snapshot)
+      setClassificationEvidenceId(current => current || snapshot.evidence[0]?.id || '')
+      try {
+        const requests = await api<ClassificationRequestItem[]>(`/api/v1/investigations/${id}/classification/declassification-requests`)
+        setDeclassificationRequests(requests)
+      } catch {
+        setDeclassificationRequests([])
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile caricare la classificazione.')
+    }
+  }, [api, token])
+
+  useEffect(() => {
+    if (view === 'Classification' && selectedInvestigationId && token) {
+      void loadClassification(selectedInvestigationId)
+    }
+  }, [view, selectedInvestigationId, token, loadClassification])
+
   useEffect(() => {
     if (view === 'Collaboration' && selectedInvestigationId && token) {
       void loadCollaboration(selectedInvestigationId)
