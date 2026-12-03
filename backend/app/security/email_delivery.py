@@ -5,6 +5,7 @@ Nessun fallback che esponga token nei log o nelle risposte API.
 from __future__ import annotations
 
 from email.message import EmailMessage
+from datetime import datetime, timezone
 import base64
 import json
 import os
@@ -156,6 +157,7 @@ def send_organization_invitation_email(
     role_code: str,
     token: str,
     installation_id: str,
+    expires_at: datetime,
 ) -> None:
     if role_code not in {"admin", "operator", "viewer"}:
         raise EmailDeliveryError("Ruolo invito organizzativo non valido.")
