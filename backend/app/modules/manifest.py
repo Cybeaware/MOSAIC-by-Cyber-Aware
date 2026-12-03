@@ -10,7 +10,7 @@ class ModuleSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_key: str = Field(min_length=1, max_length=120)
-    source_type: Literal["public", "consented", "owned"]
+    source_type: Literal["public", "consented", "owned", "local_fixture"]
     terms_reference: str = Field(min_length=1, max_length=512)
     access_method: Literal["public_api", "public_page", "authorized_export", "local_fixture"]
 
