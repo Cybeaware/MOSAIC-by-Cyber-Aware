@@ -24,6 +24,7 @@ from app.security.audit_checkpoint import (
     merkle_root,
     ordered_event_chain,
     public_key_base64url,
+    public_key_value_base64url,
     sign_checkpoint,
     verify_checkpoint_signature,
 )
@@ -212,6 +213,20 @@ def _security_events(db: Session, actor: CurrentActor):
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ordered
+
+
+@router.get("/api/v1/audit/public-key")
+def get_audit_verification_key():
+    try:
+        public_key = load_verification_public_key()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "algorithm": "Ed25519",
+        "public_key_base64url": public_key_value_base64url(public_key),
+        "key_id": __import__("os").environ.get("MOSAIC_AUDIT_KEY_ID", "default"),
+        "purpose": "Verifica offline delle firme checkpoint MOSAIC",
+    }
 
 
 @router.post("/api/v1/audit/checkpoints", status_code=201)
