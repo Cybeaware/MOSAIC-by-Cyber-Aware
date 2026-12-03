@@ -34,8 +34,8 @@ class CurrentActor:
     installation_id: UUID
     session_id: UUID
     mfa_verified: bool
-    mfa_recovery_used: bool
     memberships: tuple[Membership, ...]
+    mfa_recovery_used: bool = False
 
 
 def get_db(
