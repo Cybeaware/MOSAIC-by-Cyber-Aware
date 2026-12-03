@@ -170,6 +170,22 @@ def verify_evidence_custody(
     )
 
 
+def _checkpoint_json(item: AuditCheckpoint) -> dict:
+    return {
+        "id": str(item.id),
+        "sequence_number": item.sequence_number,
+        "first_event_id": str(item.first_event_id),
+        "last_event_id": str(item.last_event_id),
+        "event_count": item.event_count,
+        "merkle_root": item.merkle_root,
+        "previous_checkpoint_hash": item.previous_checkpoint_hash,
+        "checkpoint_hash": item.checkpoint_hash,
+        "signature_base64url": base64.urlsafe_b64encode(item.signature).decode("ascii").rstrip("="),
+        "status": item.status,
+        "created_at": item.created_at,
+    }
+
+
 @router.post("/api/v1/audit/checkpoints", status_code=201)
 def create_audit_checkpoint(
     actor: CurrentActor = Depends(get_current_actor),
