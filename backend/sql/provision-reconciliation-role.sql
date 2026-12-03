@@ -21,8 +21,9 @@ ALTER ROLE mosaic_reconciler
   NOCREATEROLE
   NOINHERIT
   NOREPLICATION
-  NOBYPASSRLS
-  SET row_security = on;
+  NOBYPASSRLS;
+
+ALTER ROLE mosaic_reconciler SET row_security = on;
 
 GRANT CONNECT ON DATABASE :"mosaic_database" TO mosaic_reconciler;
 GRANT USAGE ON SCHEMA evidence TO mosaic_reconciler;
