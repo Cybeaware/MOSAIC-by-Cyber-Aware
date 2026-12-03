@@ -575,6 +575,51 @@ export default function PostgresApp() {
     }
   }, [api, token])
 
+  const loadOrganizationMembers = useCallback(async (id: string) => {
+    if (!id || !token) {
+      setOrganizationMembers([])
+      return
+    }
+    try {
+      const members = await api<OrganizationMember[]>(`/api/v1/organizations/${id}/memberships`)
+      setOrganizationMembers(members)
+      setTargetMemberUserId(current => members.some(item => item.user_id === current) ? current : (members.find(item => item.user_id !== user?.id)?.user_id || ''))
+    } catch (e) {
+      setOrganizationMembers([])
+      setError(e instanceof Error ? e.message : 'Directory membership non disponibile.')
+    }
+  }, [api, token, user])
+
+  useEffect(() => {
+    if (view === 'Organization Security' && selectedOrganizationId && token) {
+      void loadOrganizationMembers(selectedOrganizationId)
+    }
+  }, [view, selectedOrganizationId, token, loadOrganizationMembers])
+
+  async function grantMembershipClearance(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedOrganizationId || !targetMemberUserId) return
+    try {
+      await api(
+        `/api/v1/organizations/${selectedOrganizationId}/memberships/${targetMemberUserId}/clearance`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clearance_level: targetClearance,
+            reason: clearanceReason
+          })
+        }
+      )
+      setClearanceReason('')
+      await loadOrganizationMembers(selectedOrganizationId)
+      await loadWorkspace()
+      setNotice('Clearance aggiornata e registrata nel security audit. La variazione è applicata alle richieste successive.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aggiornamento clearance non riuscito.')
+    }
+  }
+
   useEffect(() => {
     if (view === 'Classification' && selectedInvestigationId && token) {
       void loadClassification(selectedInvestigationId)
