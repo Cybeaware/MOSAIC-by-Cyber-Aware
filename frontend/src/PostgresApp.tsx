@@ -269,7 +269,7 @@ export default function PostgresApp() {
   const [holdReason, setHoldReason] = useState('')
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ''))
     const action = params.get('mosaic_action')
     const actionToken = params.get('token') || ''
     const queryInstallation = params.get('installation_id') || ''
