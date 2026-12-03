@@ -42,7 +42,7 @@ def decrypt_totp_secret(ciphertext: bytes, encoded_key: str, associated_data: by
     try:
         plaintext = AESGCM(_key(encoded_key)).decrypt(ciphertext[:12], ciphertext[12:], associated_data)
         return plaintext.decode("ascii")
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
         raise RuntimeError("Impossibile decifrare il segreto MFA.") from exc
 
 
