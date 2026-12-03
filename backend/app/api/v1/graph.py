@@ -1,0 +1,364 @@
+"""API knowledge graph con scope e autorizzazione per indagine."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.api.v1.investigations import _activity, _authorized_investigation
+from app.models import (
+    Correlation,
+    Entity,
+    EntityAttribute,
+    Identifier,
+    Observation,
+    Relationship,
+)
+
+
+router = APIRouter(prefix="/api/v1/investigations/{investigation_id}/graph", tags=["Knowledge graph"])
+
+
+class EntityCreate(BaseModel):
+    entity_type: str = Field(min_length=2, max_length=80)
+    display_label: str = Field(min_length=1, max_length=255)
+
+
+class IdentifierCreate(BaseModel):
+    identifier_type: str = Field(min_length=1, max_length=80)
+    value: str = Field(min_length=1, max_length=1024)
+    provenance_reference: str = Field(min_length=1, max_length=512)
+
+
+class AttributeCreate(BaseModel):
+    attribute_key: str = Field(min_length=1, max_length=120)
+    value: dict
+    provenance_reference: str = Field(min_length=1, max_length=512)
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+
+
+class ObservationCreate(BaseModel):
+    evidence_id: UUID
+    observation_kind: str = Field(pattern="^(raw|interpretation|suggestion)$")
+    source_reference: str = Field(min_length=1, max_length=512)
+    confidence: float = Field(ge=0, le=1)
+    value: dict
+    observed_at: datetime | None = None
+
+
+class RelationshipCreate(BaseModel):
+    source_entity_id: UUID
+    target_entity_id: UUID
+    relationship_type: str = Field(min_length=1, max_length=100)
+    confidence: float = Field(ge=0, le=1)
+    provenance_reference: str = Field(min_length=1, max_length=512)
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+
+
+def _entity_json(item: Entity) -> dict:
+    return {
+        "id": str(item.id),
+        "entity_type": item.entity_type,
+        "display_label": item.display_label,
+        "resolution_status": item.resolution_status,
+        "version": item.version,
+        "created_at": item.created_at,
+    }
+
+
+def _relationship_json(item: Relationship) -> dict:
+    return {
+        "id": str(item.id),
+        "source_entity_id": str(item.source_entity_id),
+        "target_entity_id": str(item.target_entity_id),
+        "relationship_type": item.relationship_type,
+        "confidence": float(item.confidence),
+        "verification_status": item.verification_status,
+        "provenance_reference": item.provenance_reference,
+        "valid_from": item.valid_from,
+        "valid_to": item.valid_to,
+    }
+
+
+@router.get("")
+def get_graph(
+    investigation_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    _authorized_investigation(db, actor, investigation_id, "graph.read")
+    entities = db.scalars(
+        select(Entity).where(
+            Entity.investigation_id == investigation_id,
+            Entity.installation_id == actor.installation_id,
+        ).order_by(Entity.created_at)
+    ).all()
+    relationships = db.scalars(
+        select(Relationship).where(
+            Relationship.investigation_id == investigation_id,
+            Relationship.installation_id == actor.installation_id,
+        ).order_by(Relationship.created_at)
+    ).all()
+    correlations = db.scalars(
+        select(Correlation).where(
+            Correlation.investigation_id == investigation_id,
+            Correlation.installation_id == actor.installation_id,
+        )
+    ).all()
+    return {
+        "entities": [_entity_json(item) for item in entities],
+        "relationships": [_relationship_json(item) for item in relationships],
+        "correlations": [
+            {
+                "id": str(item.id),
+                "source_entity_id": str(item.source_entity_id),
+                "candidate_entity_id": str(item.candidate_entity_id),
+                "method": item.method,
+                "score": float(item.score),
+                "review_status": item.review_status,
+                "rationale": item.rationale,
+            }
+            for item in correlations
+        ],
+    }
+
+
+@router.post("/entities", status_code=201)
+def create_entity(
+    investigation_id: str,
+    payload: EntityCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.edit")
+    item = Entity(
+        id=uuid4(),
+        investigation_id=investigation.id,
+        organization_id=investigation.organization_id,
+        installation_id=actor.installation_id,
+        entity_type=payload.entity_type.strip().lower(),
+        display_label=payload.display_label.strip(),
+        resolution_status="under_review",
+        version=1,
+    )
+    db.add(item)
+    _activity(db, investigation, str(actor.user_id), "graph.entity.created", {
+        "entity_id": str(item.id),
+        "entity_type": item.entity_type,
+    })
+    db.commit()
+    db.refresh(item)
+    return _entity_json(item)
+
+
+@router.post("/entities/{entity_id}/identifiers", status_code=201)
+def add_identifier(
+    investigation_id: str,
+    entity_id: UUID,
+    payload: IdentifierCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.edit")
+    entity = db.scalar(
+        select(Entity).where(
+            Entity.id == entity_id,
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        )
+    )
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+    item = Identifier(
+        id=uuid4(),
+        entity_id=entity.id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        identifier_type=payload.identifier_type.strip().lower(),
+        value=payload.value,
+        normalized_value=payload.value.strip().casefold(),
+        provenance_reference=payload.provenance_reference,
+    )
+    db.add(item)
+    _activity(db, investigation, str(actor.user_id), "graph.identifier.added", {
+        "entity_id": str(entity.id),
+        "identifier_type": item.identifier_type,
+    })
+    db.commit()
+    return {"id": str(item.id), "entity_id": str(entity.id), "identifier_type": item.identifier_type}
+
+
+@router.post("/entities/{entity_id}/attributes", status_code=201)
+def add_attribute(
+    investigation_id: str,
+    entity_id: UUID,
+    payload: AttributeCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.edit")
+    if payload.valid_from and payload.valid_to and payload.valid_to < payload.valid_from:
+        raise HTTPException(status_code=422, detail="Intervallo temporale non valido.")
+    entity = db.scalar(
+        select(Entity).where(
+            Entity.id == entity_id,
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        )
+    )
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+    item = EntityAttribute(
+        id=uuid4(),
+        entity_id=entity.id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        attribute_key=payload.attribute_key.strip().lower(),
+        value=payload.value,
+        valid_from=payload.valid_from,
+        valid_to=payload.valid_to,
+        provenance_reference=payload.provenance_reference,
+    )
+    db.add(item)
+    _activity(db, investigation, str(actor.user_id), "graph.attribute.added", {
+        "entity_id": str(entity.id),
+        "attribute_key": item.attribute_key,
+    })
+    db.commit()
+    return {"id": str(item.id), "entity_id": str(entity.id), "attribute_key": item.attribute_key}
+
+
+@router.post("/entities/{entity_id}/observations", status_code=201)
+def add_observation(
+    investigation_id: str,
+    entity_id: UUID,
+    payload: ObservationCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.edit")
+    entity = db.scalar(
+        select(Entity).where(
+            Entity.id == entity_id,
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        )
+    )
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+    from app.models import Evidence
+    evidence = db.scalar(
+        select(Evidence).where(
+            Evidence.id == payload.evidence_id,
+            Evidence.investigation_id == investigation.id,
+            Evidence.installation_id == actor.installation_id,
+        )
+    )
+    if evidence is None:
+        raise HTTPException(status_code=404, detail="Evidenza non trovata nell'indagine.")
+    observed_at = payload.observed_at or datetime.now(timezone.utc)
+    if observed_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="observed_at deve includere il fuso orario.")
+    item = Observation(
+        id=uuid4(),
+        entity_id=entity.id,
+        evidence_id=evidence.id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        observation_kind=payload.observation_kind,
+        source_reference=payload.source_reference,
+        observed_at=observed_at,
+        confidence=Decimal(str(payload.confidence)),
+        value=payload.value,
+    )
+    db.add(item)
+    _activity(db, investigation, str(actor.user_id), "graph.observation.added", {
+        "entity_id": str(entity.id),
+        "evidence_id": str(evidence.id),
+        "observation_kind": payload.observation_kind,
+    })
+    db.commit()
+    return {"id": str(item.id), "entity_id": str(entity.id), "evidence_id": str(evidence.id)}
+
+
+@router.post("/relationships", status_code=201)
+def create_relationship(
+    investigation_id: str,
+    payload: RelationshipCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.edit")
+    if payload.source_entity_id == payload.target_entity_id:
+        raise HTTPException(status_code=422, detail="Una relazione non può collegare un'entità a sé stessa.")
+    if payload.valid_from and payload.valid_to and payload.valid_to < payload.valid_from:
+        raise HTTPException(status_code=422, detail="Intervallo temporale non valido.")
+    entities = db.scalars(
+        select(Entity).where(
+            Entity.id.in_([payload.source_entity_id, payload.target_entity_id]),
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        )
+    ).all()
+    if len(entities) != 2:
+        raise HTTPException(status_code=404, detail="Una o più entità non sono disponibili nell'indagine.")
+    item = Relationship(
+        id=uuid4(),
+        source_entity_id=payload.source_entity_id,
+        target_entity_id=payload.target_entity_id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        relationship_type=payload.relationship_type.strip().lower(),
+        direction="directed",
+        confidence=Decimal(str(payload.confidence)),
+        verification_status="suggested",
+        valid_from=payload.valid_from,
+        valid_to=payload.valid_to,
+        provenance_reference=payload.provenance_reference,
+    )
+    db.add(item)
+    _activity(db, investigation, str(actor.user_id), "graph.relationship.suggested", {
+        "relationship_id": str(item.id),
+        "source_entity_id": str(item.source_entity_id),
+        "target_entity_id": str(item.target_entity_id),
+    })
+    db.commit()
+    db.refresh(item)
+    return _relationship_json(item)
+
+
+@router.post("/relationships/{relationship_id}/verify")
+def verify_relationship(
+    investigation_id: str,
+    relationship_id: UUID,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.merge")
+    item = db.scalar(
+        select(Relationship).where(
+            Relationship.id == relationship_id,
+            Relationship.investigation_id == investigation.id,
+            Relationship.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Relazione non trovata.")
+    if item.verification_status == "rejected":
+        raise HTTPException(status_code=409, detail="Una relazione rifiutata non può essere verificata.")
+    item.verification_status = "verified"
+    _activity(db, investigation, str(actor.user_id), "graph.relationship.verified", {
+        "relationship_id": str(item.id),
+        "provenance_reference": item.provenance_reference,
+    })
+    db.commit()
+    db.refresh(item)
+    return _relationship_json(item)
