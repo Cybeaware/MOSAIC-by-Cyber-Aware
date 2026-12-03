@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import datetime, timezone
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -124,8 +125,10 @@ def test_organization_invitation_email_uses_fragment_and_role_label(monkeypatch)
         role_code="operator",
         token="organization-invitation-secret",
         installation_id="installation-id",
+        expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
     )
     body = sent[0].get_content()
     assert "https://mosaic.example.test/#mosaic_action=accept_organization_invitation" in body
     assert "token=organization-invitation-secret" in body
     assert "Operatore" in body
+    assert "2030-01-01 00:00 UTC" in body
