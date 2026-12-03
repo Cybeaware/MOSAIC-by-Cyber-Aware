@@ -54,9 +54,11 @@ class ClassificationInput:
 
 def classify(inputs: ClassificationInput) -> ClassificationLevel:
     """Applica default, incertezza, ereditarietà e regola sul dato da fonte pubblica."""
-    candidates: list[ClassificationLevel] = [ClassificationLevel.INTERNAL]
+    candidates: list[ClassificationLevel] = []
     if inputs.declared_level:
         candidates.append(parse_level(inputs.declared_level))
+    else:
+        candidates.append(ClassificationLevel.INTERNAL)
     candidates.extend(parse_level(item) for item in inputs.inherited_levels)
 
     # Una fonte pubblicamente accessibile non rende pubblico il dato.
