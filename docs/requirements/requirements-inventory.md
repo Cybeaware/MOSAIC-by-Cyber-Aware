@@ -110,3 +110,8 @@ Durante la revisione di coerenza tra modelli SQLAlchemy e migrazione è stata ri
 ### Dispatcher Outbox broker-agnostico — 03/12/2026
 
 Aggiunto `backend/app/operations/dispatcher.py`: acquisisce un batch con lease e token, chiude la transazione PostgreSQL prima dell'I/O esterno, invoca un publisher sostituibile, marca `published` solo dopo il ritorno positivo del publisher (ACK), e riprogramma gli errori con retry/DLQ senza registrare messaggi di eccezione potenzialmente sensibili. In caso di crash dopo l'ACK ma prima del commit è possibile una riconsegna: la semantica è quindi at-least-once e i consumer devono usare Inbox/idempotenza. Test PostgreSQL estesi con publisher sintetico di successo e fallimento. **Il broker reale e il processo daemon/supervisor restano da integrare** dopo benchmark/decisione NATS vs RabbitMQ; non viene dichiarata una pipeline distribuita in produzione.
+
+
+### Copertura test Outbox/Inbox — aggiornamento
+
+I test PostgreSQL includono ora anche: ACK del publisher sintetico e stato `published`, errore di pubblicazione e riprogrammazione, creazione della Dead Letter al dodicesimo tentativo, deduplicazione Inbox per payload identico, rifiuto del riuso di `message_id` con payload differente e rifiuto del riuso di `event_key` con payload differente. Questi sono test scritti nel repository ma **non ancora eseguiti/confermati da CI** sul commit corrente.
