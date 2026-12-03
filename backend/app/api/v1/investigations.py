@@ -54,6 +54,12 @@ def _activity(
     action: str,
     details: dict,
 ) -> None:
+    # Serializza gli eventi della stessa indagine prima di calcolare l'hash chain.
+    db.scalar(
+        select(Investigation)
+        .where(Investigation.id == investigation.id)
+        .with_for_update()
+    )
     previous = db.scalar(
         select(InvestigationActivity)
         .where(InvestigationActivity.investigation_id == investigation.id)
