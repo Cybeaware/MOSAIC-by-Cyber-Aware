@@ -159,3 +159,59 @@ class JobAttempt(UUIDPrimaryKey, Base):
     error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     output_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     output_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class OutboxEvent(UUIDPrimaryKey, Base):
+    """Evento durevole da pubblicare dopo il commit della transazione applicativa."""
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["installation_id"],
+            ["organizations.installations.id"],
+            ondelete="RESTRICT",
+            name="fk_outbox_events_installation",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'published', 'dead_letter')",
+            name="valid_outbox_status",
+        ),
+        CheckConstraint("attempt_count >= 0", name="valid_outbox_attempt_count"),
+        {"schema": "operations"},
+    )
+
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(160), nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    aggregate_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class InboxMessage(UUIDPrimaryKey, Base):
+    """Deduplicazione durevole dei messaggi ricevuti dai consumer."""
+    __tablename__ = "inbox_messages"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["installation_id"],
+            ["organizations.installations.id"],
+            ondelete="RESTRICT",
+            name="fk_inbox_messages_installation",
+        ),
+        UniqueConstraint(
+            "installation_id", "consumer_name", "message_id",
+            name="uq_inbox_consumer_message",
+        ),
+        {"schema": "operations"},
+    )
+
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    consumer_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    message_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
