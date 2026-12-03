@@ -369,13 +369,13 @@ export default function PostgresApp() {
       if (!response.ok) throw new Error(payload.detail || 'Accesso non riuscito.')
       setToken(payload.access_token)
       setUser(payload.user)
-      setMfaEnrollmentRequired(Boolean(payload.mfa_enrollment_required))
-      if (payload.mfa_enrollment_required) { setView('Account Security'); setTotpRequired(true) }
+      setTotpConfigured(Boolean(payload.mfa_verified && !payload.mfa_recovery_used))
       setPassword('')
       setOtp('')
       setRecoveryCode('')
       setMfaRecoveryUsed(Boolean(payload.mfa_recovery_used))
       setMfaEnrollmentRequired(Boolean(payload.mfa_enrollment_required || payload.mfa_recovery_used))
+      setTotpRequired(Boolean(payload.mfa_enrollment_required || payload.mfa_recovery_used))
       if (payload.mfa_recovery_used) { setView('Account Security'); setTotpConfigured(false); setTotpRequired(true) }
       if (payload.mfa_enrollment_required) { setView('Account Security'); setTotpRequired(true) }
       setNotice('Accesso effettuato. La sessione resta in memoria nel browser e termina quando esci o ricarichi la pagina.')
@@ -1688,7 +1688,7 @@ export default function PostgresApp() {
           {view === 'Account Security' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">IDENTITY / CREDENTIALS</div><h1>Sicurezza account<span>.</span></h1><p>Aggiorna la password e revoca le sessioni già aperte.</p></div></section>
             <section className="pg-panel" style={{ maxWidth: 620, marginBottom: 18 }}>
-              <div className="pg-panel-head"><div><h2>Autenticazione a più fattori (TOTP)</h2><p>{totpConfigured ? 'MFA configurata e attiva.' : totpRequired ? 'Obbligatoria per il ruolo Owner/Admin: completa la configurazione prima di accedere alle funzioni operative.' : 'Aggiungi un secondo fattore per proteggere il tuo account.'}</p></div><Fingerprint size={19}/></div>
+              <div className="pg-panel-head"><div><h2>Autenticazione a più fattori (TOTP)</h2><p>{mfaRecoveryUsed ? 'Accesso effettuato con un codice di recupero: sostituisci ora il dispositivo MFA.' : totpConfigured ? 'MFA configurata e attiva.' : totpRequired ? 'Obbligatoria per il ruolo Owner/Admin: completa la configurazione prima di accedere alle funzioni operative.' : 'Aggiungi un secondo fattore per proteggere il tuo account.'}</p></div><Fingerprint size={19}/></div>
               {totpConfigured && !mfaRecoveryUsed ? <div className="pg-alert success"><CheckCircle2 size={16}/> MFA TOTP attiva per questo account.</div> : <>
                 {!totpSecret ? <button className="pg-primary compact" type="button" disabled={busy} onClick={() => void startTotpEnrollment()}><Fingerprint size={15}/> {mfaRecoveryUsed ? 'Sostituisci autenticatore' : 'Configura MFA TOTP'}</button> : <>
                   <p className="pg-disclaimer">Inserisci questo segreto nell'app di autenticazione. Viene mostrato una sola volta: conservalo in modo sicuro e non condividerlo.</p>
