@@ -1,0 +1,215 @@
+"""Dominio evidence con originali/derivati e catena di custodia."""
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKeyConstraint,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, TimestampMixin, UUIDPrimaryKey
+
+
+class Evidence(UUIDPrimaryKey, TimestampMixin, Base):
+    __tablename__ = "evidence"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["investigation_id", "organization_id", "installation_id"],
+            [
+                "investigations.investigations.id",
+                "investigations.investigations.organization_id",
+                "investigations.investigations.installation_id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_evidence_investigation_scope",
+        ),
+        UniqueConstraint("id", "installation_id", name="uq_evidence_id_installation"),
+        CheckConstraint(
+            "status IN ('acquired', 'to_verify', 'verified', 'disputed', 'untrusted', 'archived')",
+            name="valid_evidence_status",
+        ),
+        CheckConstraint(
+            "classification_level IN ('public', 'internal', 'confidential', 'highly_confidential')",
+            name="valid_classification_level",
+        ),
+        {"schema": "evidence"},
+    )
+
+    investigation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="acquired")
+    classification_level: Mapped[str] = mapped_column(String(24), nullable=False, default="internal")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+
+class EvidenceAcquisition(UUIDPrimaryKey, Base):
+    __tablename__ = "acquisitions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_acquisitions_evidence_scope",
+        ),
+        UniqueConstraint("id", "evidence_id", "installation_id", name="uq_acquisitions_evidence_scope"),
+        CheckConstraint(
+            "status IN ('started', 'completed', 'failed', 'cancelled')",
+            name="valid_acquisition_status",
+        ),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    source_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_record_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    method: Mapped[str] = mapped_column(String(120), nullable=False)
+    module_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    module_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    worker_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="started")
+    parameters: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class EvidenceFile(UUIDPrimaryKey, Base):
+    __tablename__ = "evidence_files"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_files_evidence_scope",
+        ),
+        ForeignKeyConstraint(
+            ["acquisition_id", "evidence_id", "installation_id"],
+            [
+                "evidence.acquisitions.id",
+                "evidence.acquisitions.evidence_id",
+                "evidence.acquisitions.installation_id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_evidence_files_acquisition_scope",
+        ),
+        ForeignKeyConstraint(
+            ["original_file_id", "evidence_id", "installation_id"],
+            [
+                "evidence.evidence_files.id",
+                "evidence.evidence_files.evidence_id",
+                "evidence.evidence_files.installation_id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_evidence_files_original_scope",
+        ),
+        UniqueConstraint("id", "evidence_id", "installation_id", name="uq_evidence_files_scope"),
+        UniqueConstraint("evidence_id", "file_role", "version", name="uq_evidence_files_role_version"),
+        CheckConstraint("file_role IN ('original', 'normalized', 'derivative')", name="valid_file_role"),
+        CheckConstraint(
+            "(file_role = 'original' AND original_file_id IS NULL) OR "
+            "(file_role IN ('normalized', 'derivative') AND original_file_id IS NOT NULL)",
+            name="valid_file_lineage",
+        ),
+        CheckConstraint("size_bytes >= 0 AND version >= 1", name="valid_file_size_version"),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    acquisition_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    original_file_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    file_role: Mapped[str] = mapped_column(String(24), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    media_type: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    hash_algorithm: Mapped[str] = mapped_column(String(24), nullable=False, default="sha256")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CustodyEvent(UUIDPrimaryKey, Base):
+    __tablename__ = "custody_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_custody_events_evidence_scope",
+        ),
+        UniqueConstraint("id", "evidence_id", "installation_id", name="uq_custody_events_scope"),
+        CheckConstraint(
+            "actor_type IN ('user', 'worker', 'system')",
+            name="valid_custody_actor_type",
+        ),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    previous_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    event_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
+class EvidenceAnnotation(UUIDPrimaryKey, TimestampMixin, Base):
+    __tablename__ = "evidence_annotations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_annotations_evidence_scope",
+        ),
+        CheckConstraint("annotation_type IN ('fact', 'interpretation', 'opinion')", name="valid_annotation_type"),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    annotation_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class EvidenceValidation(UUIDPrimaryKey, Base):
+    __tablename__ = "evidence_validations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_validations_evidence_scope",
+        ),
+        CheckConstraint(
+            "validation_status IN ('verified', 'disputed', 'untrusted', 'inconclusive')",
+            name="valid_validation_status",
+        ),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    validator_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    method: Mapped[str] = mapped_column(String(160), nullable=False)
+    validation_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    validated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
