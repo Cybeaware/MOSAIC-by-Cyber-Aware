@@ -91,6 +91,9 @@ __all__ = [
     "DeclassificationRequest",
     "Team",
     "TeamMembership",
+    "OrganizationInvitation",
 ]
 
 from app.models.teams import Team, TeamMembership
+
+from app.models.organization_invitations import OrganizationInvitation
