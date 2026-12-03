@@ -18,6 +18,12 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKey
 class User(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "users"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["identity_installation_id"],
+            ["organizations.installations.id"],
+            ondelete="RESTRICT",
+            name="fk_users_identity_installation",
+        ),
         UniqueConstraint("id", "identity_installation_id", name="uq_users_id_installation"),
         {"schema": "identity"},
     )
