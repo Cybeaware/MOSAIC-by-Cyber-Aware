@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +18,9 @@ from app.models import (
     InvestigationActivity,
     InvestigationParticipant,
     Membership,
+    InvestigationTeam,
+    Team,
+    TeamMembership,
 )
 from app.security.classification import parse_level
 from app.security.authorization import (
@@ -119,24 +123,68 @@ def _authorized_investigation(
         raise HTTPException(status_code=404, detail="Indagine non trovata.")
 
     now = _now()
-    participant = db.scalar(
+    direct_participant = db.scalar(
         select(InvestigationParticipant).where(
             InvestigationParticipant.investigation_id == investigation.id,
             InvestigationParticipant.user_id == actor.user_id,
-            InvestigationParticipant.status == "active",
-            (InvestigationParticipant.expires_at.is_(None))
-            | (InvestigationParticipant.expires_at > now),
         )
     )
-    if participant is None:
-        raise HTTPException(status_code=404, detail="Indagine non trovata.")
+    if direct_participant is not None:
+        if direct_participant.status != "active" or (
+            direct_participant.expires_at is not None and direct_participant.expires_at <= now
+        ):
+            raise HTTPException(status_code=404, detail="Indagine non trovata.")
+        participant_role = direct_participant.role_code
+    else:
+        # Accesso ereditato solo da un grant esplicito Owner/Admin al team,
+        # con membership team e membership organizzativa entrambe attive.
+        participant_role = db.scalar(
+            select(InvestigationTeam.role_code)
+            .join(
+                Team,
+                (Team.id == InvestigationTeam.team_id)
+                & (Team.organization_id == InvestigationTeam.organization_id)
+                & (Team.installation_id == InvestigationTeam.installation_id),
+            )
+            .join(
+                TeamMembership,
+                (TeamMembership.team_id == Team.id)
+                & (TeamMembership.organization_id == Team.organization_id)
+                & (TeamMembership.installation_id == Team.installation_id),
+            )
+            .join(
+                Membership,
+                (Membership.organization_id == TeamMembership.organization_id)
+                & (Membership.user_id == TeamMembership.user_id)
+                & (Membership.installation_id == TeamMembership.installation_id)
+                & (Membership.identity_installation_id == TeamMembership.identity_installation_id),
+            )
+            .where(
+                InvestigationTeam.investigation_id == investigation.id,
+                InvestigationTeam.installation_id == actor.installation_id,
+                InvestigationTeam.status == "active",
+                (InvestigationTeam.expires_at.is_(None)) | (InvestigationTeam.expires_at > now),
+                Team.status == "active",
+                TeamMembership.user_id == actor.user_id,
+                TeamMembership.status == "active",
+                (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > now),
+                Membership.status == "active",
+                (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+            )
+            .limit(1)
+        )
+        if participant_role is None:
+            raise HTTPException(status_code=404, detail="Indagine non trovata.")
 
     organization_membership = next(
         (item for item in actor.memberships if item.organization_id == investigation.organization_id),
         None,
     )
-    if organization_membership is None:
+    if organization_membership is None or organization_membership.status != "active":
         raise HTTPException(status_code=404, detail="Indagine non trovata.")
+    if organization_membership.expires_at is not None and organization_membership.expires_at <= now:
+        raise HTTPException(status_code=404, detail="Indagine non trovata.")
+    participant = SimpleNamespace(role_code=participant_role)
     principal = Principal(
         user_id=actor.user_id,
         installation_id=actor.installation_id,
