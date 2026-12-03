@@ -323,6 +323,25 @@ class S3EvidenceStorage:
             body.close()
 
 
+def _normalize_aws_environment_credentials() -> None:
+    access_key = os.environ.get("AWS_ACCESS_KEY_ID", "").strip()
+    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY", "").strip()
+    session_token = os.environ.get("AWS_SESSION_TOKEN", "").strip()
+
+    if bool(access_key) != bool(secret_key):
+        raise RuntimeError(
+            "AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY devono essere configurati insieme."
+        )
+    if not access_key and not secret_key:
+        # Variabili vuote provenienti da Compose non devono disabilitare IAM role,
+        # web identity, ECS task role o il profilo AWS configurato dal provider.
+        os.environ.pop("AWS_ACCESS_KEY_ID", None)
+        os.environ.pop("AWS_SECRET_ACCESS_KEY", None)
+        os.environ.pop("AWS_SESSION_TOKEN", None)
+    elif not session_token:
+        os.environ.pop("AWS_SESSION_TOKEN", None)
+
+
 def _env_bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
     if raw is None:
@@ -374,6 +393,7 @@ def create_evidence_storage(backend_override: str | None = None) -> EvidenceStor
     if addressing_style not in {"path", "virtual", "auto"}:
         raise RuntimeError("MOSAIC_S3_ADDRESSING_STYLE non valida.")
 
+    _normalize_aws_environment_credentials()
     client = boto3.client(
         "s3",
         endpoint_url=endpoint_url,
