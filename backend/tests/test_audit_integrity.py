@@ -102,6 +102,7 @@ def test_security_audit_verifier_handles_auth_worker_and_membership_encodings():
 
     events = [
         event_base(None, source="api", resource_type=None, policy_version=None),
+        event_base("", source="api", resource_type="evidence_file", policy_version="resource-access-1"),
         event_base("", source="api", resource_type="worker", policy_version="worker-registry-1"),
         event_base("", source="api", resource_type="organization_membership", policy_version="membership-clearance-1"),
         event_base("", source="worker-api", resource_type="job", policy_version="worker-jobs-1", actor_type="worker"),
@@ -127,5 +128,5 @@ def test_security_audit_verifier_handles_auth_worker_and_membership_encodings():
         ensure_ascii=security_audit_ensure_ascii,
     )
     assert result.is_valid is True
-    assert result.event_count == 4
-    assert result.verified_count == 4
+    assert result.event_count == 5
+    assert result.verified_count == 5
