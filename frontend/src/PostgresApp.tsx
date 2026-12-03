@@ -873,10 +873,10 @@ export default function PostgresApp() {
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
-            ['Collaboration', Users], ['Classification', ShieldCheck]
+            ['Collaboration', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId) }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId) }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -1198,6 +1198,54 @@ export default function PostgresApp() {
                 <li>Un reperto eredita la classificazione dell'indagine; un reperto più riservato innalza l'indagine.</li>
               </ul>
               <p className="pg-disclaimer">Questa è la prima implementazione alpha del flusso. Il motore è deterministico e non usa output AI per decidere livelli o autorizzazioni.</p>
+            </section>
+          </>}
+          {view === 'Organization Security' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">ORGANIZATION / ABAC GOVERNANCE</div><h1>Organization Security<span>.</span></h1><p>Clearance per membership, least privilege e audit delle modifiche.</p></div><div className="pg-counter"><KeyRound size={18}/><b>{organizationMembers.length}</b><small>membri attivi visibili</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Organizzazione
+                <select value={selectedOrganizationId} onChange={event => setSelectedOrganizationId(event.target.value)}>
+                  <option value="">Seleziona</option>{organizations.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role || 'membro'} · {item.clearance_level || 'internal'}</option>)}
+                </select>
+              </label>
+              <button className="pg-secondary" onClick={() => void loadOrganizationMembers(selectedOrganizationId)}><RefreshCw size={14}/> Aggiorna</button>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Directory e clearance</h2><p>Consultazione limitata a Owner/Admin con MFA verificata.</p></div><ShieldCheck size={18}/></div>
+              {organizationMembers.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessun membro visibile</b><p>Se non hai il ruolo amministrativo o la MFA, il backend nega la consultazione.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>CLEARANCE</th><th>STATO</th><th>SCADENZA</th></tr></thead><tbody>
+                  {organizationMembers.map(item => <tr key={item.user_id}><td><b>{item.user_id === user.id ? user.display_name + ' (tu)' : item.user_id.slice(0,12)}</b><small>{item.user_id}</small></td><td>{item.role_code}</td><td><span className="pg-status">{item.clearance_level}</span></td><td>{item.status}</td><td>{item.expires_at ? formatDate(item.expires_at) : 'Nessuna'}</td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Concedi o riduci clearance</h2><p>Il richiedente non può modificare la propria clearance. Il livello assegnato non può superare quello del grantor.</p></div><KeyRound size={18}/></div>
+              <form className="pg-stack-form" onSubmit={grantMembershipClearance}>
+                <label>Membro
+                  <select value={targetMemberUserId} onChange={event => setTargetMemberUserId(event.target.value)} required>
+                    <option value="">Seleziona membro</option>
+                    {organizationMembers.filter(item => item.user_id !== user.id).map(item => <option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code} · {item.clearance_level}</option>)}
+                  </select>
+                </label>
+                <label>Nuova clearance
+                  <select value={targetClearance} onChange={event => setTargetClearance(event.target.value)}>
+                    <option value="public">Pubblico</option><option value="internal">Interno</option><option value="confidential">Riservato</option><option value="highly_confidential">Altamente riservato</option>
+                  </select>
+                </label>
+                <label>Motivazione audit
+                  <textarea rows={3} minLength={8} maxLength={2000} value={clearanceReason} onChange={event => setClearanceReason(event.target.value)} placeholder="Motiva la concessione o la riduzione…"/>
+                </label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !targetMemberUserId || clearanceReason.trim().length < 8}><ShieldCheck size={15}/> Aggiorna clearance</button>
+              </form>
+            </section>
+            <section className="pg-panel pg-worker-instructions">
+              <div className="pg-panel-head"><div><h2>Regole di accesso</h2><p>RBAC + ABAC · deny-by-default · least privilege</p></div><ShieldCheck size={18}/></div>
+              <ul className="pg-classification-rules">
+                <li>Il ruolo definisce le azioni; la clearance definisce il massimo livello di classificazione leggibile.</li>
+                <li>La clearance è associata alla membership nell'organizzazione, non è un privilegio globale dell'account.</li>
+                <li>Owner/Admin devono usare MFA per amministrare clearance e membership.</li>
+                <li>Non è possibile aumentare la propria clearance o concedere una clearance superiore a quella del grantor.</li>
+                <li>Le modifiche sono registrate nel security audit append-only e valgono alle richieste successive.</li>
+              </ul>
             </section>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
