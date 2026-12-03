@@ -372,6 +372,7 @@ def list_evidence(
             "created_at": item.created_at,
             "filename": original_by_evidence[item.id].original_filename if item.id in original_by_evidence else None,
             "size_bytes": original_by_evidence[item.id].size_bytes if item.id in original_by_evidence else None,
+            "storage_backend": original_by_evidence[item.id].storage_backend if item.id in original_by_evidence else None,
             "sha256": original_by_evidence[item.id].content_hash if item.id in original_by_evidence else None,
         }
         for item in rows
