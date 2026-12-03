@@ -146,10 +146,13 @@ def _enqueue_account_action_email(
     ).with_for_update())
     if token_record is None:
         raise RuntimeError("Email action token non trovato dopo il flush.")
-    encrypted_token = encrypt_email_outbox_token(
-        token=raw_token, installation_id=str(installation_id),
-        invitation_id=str(token_record.id), purpose="account-action",
-    )
+    try:
+        encrypted_token = encrypt_email_outbox_token(
+            token=raw_token, installation_id=str(installation_id),
+            invitation_id=str(token_record.id), purpose="account-action",
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail="Cifratura coda email non disponibile.") from exc
     enqueue_event(
         db, installation_id=installation_id,
         event_type="account.action.email_requested",
