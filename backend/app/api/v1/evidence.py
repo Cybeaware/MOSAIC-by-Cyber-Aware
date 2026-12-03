@@ -16,7 +16,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -535,6 +535,14 @@ def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
 class EvidenceAnnotationCreate(BaseModel):
     annotation_type: str = Field(pattern=r"^(fact|interpretation|opinion)$")
     content: str = Field(min_length=1, max_length=12000)
+
+    @field_validator("content")
+    @classmethod
+    def content_must_not_be_blank(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("L'annotazione non può essere vuota.")
+        return normalized
 
 
 @router.get("/api/v1/evidence/{evidence_id}/annotations")
