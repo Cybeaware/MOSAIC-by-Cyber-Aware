@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Activity, Archive, Bell, BookOpen, CheckCircle2, ChevronRight, CircleHelp,
   Copy, Cpu, Download, FileSearch, Fingerprint, FolderKanban, GitBranch, KeyRound,
-  LayoutDashboard, LogOut, Plus, RefreshCw, Search, ShieldCheck, Upload,
+  LayoutDashboard, LockKeyhole, LogOut, Plus, RefreshCw, Search, ShieldCheck, Upload,
   Users, Workflow, X
 } from 'lucide-react'
 import './postgres.css'
@@ -143,6 +143,9 @@ export default function PostgresApp() {
   const [installationId, setInstallationId] = useState(DEFAULT_INSTALLATION)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [otp, setOtp] = useState('')
   const [token, setToken] = useState('')
   const [user, setUser] = useState<User | null>(null)
@@ -384,6 +387,32 @@ export default function PostgresApp() {
     setNotice('Sessione terminata.')
   }
 
+  async function changePassword(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (newPassword !== confirmNewPassword) {
+      setError('La conferma della nuova password non coincide.')
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await api<{ status: string; revoked_sessions: number; reauthentication_required: boolean }>('/api/v1/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+      })
+      setToken('')
+      setUser(null)
+      setPassword('')
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmNewPassword('')
+      setNotice('Password aggiornata. ' + result.revoked_sessions + ' sessioni revocate: accedi nuovamente con la nuova password.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Modifica password non riuscita.')
+    } finally { setBusy(false) }
+  }
   async function createInvestigation(event: FormEvent) {
     event.preventDefault()
     if (!newOrganization) {
@@ -1578,7 +1607,7 @@ export default function PostgresApp() {
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
             ['Collaboration', Users], ['Teams & Units', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound],
-            ['Audit Integrity', Activity], ['Retention & Legal Hold', ShieldCheck]
+            ['Audit Integrity', Activity], ['Retention & Legal Hold', ShieldCheck], ['Account Security', LockKeyhole]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
             return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null); if (label === 'Retention & Legal Hold') void loadRetentionWorkspace() }}>
@@ -1604,6 +1633,19 @@ export default function PostgresApp() {
           {error && <div className="pg-alert error"><X size={15}/>{error}<button onClick={() => setError('')}><X size={14}/></button></div>}
           {notice && <div className="pg-alert success"><CheckCircle2 size={15}/>{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
 
+          {view === 'Account Security' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">IDENTITY / CREDENTIALS</div><h1>Sicurezza account<span>.</span></h1><p>Aggiorna la password e revoca le sessioni già aperte.</p></div></section>
+            <section className="pg-panel" style={{ maxWidth: 620 }}>
+              <div className="pg-panel-head"><div><h2>Cambia password</h2><p>È richiesta la password attuale. Se MFA è attiva, serve una sessione verificata con MFA.</p></div><LockKeyhole size={19}/></div>
+              <form className="pg-stack-form" onSubmit={changePassword}>
+                <label>Password attuale<input type="password" autoComplete="current-password" required maxLength={256} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} /></label>
+                <label>Nuova password<input type="password" autoComplete="new-password" required minLength={12} maxLength={256} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label>
+                <label>Conferma nuova password<input type="password" autoComplete="new-password" required minLength={12} maxLength={256} value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} /></label>
+                <p className="pg-disclaimer">La password deve contenere almeno 12 caratteri. Dopo il cambio tutte le sessioni attive, inclusa questa, vengono revocate e dovrai effettuare nuovamente l'accesso.</p>
+                <button className="pg-primary compact" type="submit" disabled={busy || !currentPassword || !newPassword || !confirmNewPassword}><LockKeyhole size={15}/> Aggiorna password</button>
+              </form>
+            </section>
+          </>
           {view === 'Overview' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">INVESTIGATION OPERATIONS</div><h1>Benvenuto, {user.display_name}<span>.</span></h1><p>Panoramica delle indagini e delle attività autorizzate.</p></div><button className="pg-primary compact" onClick={() => setModal(true)}><Plus size={16}/> Nuova indagine</button></section>
             <div className="pg-stats">
