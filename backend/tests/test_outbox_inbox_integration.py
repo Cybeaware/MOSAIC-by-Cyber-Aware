@@ -48,12 +48,13 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             aggregate_type="test",
             aggregate_id=aggregate_id,
             payload={"synthetic": True},
+            event_key=f"test-event-{uuid4()}",
             available_at=now,
         )
         db.commit()
 
         claimed = claim_outbox_batch(
-            db, installation_id=installation_id, batch_size=10, now=now
+            db, installation_id=installation_id, dispatcher_id="test-dispatcher", batch_size=10, now=now
         )
         assert [item.id for item in claimed] == [event.id]
         assert claimed[0].status == "processing"
@@ -64,6 +65,7 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             db,
             installation_id=installation_id,
             event_id=event.id,
+            lease_token=claimed[0].lease_token,
             error_code="broker_unavailable",
             now=now,
         ) == "pending"
@@ -78,7 +80,8 @@ def test_outbox_lifecycle_and_inbox_deduplication():
         assert len(claimed_again) == 1
         assert claimed_again[0].attempt_count == 2
         assert mark_outbox_published(
-            db, installation_id=installation_id, event_id=event.id, published_at=now
+            db, installation_id=installation_id, event_id=event.id,
+            lease_token=claimed_again[0].lease_token, published_at=now
         )
         db.commit()
 
@@ -87,6 +90,7 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             installation_id=installation_id,
             consumer_name="integration-test",
             message_id="message-001",
+            payload={"kind": "synthetic"},
             received_at=now,
         )
         db.commit()
@@ -95,6 +99,7 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             installation_id=installation_id,
             consumer_name="integration-test",
             message_id="message-001",
+            payload={"kind": "synthetic"},
             received_at=now,
         )
         assert mark_inbox_processed(
