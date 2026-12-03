@@ -1,11 +1,12 @@
 """Enrollment e verifica MFA TOTP per account MOSAIC."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import os
 import pyotp
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +18,8 @@ from app.security.mfa import decrypt_totp_secret, encrypt_totp_secret, generate_
 
 
 router = APIRouter(prefix="/api/v1/auth/mfa/totp", tags=["Authentication / MFA"])
+MAX_ENROLLMENT_ATTEMPTS = 8
+ENROLLMENT_LOCK_DURATION = timedelta(minutes=15)
 
 
 class VerifyTotpRequest(BaseModel):
@@ -86,6 +89,8 @@ def enroll_totp(
         method.verified_at = None
         method.last_used_counter = None
         method.status = "pending"
+        method.failed_attempts = 0
+        method.locked_until = None
 
     _audit(
         db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment_started",
@@ -109,6 +114,14 @@ def verify_totp_enrollment(
     method = _active_or_pending(db, actor)
     if method is None or method.status != "pending" or method.verified_at is not None:
         raise HTTPException(status_code=409, detail="Non esiste una configurazione TOTP in attesa di verifica.")
+    now = datetime.now(timezone.utc)
+    if method.locked_until is not None and method.locked_until > now:
+        retry_after = max(1, int((method.locked_until - now).total_seconds()))
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Verifica MFA temporaneamente bloccata. Riprova più tardi."},
+            headers={"Retry-After": str(retry_after)},
+        )
 
     encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
     try:
@@ -116,15 +129,26 @@ def verify_totp_enrollment(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="Segreto MFA non disponibile; contattare l'amministratore.") from exc
 
-    now = datetime.now(timezone.utc)
     counter = verify_totp_once(secret, payload.code, method.last_used_counter, now=now)
     if counter is None:
+        method.failed_attempts += 1
+        if method.failed_attempts >= MAX_ENROLLMENT_ATTEMPTS:
+            method.locked_until = now + ENROLLMENT_LOCK_DURATION
         _audit(
             db, actor.installation_id, str(actor.user_id), "auth.mfa_totp_enrollment",
             "failure", "Codice TOTP di verifica non valido o già utilizzato.", occurred_at=now,
         )
-        raise HTTPException(status_code=401, detail="Codice TOTP non valido o già utilizzato.")
+        db.flush()
+        if method.locked_until is not None and method.locked_until > now:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Verifica MFA temporaneamente bloccata. Riprova più tardi."},
+                headers={"Retry-After": str(int(ENROLLMENT_LOCK_DURATION.total_seconds()))},
+            )
+        return JSONResponse(status_code=401, content={"detail": "Codice TOTP non valido o già utilizzato."})
 
+    method.failed_attempts = 0
+    method.locked_until = None
     method.status = "active"
     method.verified_at = now
     method.last_used_counter = counter
