@@ -25,15 +25,20 @@ services:
       - -c
       - |
         alembic upgrade head
-        psql "$$MOSAIC_ADMIN_PSQL_URL" \
+        psql "$MOSAIC_ADMIN_PSQL_URL" \
           -v mosaic_database=mosaic \
-          -v mosaic_runtime_password="$$MOSAIC_RUNTIME_PASSWORD" \
+          -v mosaic_runtime_password="$MOSAIC_RUNTIME_PASSWORD" \
           -f sql/provision-runtime-role.sql
+        psql "$MOSAIC_ADMIN_PSQL_URL" \
+          -v mosaic_database=mosaic \
+          -v mosaic_reconciler_password="$MOSAIC_RECONCILER_PASSWORD" \
+          -f sql/provision-reconciliation-role.sql
     environment:
       MOSAIC_ENVIRONMENT: development
       MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
       MOSAIC_ADMIN_PSQL_URL: postgresql://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
       MOSAIC_RUNTIME_PASSWORD: ${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD nel file .env locale}
+      MOSAIC_RECONCILER_PASSWORD: ${MOSAIC_RECONCILER_PASSWORD:?Impostare MOSAIC_RECONCILER_PASSWORD nel file .env locale}
     depends_on:
       postgres:
         condition: service_healthy
@@ -77,6 +82,33 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+
+  storage-reconcile:
+    build: ./backend
+    container_name: mosaic-storage-reconcile
+    profiles: ["operations"]
+    command: ["python", "-m", "app.security.storage_reconciliation"]
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_reconciler:${MOSAIC_RECONCILER_PASSWORD:?Impostare MOSAIC_RECONCILER_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_EVIDENCE_STORAGE_BACKEND: ${MOSAIC_EVIDENCE_STORAGE_BACKEND:-filesystem}
+      MOSAIC_EVIDENCE_STORAGE_DIR: /app/app/storage/evidence-v1
+      MOSAIC_S3_BUCKET: ${MOSAIC_S3_BUCKET:-}
+      MOSAIC_S3_ENDPOINT_URL: ${MOSAIC_S3_ENDPOINT_URL:-}
+      MOSAIC_S3_REGION: ${MOSAIC_S3_REGION:-eu-west-1}
+      MOSAIC_S3_ADDRESSING_STYLE: ${MOSAIC_S3_ADDRESSING_STYLE:-path}
+      MOSAIC_S3_REQUIRE_VERSIONING: ${MOSAIC_S3_REQUIRE_VERSIONING:-true}
+      MOSAIC_S3_SSE: ${MOSAIC_S3_SSE:-AES256}
+      MOSAIC_S3_KMS_KEY_ID: ${MOSAIC_S3_KMS_KEY_ID:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      MOSAIC_AUDIT_INSTALLATION_ID: ${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}
+    volumes:
+      - mosaic_evidence_data:/app/app/storage/evidence-v1:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   bootstrap:
     build: ./backend
