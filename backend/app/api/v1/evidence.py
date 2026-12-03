@@ -140,35 +140,60 @@ def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action
         most_restrictive(evidence.classification_level, investigation.classification_level)
     )
 
-    # La partecipazione all'indagine è verificata nuovamente lato server.
-    from app.models import InvestigationParticipant
+    # Riutilizza la decisione completa dell'indagine: include membership diretta,
+    # grant team e condivisione esplicita cross-organizzazione, senza scorciatoie.
+    from app.api.v1.investigations import _authorized_investigation
+    from app.models import InvestigationOrganizationShare, Membership
 
-    now = _now()
-    participant = db.scalar(
-        select(InvestigationParticipant).where(
-            InvestigationParticipant.investigation_id == evidence.investigation_id,
-            InvestigationParticipant.user_id == actor.user_id,
-            InvestigationParticipant.status == "active",
-            (InvestigationParticipant.expires_at.is_(None))
-            | (InvestigationParticipant.expires_at > now),
-        )
+    _, participant = _authorized_investigation(
+        db, actor, str(evidence.investigation_id), action
     )
-    if participant is None:
-        raise HTTPException(status_code=404, detail="Evidenza non trovata.")
+    now = _now()
     organization_membership = next(
-        (item for item in actor.memberships if item.organization_id == evidence.organization_id),
+        (
+            item for item in actor.memberships
+            if item.organization_id == evidence.organization_id
+            and item.status == "active"
+            and (item.expires_at is None or item.expires_at > now)
+        ),
         None,
     )
-    if organization_membership is None:
+    effective_clearance = (
+        organization_membership.clearance_level if organization_membership is not None else None
+    )
+    if effective_clearance is None:
+        shared_clearance = db.execute(
+            select(Membership.clearance_level)
+            .join(
+                InvestigationOrganizationShare,
+                (InvestigationOrganizationShare.destination_organization_id == Membership.organization_id)
+                & (InvestigationOrganizationShare.installation_id == Membership.installation_id),
+            )
+            .where(
+                InvestigationOrganizationShare.investigation_id == evidence.investigation_id,
+                InvestigationOrganizationShare.source_organization_id == evidence.organization_id,
+                InvestigationOrganizationShare.installation_id == actor.installation_id,
+                InvestigationOrganizationShare.status == "active",
+                (InvestigationOrganizationShare.expires_at.is_(None))
+                | (InvestigationOrganizationShare.expires_at > now),
+                Membership.user_id == actor.user_id,
+                Membership.status == "active",
+                (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        effective_clearance = shared_clearance
+    if effective_clearance is None:
         raise HTTPException(status_code=404, detail="Evidenza non trovata.")
     principal = Principal(
         user_id=actor.user_id,
         installation_id=actor.installation_id,
-        organization_ids=frozenset(item.organization_id for item in actor.memberships),
+        organization_ids=frozenset(item.organization_id for item in actor.memberships)
+        | {evidence.organization_id},
         investigation_roles=frozenset({participant.role_code}),
         active=True,
         mfa_verified=actor.mfa_verified,
-        clearance=organization_membership.clearance_level,
+        clearance=effective_clearance,
     )
     resource = ResourceContext(
         installation_id=evidence.installation_id,
