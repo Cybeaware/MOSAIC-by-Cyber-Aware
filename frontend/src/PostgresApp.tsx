@@ -23,6 +23,9 @@ type TeamItem = {
 type TeamMemberItem = {
   user_id: string; role_code: string; status: string; expires_at?: string | null
 }
+type InvestigationTeamGrant = {
+  team_id: string; team_name: string; role_code: string; status: string; expires_at?: string | null
+}
 type OrganizationInvitationItem = {
   id: string; invited_user_id: string; role_code: string; status: string
   created_at: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null
@@ -145,6 +148,10 @@ export default function PostgresApp() {
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([])
   const [teams, setTeams] = useState<TeamItem[]>([])
   const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([])
+  const [investigationTeamGrants, setInvestigationTeamGrants] = useState<InvestigationTeamGrant[]>([])
+  const [grantTeamId, setGrantTeamId] = useState('')
+  const [grantTeamRole, setGrantTeamRole] = useState('viewer')
+  const [grantTeamExpiry, setGrantTeamExpiry] = useState('')
   const [selectedTeamId, setSelectedTeamId] = useState('')
   const [teamName, setTeamName] = useState('')
   const [teamDescription, setTeamDescription] = useState('')
@@ -814,6 +821,53 @@ export default function PostgresApp() {
     }
   }, [api, token])
 
+  const loadInvestigationTeamGrants = useCallback(async (investigationId: string) => {
+    if (!investigationId || !token) {
+      setInvestigationTeamGrants([])
+      return
+    }
+    try {
+      const items = await api<InvestigationTeamGrant[]>(`/api/v1/investigations/${investigationId}/teams`)
+      setInvestigationTeamGrants(items)
+    } catch (e) {
+      setInvestigationTeamGrants([])
+      setError(e instanceof Error ? e.message : 'Impossibile caricare i team condivisi con l’indagine.')
+    }
+  }, [api, token])
+
+  async function grantTeamInvestigationAccess(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !grantTeamId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/teams`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          team_id: grantTeamId,
+          role_code: grantTeamRole,
+          expires_at: grantTeamExpiry ? new Date(grantTeamExpiry).toISOString() : null
+        })
+      })
+      setGrantTeamExpiry('')
+      await loadInvestigationTeamGrants(selectedInvestigationId)
+      await loadWorkspace()
+      setNotice('Accesso del team concesso all’indagine e registrato nella cronologia.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Condivisione con il team non riuscita.')
+    }
+  }
+
+  async function revokeTeamInvestigationAccess(teamId: string) {
+    if (!selectedInvestigationId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/teams/${teamId}`, { method: 'DELETE' })
+      await loadInvestigationTeamGrants(selectedInvestigationId)
+      setNotice('Accesso del team revocato. La modifica vale per le richieste successive.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Revoca accesso team non riuscita.')
+    }
+  }
+
   const loadTeamMembers = useCallback(async (organizationId: string, teamId: string) => {
     if (!organizationId || !teamId || !token) {
       setTeamMembers([])
@@ -1017,6 +1071,12 @@ export default function PostgresApp() {
       void loadTeamMembers(selectedOrganizationId, selectedTeamId)
     }
   }, [view, selectedOrganizationId, selectedTeamId, token, loadTeamMembers])
+
+  useEffect(() => {
+    if (view === 'Teams & Units' && selectedInvestigationId && token) {
+      void loadInvestigationTeamGrants(selectedInvestigationId)
+    }
+  }, [view, selectedInvestigationId, token, loadInvestigationTeamGrants])
 
   async function grantMembershipClearance(event: FormEvent) {
     event.preventDefault()
@@ -1768,6 +1828,27 @@ export default function PostgresApp() {
               {teamMembers.length===0 ? <div className="pg-empty"><Users size={22}/><p>Nessun membro attivo nel team selezionato.</p></div> :
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>SCADENZA</th><th>AZIONE</th></tr></thead><tbody>
                   {teamMembers.map(item=><tr key={item.user_id}><td><b>{item.user_id.slice(0,12)}</b><small>{item.user_id}</small></td><td>{item.role_code}</td><td>{item.expires_at?formatDate(item.expires_at):'Nessuna'}</td><td><button className="pg-secondary" onClick={()=>void revokeTeamMember(item.user_id)}>Revoca</button></td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Accesso dei team alle indagini</h2><p>Un Owner/Admin dell’indagine può concedere a un team accesso esplicito, con ruolo e scadenza. I membri attivi del team ereditano il ruolo assegnato.</p></div><ShieldCheck size={18}/></div>
+              <div className="pg-toolbar">
+                <label className="pg-select-label">Indagine
+                  <select value={selectedInvestigationId} onChange={event=>setSelectedInvestigationId(event.target.value)}>
+                    <option value="">Seleziona un’indagine</option>
+                    {investigations.filter(item=>item.role==='owner'||item.role==='admin').map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
+                  </select>
+                </label>
+              </div>
+              <form className="pg-stack-form" onSubmit={grantTeamInvestigationAccess}>
+                <label>Team da condividere<select required value={grantTeamId} onChange={event=>setGrantTeamId(event.target.value)}><option value="">Seleziona team attivo</option>{teams.filter(item=>item.status==='active').map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label>Ruolo nell’indagine<select value={grantTeamRole} onChange={event=>setGrantTeamRole(event.target.value)}><option value="viewer">Viewer – sola lettura</option><option value="operator">Operator – attività autorizzate</option></select></label>
+                <label>Scadenza (facoltativa)<input type="datetime-local" value={grantTeamExpiry} onChange={event=>setGrantTeamExpiry(event.target.value)}/></label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !grantTeamId}><Plus size={15}/> Concedi accesso al team</button>
+              </form>
+              {investigationTeamGrants.length===0 ? <div className="pg-empty"><Users size={22}/><p>Nessun team condiviso con questa indagine, oppure non hai i permessi di gestione.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>TEAM</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th>AZIONE</th></tr></thead><tbody>
+                  {investigationTeamGrants.map(item=><tr key={item.team_id}><td><b>{item.team_name}</b></td><td>{item.role_code}</td><td>{item.status}</td><td>{item.expires_at?formatDate(item.expires_at):'Nessuna'}</td><td>{item.status==='active'&&<button className="pg-secondary" onClick={()=>void revokeTeamInvestigationAccess(item.team_id)}>Revoca</button>}</td></tr>)}
                 </tbody></table></div>}
             </section>
             <p className="pg-disclaimer">Le membership di team non sostituiscono le membership organizzative: la revoca dell'accesso all'organizzazione prevale sempre. I controlli di autorizzazione restano applicati dal backend.</p>
