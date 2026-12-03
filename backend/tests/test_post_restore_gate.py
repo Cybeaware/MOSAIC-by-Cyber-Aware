@@ -1,0 +1,92 @@
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.operations.post_restore_gate import (
+    SNAPSHOT_FORMAT,
+    _load_snapshot,
+    build_restore_gate_report,
+)
+
+
+INSTALLATION = UUID("123e4567-e89b-42d3-a456-426614174000")
+
+
+def snapshot(entries=None, holds=None):
+    return {
+        "format": SNAPSHOT_FORMAT,
+        "installation_id": str(INSTALLATION),
+        "exported_at": "2026-12-03T12:00:00+00:00",
+        "entries": entries or [],
+        "active_legal_holds": holds or [],
+    }
+
+
+def test_restore_gate_blocks_when_external_deletion_is_missing_from_restored_database():
+    entry_id = str(uuid4())
+    external = snapshot(entries=[{
+        "id": entry_id,
+        "target_type": "evidence",
+        "target_id": str(uuid4()),
+        "scope_id": None,
+        "status": "pending",
+    }])
+
+    report = build_restore_gate_report(INSTALLATION, [], [], external)
+
+    assert report["status"] == "blocked"
+    assert report["restore_allowed"] is False
+    assert report["blockers"][0]["type"] == "deletion_entry_missing_after_restore"
+
+
+def test_restore_gate_blocks_when_deletion_status_was_rolled_back():
+    entry_id = str(uuid4())
+    target_id = str(uuid4())
+    external = snapshot(entries=[{
+        "id": entry_id, "target_type": "file", "target_id": target_id,
+        "scope_id": None, "status": "completed",
+    }])
+    restored = [{
+        "id": entry_id, "target_type": "file", "target_id": target_id,
+        "scope_id": None, "status": "pending",
+    }]
+
+    report = build_restore_gate_report(INSTALLATION, restored, [], external)
+
+    assert report["status"] == "blocked"
+    assert report["blockers"][0]["type"] == "deletion_entry_status_divergence"
+
+
+def test_restore_gate_blocks_when_active_legal_hold_is_missing():
+    hold_id = str(uuid4())
+    external = snapshot(holds=[{
+        "id": hold_id, "scope_type": "resource", "scope_id": str(uuid4()),
+    }])
+
+    report = build_restore_gate_report(INSTALLATION, [], [], external)
+
+    assert report["blockers"][0]["type"] == "active_legal_hold_missing_after_restore"
+
+
+def test_restore_gate_never_authorizes_cutover_automatically():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+
+    assert report["blockers"] == []
+    assert report["status"] == "review_required"
+    assert report["restore_allowed"] is False
+
+
+def test_restore_gate_rejects_snapshot_for_another_installation():
+    external = snapshot()
+    external["installation_id"] = str(uuid4())
+
+    with pytest.raises(ValueError, match="Installation ID"):
+        build_restore_gate_report(INSTALLATION, [], [], external)
+
+
+def test_load_snapshot_rejects_invalid_shape(tmp_path):
+    path = tmp_path / "registry.json"
+    path.write_text('{"format":"wrong"}', encoding="utf-8")
+
+    with pytest.raises((ValueError, KeyError)):
+        _load_snapshot(str(path))
