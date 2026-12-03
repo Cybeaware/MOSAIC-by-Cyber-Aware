@@ -1,0 +1,295 @@
+"""Endpoint investigations: query, create e aggiornamento autorizzato."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.models import (
+    Investigation,
+    InvestigationActivity,
+    InvestigationParticipant,
+    Membership,
+)
+from app.security.authorization import (
+    PolicyDecision,
+    Principal,
+    ResourceContext,
+    evaluate,
+)
+
+
+router = APIRouter(prefix="/api/v1/investigations", tags=["Investigations"])
+
+
+class InvestigationCreate(BaseModel):
+    organization_id: str
+    title: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=10000)
+    autonomy_mode: str = Field(default="manual", pattern="^(manual|assisted|automatic)$")
+
+
+class InvestigationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = Field(default=None, max_length=10000)
+    status: str | None = Field(default=None, pattern="^(open|in_progress|closed|archived)$")
+    autonomy_mode: str | None = Field(default=None, pattern="^(manual|assisted|automatic)$")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _activity(
+    db: Session,
+    investigation: Investigation,
+    actor_id: str,
+    action: str,
+    details: dict,
+) -> None:
+    previous = db.scalar(
+        select(InvestigationActivity)
+        .where(InvestigationActivity.investigation_id == investigation.id)
+        .order_by(InvestigationActivity.occurred_at.desc(), InvestigationActivity.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    now = _now()
+    previous_hash = previous.event_hash if previous else None
+    event_id = uuid4()
+    body = {
+        "event_id": str(event_id),
+        "investigation_id": str(investigation.id),
+        "actor_reference": actor_id,
+        "action": action,
+        "details": details,
+        "occurred_at": now.isoformat(),
+        "previous_hash": previous_hash,
+    }
+    digest = sha256(
+        (previous_hash or "").encode("ascii")
+        + json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    db.add(InvestigationActivity(
+        id=event_id,
+        investigation_id=investigation.id,
+        organization_id=investigation.organization_id,
+        installation_id=investigation.installation_id,
+        actor_type="user",
+        actor_reference=actor_id,
+        action=action,
+        resource_type="investigation",
+        resource_id=investigation.id,
+        result="success",
+        occurred_at=now,
+        details=details,
+        previous_hash=previous_hash,
+        event_hash=digest,
+    ))
+
+
+def _authorized_investigation(
+    db: Session,
+    actor: CurrentActor,
+    investigation_id: str,
+    action: str,
+) -> tuple[Investigation, InvestigationParticipant]:
+    investigation = db.scalar(
+        select(Investigation).where(
+            Investigation.id == investigation_id,
+            Investigation.installation_id == actor.installation_id,
+            Investigation.deleted_at.is_(None),
+        )
+    )
+    if investigation is None:
+        raise HTTPException(status_code=404, detail="Indagine non trovata.")
+
+    now = _now()
+    participant = db.scalar(
+        select(InvestigationParticipant).where(
+            InvestigationParticipant.investigation_id == investigation.id,
+            InvestigationParticipant.user_id == actor.user_id,
+            InvestigationParticipant.status == "active",
+            (InvestigationParticipant.expires_at.is_(None))
+            | (InvestigationParticipant.expires_at > now),
+        )
+    )
+    if participant is None:
+        raise HTTPException(status_code=404, detail="Indagine non trovata.")
+
+    principal = Principal(
+        user_id=actor.user_id,
+        installation_id=actor.installation_id,
+        organization_ids=frozenset(m.organization_id for m in actor.memberships),
+        investigation_roles=frozenset({participant.role_code}),
+        active=True,
+        mfa_verified=actor.mfa_verified,
+    )
+    resource = ResourceContext(
+        installation_id=investigation.installation_id,
+        organization_id=investigation.organization_id,
+        resource_type="investigation",
+        resource_id=investigation.id,
+        classification_level=investigation.classification_level,
+        owner_user_id=investigation.owner_user_id,
+        investigation_id=investigation.id,
+    )
+    result = evaluate(principal, resource, action, now=now)
+    if result.decision == PolicyDecision.INDETERMINATE:
+        raise HTTPException(status_code=503, detail="Decisione autorizzativa non determinabile.")
+    if result.decision != PolicyDecision.ALLOW:
+        raise HTTPException(status_code=403, detail="Operazione non autorizzata.")
+    return investigation, participant
+
+
+def _serialize(item: Investigation, role: str | None = None) -> dict:
+    return {
+        "id": str(item.id),
+        "organization_id": str(item.organization_id),
+        "title": item.title,
+        "description": item.description,
+        "status": item.status,
+        "autonomy_mode": item.autonomy_mode,
+        "classification_level": item.classification_level,
+        "version": item.version,
+        "created_at": item.created_at,
+        "role": role,
+    }
+
+
+@router.get("")
+def list_investigations(
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    now = _now()
+    rows = db.execute(
+        select(Investigation, InvestigationParticipant.role_code)
+        .join(
+            InvestigationParticipant,
+            InvestigationParticipant.investigation_id == Investigation.id,
+        )
+        .where(
+            Investigation.installation_id == actor.installation_id,
+            Investigation.deleted_at.is_(None),
+            InvestigationParticipant.user_id == actor.user_id,
+            InvestigationParticipant.status == "active",
+            (InvestigationParticipant.expires_at.is_(None))
+            | (InvestigationParticipant.expires_at > now),
+        )
+        .order_by(Investigation.updated_at.desc())
+    ).all()
+    return [_serialize(item, role) for item, role in rows]
+
+
+@router.post("", status_code=201)
+def create_investigation(
+    payload: InvestigationCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    try:
+        organization_id = __import__("uuid").UUID(payload.organization_id)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="organization_id non valido.")
+
+    membership = next(
+        (
+            item for item in actor.memberships
+            if item.organization_id == organization_id
+            and item.role_code.lower() in {"owner", "admin"}
+        ),
+        None,
+    )
+    if membership is None:
+        raise HTTPException(status_code=403, detail="Non disponi dei permessi per creare indagini in questa organizzazione.")
+
+    now = _now()
+    item = Investigation(
+        organization_id=organization_id,
+        installation_id=actor.installation_id,
+        owner_user_id=actor.user_id,
+        identity_installation_id=actor.installation_id,
+        title=payload.title,
+        description=payload.description,
+        status="open",
+        autonomy_mode=payload.autonomy_mode,
+        classification_level="internal",
+        version=1,
+    )
+    db.add(item)
+    db.flush()
+    participant = InvestigationParticipant(
+        investigation_id=item.id,
+        organization_id=organization_id,
+        installation_id=actor.installation_id,
+        user_id=actor.user_id,
+        identity_installation_id=actor.installation_id,
+        role_code="owner",
+        status="active",
+        joined_at=now,
+    )
+    db.add(participant)
+    _activity(db, item, str(actor.user_id), "investigation.created", {
+        "autonomy_mode": payload.autonomy_mode,
+        "classification_level": "internal",
+    })
+    db.commit()
+    db.refresh(item)
+    return _serialize(item, "owner")
+
+
+@router.get("/{investigation_id}")
+def get_investigation(
+    investigation_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    item, participant = _authorized_investigation(db, actor, investigation_id, "investigation.read")
+    return _serialize(item, participant.role_code)
+
+
+@router.patch("/{investigation_id}")
+def update_investigation(
+    investigation_id: str,
+    payload: InvestigationUpdate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    item, _ = _authorized_investigation(db, actor, investigation_id, "investigation.update")
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="Nessuna modifica indicata.")
+    for key, value in changes.items():
+        setattr(item, key, value)
+    item.version += 1
+    item.updated_at = _now()
+    _activity(db, item, str(actor.user_id), "investigation.updated", changes)
+    db.commit()
+    db.refresh(item)
+    return _serialize(item)
+
+
+@router.post("/{investigation_id}/close")
+def close_investigation(
+    investigation_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    item, _ = _authorized_investigation(db, actor, investigation_id, "investigation.close")
+    if item.status == "closed":
+        return _serialize(item)
+    item.status = "closed"
+    item.version += 1
+    item.updated_at = _now()
+    _activity(db, item, str(actor.user_id), "investigation.closed", {})
+    db.commit()
+    db.refresh(item)
+    return _serialize(item)
