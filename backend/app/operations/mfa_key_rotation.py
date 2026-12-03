@@ -47,12 +47,11 @@ def rotate_batch(installation_id: UUID, *, apply: bool, limit: int = 250) -> dic
             select(UserMfaMethod)
             .where(UserMfaMethod.identity_installation_id == installation_id)
             .order_by(UserMfaMethod.id)
-            .limit(limit)
             .with_for_update()
         )
-        records = db.scalars(statement).all()
-        scanned = len(records)
+        records = db.scalars(statement.execution_options(yield_per=100))
         for record in records:
+            scanned += 1
             ciphertext = record.encrypted_secret
             key_id = None
             if ciphertext.startswith(b"MFK1") and len(ciphertext) >= 5:
@@ -67,6 +66,9 @@ def rotate_batch(installation_id: UUID, *, apply: bool, limit: int = 250) -> dic
                 already_active += 1
                 continue
             eligible += 1
+            if eligible > limit:
+                eligible -= 1
+                break
             if not apply:
                 continue
             aad = f"{installation_id}:{record.user_id}:totp".encode("utf-8")
