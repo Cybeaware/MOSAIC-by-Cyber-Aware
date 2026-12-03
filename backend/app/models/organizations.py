@@ -51,6 +51,10 @@ class Membership(UUIDPrimaryKey, TimestampMixin, Base):
             name="fk_memberships_user_identity_installation",
         ),
         UniqueConstraint("organization_id", "user_id", name="uq_memberships_org_user"),
+        UniqueConstraint(
+            "organization_id", "user_id", "installation_id", "identity_installation_id",
+            name="uq_memberships_org_user_installation",
+        ),
         CheckConstraint("installation_id = identity_installation_id", name="membership_same_installation"),
         {"schema": "organizations"},
     )
