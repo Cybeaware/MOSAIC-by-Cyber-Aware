@@ -1659,7 +1659,7 @@ export default function PostgresApp() {
                 <label>Membro
                   <select value={targetMemberUserId} onChange={event => setTargetMemberUserId(event.target.value)} required>
                     <option value="">Seleziona membro</option>
-                    {organizationMembers.filter(item => item.user_id !== user.id).map(item => <option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code} · {item.clearance_level}</option>)}
+                    {organizationMembers.filter(item => item.user_id !== user.id && item.status === 'active').map(item => <option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code} · {item.clearance_level}</option>)}
                   </select>
                 </label>
                 <label>Nuova clearance
