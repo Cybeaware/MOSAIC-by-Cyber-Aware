@@ -1,8 +1,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Activity, Archive, Bell, BookOpen, CheckCircle2, ChevronRight, CircleHelp,
+  Activity, AlertTriangle, Archive, Bell, BookOpen, CheckCircle2, ChevronRight, CircleHelp,
   Copy, Cpu, Download, FileSearch, Fingerprint, FolderKanban, GitBranch, KeyRound,
-  LayoutDashboard, LockKeyhole, LogOut, Plus, RefreshCw, Search, ShieldCheck, Upload,
+  LayoutDashboard, LockKeyhole, LogOut, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, Upload,
   Users, Workflow, X
 } from 'lucide-react'
 import './postgres.css'
@@ -87,6 +87,11 @@ type ClassificationSnapshot = {
   investigation: { id: string; classification_level: string }
   evidence: Array<{ id: string; title: string; classification_level: string }>
   policy_version: string
+}
+type DeadLetterItem = {
+  id: string; outbox_event_id: string; event_type: string; payload_hash: string | null
+  attempt_count: number; failed_at: string; error_code: string
+  resolved_at?: string | null; resolution_reference?: string | null
 }
 type AuditCheckpointItem = {
   id: string; sequence_number: number; first_event_id: string; last_event_id: string
@@ -241,6 +246,9 @@ export default function PostgresApp() {
   const [auditCheckpointVerification, setAuditCheckpointVerification] = useState<CheckpointVerification | null>(null)
   const [auditCheckpointBusy, setAuditCheckpointBusy] = useState(false)
   const [auditPublicKey, setAuditPublicKey] = useState<AuditPublicKey | null>(null)
+  const [deadLetters, setDeadLetters] = useState<DeadLetterItem[]>([])
+  const [deadLettersBusy, setDeadLettersBusy] = useState(false)
+  const [deadLetterResolutionReference, setDeadLetterResolutionReference] = useState('')
   const [view, setView] = useState('Overview')
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(false)
@@ -1264,6 +1272,39 @@ export default function PostgresApp() {
     }
   }
 
+  async function loadDeadLetters() {
+    setDeadLettersBusy(true)
+    try {
+      const items = await api<DeadLetterItem[]>('/api/v1/operations/dead-letters?include_resolved=false&limit=100')
+      setDeadLetters(items)
+    } catch (e) {
+      setDeadLetters([])
+      setError(e instanceof Error ? e.message : 'Coda DLQ non disponibile. Sono richiesti Owner e MFA.')
+    } finally { setDeadLettersBusy(false) }
+  }
+
+  async function replayDeadLetter(id: string) {
+    if (deadLetterResolutionReference.trim().length < 3) { setError('Inserisci un riferimento operativo di almeno 3 caratteri prima del replay.'); return }
+    setDeadLettersBusy(true)
+    try {
+      await api('/api/v1/operations/dead-letters/' + id + '/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolution_reference: deadLetterResolutionReference.trim() }) })
+      setNotice('Evento riaccodato. Il dispatcher tenterà nuovamente la consegna.')
+      await loadDeadLetters()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Replay DLQ non riuscito.') }
+    finally { setDeadLettersBusy(false) }
+  }
+
+  async function resolveDeadLetter(id: string) {
+    if (deadLetterResolutionReference.trim().length < 3) { setError('Inserisci un riferimento operativo di almeno 3 caratteri.'); return }
+    setDeadLettersBusy(true)
+    try {
+      await api('/api/v1/operations/dead-letters/' + id + '/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolution_reference: deadLetterResolutionReference.trim() }) })
+      setNotice('Evento DLQ marcato come gestito senza riaccodare l’email.')
+      await loadDeadLetters()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Risoluzione DLQ non riuscita.') }
+    finally { setDeadLettersBusy(false) }
+  }
+
   async function createAuditCheckpoint() {
     setAuditCheckpointBusy(true)
     setAuditCheckpointVerification(null)
@@ -1300,6 +1341,10 @@ export default function PostgresApp() {
       setAuditCheckpointBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (view === 'Operations DLQ' && token) void loadDeadLetters()
+  }, [view, token])
 
   useEffect(() => {
     if (view === 'Audit Integrity' && auditType === 'security' && token) {
@@ -1788,10 +1833,10 @@ export default function PostgresApp() {
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
             ['Collaboration', Users], ['Teams & Units', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound],
-            ['Audit Integrity', Activity], ['Retention & Legal Hold', ShieldCheck], ['Account Security', LockKeyhole]
+            ['Audit Integrity', Activity], ['Operations DLQ', AlertTriangle], ['Retention & Legal Hold', ShieldCheck], ['Account Security', LockKeyhole]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null); if (label === 'Retention & Legal Hold') void loadRetentionWorkspace(); if (label === 'Account Security') void loadTotpStatus() }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null); if (label === 'Operations DLQ') void loadDeadLetters(); if (label === 'Retention & Legal Hold') void loadRetentionWorkspace(); if (label === 'Account Security') void loadTotpStatus() }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
