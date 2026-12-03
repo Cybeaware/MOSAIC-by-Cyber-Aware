@@ -37,6 +37,14 @@ def _require_manager(actor: CurrentActor) -> None:
         raise HTTPException(status_code=403, detail="Solo Owner o Admin possono gestire i worker.")
 
 
+
+def _require_owner(actor: CurrentActor) -> None:
+    if not actor.mfa_verified:
+        raise HTTPException(status_code=403, detail="MFA richiesta per la quarantena dei worker.")
+    if not any(item.role_code.lower() == "owner" and item.status == "active" for item in actor.memberships):
+        raise HTTPException(status_code=403, detail="Solo un Owner attivo può modificare la quarantena.")
+
+
 def _audit(db: Session, actor: CurrentActor, action: str, resource_id: str, details: dict) -> None:
     now = datetime.now(timezone.utc)
     lock_installation_audit_chain(db, actor.installation_id)
@@ -277,3 +285,70 @@ def revoke_worker(
     _audit(db, actor, "worker.revoked", str(worker.id), {"revoked_credentials": len(credentials)})
     db.commit()
     return {"worker_id": str(worker.id), "status": "revoked", "revoked_credentials": len(credentials)}
+
+
+
+@router.post("/{worker_id}/quarantine")
+def quarantine_worker(
+    worker_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Isola un worker sospetto senza cancellare la sua identità o le prove."""
+    _require_owner(actor)
+    worker = db.scalar(
+        select(Worker).where(
+            Worker.id == worker_id,
+            Worker.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if worker is None:
+        raise HTTPException(status_code=404, detail="Worker non trovato.")
+    if worker.status == "revoked" or worker.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="Un worker revocato non può essere messo in quarantena.")
+    if worker.status == "quarantined":
+        raise HTTPException(status_code=409, detail="Worker già in quarantena.")
+    previous_status = worker.status
+    worker.status = "quarantined"
+    _audit(db, actor, "worker.quarantined", str(worker.id), {
+        "previous_status": previous_status,
+        "credentials_preserved_but_blocked": True,
+    })
+    db.commit()
+    return {
+        "worker_id": str(worker.id),
+        "status": "quarantined",
+        "credentials_revoked": False,
+        "note": "Le credenziali sono conservate ma l'autenticazione worker le rifiuta finché dura la quarantena.",
+    }
+
+
+@router.post("/{worker_id}/release-quarantine")
+def release_worker_quarantine(
+    worker_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Rimuove la quarantena con controllo Owner+MFA; il worker deve poi inviare heartbeat."""
+    _require_owner(actor)
+    worker = db.scalar(
+        select(Worker).where(
+            Worker.id == worker_id,
+            Worker.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if worker is None:
+        raise HTTPException(status_code=404, detail="Worker non trovato.")
+    if worker.status != "quarantined" or worker.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="Il worker non è in quarantena o è stato revocato.")
+    worker.status = "registered"
+    worker.last_heartbeat_at = None
+    _audit(db, actor, "worker.quarantine.released", str(worker.id), {
+        "requires_fresh_heartbeat": True,
+    })
+    db.commit()
+    return {
+        "worker_id": str(worker.id),
+        "status": "registered",
+        "requires_fresh_heartbeat": True,
+    }
