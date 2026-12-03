@@ -7,7 +7,8 @@ import json
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from jsonschema import Draft202012Validator, ValidationError as JsonSchemaValidationError
+from jsonschema import ValidationError as JsonSchemaValidationError
+from app.modules.schema_validation import validate_payload
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -102,7 +103,7 @@ def create_job(
         source_types = {item["source_type"] for item in manifest["sources"]}
         if source_types != {"local_fixture"} or manifest["network_policy"] != "none":
             raise HTTPException(status_code=422, detail="Il runtime alpha esegue soltanto moduli local_fixture senza rete.")
-        Draft202012Validator(manifest["parameters_schema"]).validate(payload.input_parameters)
+        validate_payload(manifest["parameters_schema"], payload.input_parameters)
     except JsonSchemaValidationError as exc:
         raise HTTPException(status_code=422, detail=f"Parametri job non validi: {exc.message}") from exc
     except (KeyError, TypeError, ValueError) as exc:
