@@ -7,6 +7,7 @@ def test_reporting_and_search_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/investigations/{investigation_id}/report" in paths
     assert "/api/v1/investigations/{investigation_id}/report/export" in paths
+    assert "/api/v1/investigations/{investigation_id}/report/export/{export_format}" in paths
     assert "/api/v1/investigations/{investigation_id}/search" in paths
 
 
