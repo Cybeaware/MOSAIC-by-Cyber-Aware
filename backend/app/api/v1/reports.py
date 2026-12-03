@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
+from app.api.v1.evidence import _evidence_context
 from app.models import (
     Entity,
     Evidence,
@@ -48,6 +49,11 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             Evidence.installation_id == actor.installation_id,
         ).order_by(Evidence.created_at)
     ).all()
+    # Il report non deve esporre nemmeno i metadati dei reperti oltre la
+    # clearance del richiedente; in caso di un reperto non leggibile, l'export
+    # viene negato invece di produrre un report silenziosamente incompleto.
+    for evidence_item in evidence_rows:
+        _evidence_context(db, actor, str(evidence_item.id), "evidence.read")
     evidence_ids = [item.id for item in evidence_rows]
     files = db.scalars(
         select(EvidenceFile).where(
