@@ -71,7 +71,7 @@ cd ..
 ### 2. Costruisci e avvia database, migrazioni, API e interfaccia
 
 ```powershell
-docker compose build
+docker compose --profile setup build
 docker compose up -d postgres migrate api web
 ```
 
