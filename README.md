@@ -164,6 +164,7 @@ Questo comando avvia il prototipo SQLite e non rappresenta lo stack PostgreSQL t
 - [API PostgreSQL e modalità operative](backend/README-API.md)
 - [Fondazione PostgreSQL](backend/README-POSTGRES.md)
 - Reconciler autonomo opzionale per worker/job offline, eseguibile come daemon tenant-scoped tramite Docker Compose profilo `operations`.
+- Scheduler autonomo opzionale dei checkpoint audit Ed25519/Merkle, con daemon tenant-scoped e servizio Compose nel profilo `operations`.
 - [Runbook backup PostgreSQL e restore controllato](docs/operations/backup-restore.md) (include gate post-restore per deletion registry/legal hold)
 
 ## Stato CI e repository
