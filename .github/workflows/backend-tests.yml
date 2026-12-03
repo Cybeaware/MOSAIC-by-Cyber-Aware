@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - "backend/**"
+      - "docker-compose.yml"
+      - ".env.compose.example"
+      - "README.md"
       - ".github/workflows/backend-tests.yml"
   pull_request:
     paths:
@@ -76,3 +79,23 @@ jobs:
         env:
           MOSAIC_RUNTIME_DATABASE_URL: postgresql+psycopg://mosaic_runtime:ci-only-runtime-password-not-for-deployment@localhost:5432/mosaic_test
         run: pytest -q tests/test_rls_runtime_integration.py
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci-postgres-password
+          MOSAIC_RUNTIME_PASSWORD: ci-runtime-password
+          MOSAIC_AUTH_RATE_LIMIT_PEPPER: ci-auth-rate-limit-pepper-32-chars-minimum
+          MOSAIC_MFA_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA
+          MOSAIC_AUDIT_SIGNING_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA
+        run: |
+          cat > .env <<EOF
+          POSTGRES_PASSWORD=$POSTGRES_PASSWORD
+          MOSAIC_RUNTIME_PASSWORD=$MOSAIC_RUNTIME_PASSWORD
+          MOSAIC_AUTH_RATE_LIMIT_PEPPER=$MOSAIC_AUTH_RATE_LIMIT_PEPPER
+          MOSAIC_MFA_ENCRYPTION_KEY=$MOSAIC_MFA_ENCRYPTION_KEY
+          MOSAIC_AUDIT_SIGNING_KEY=$MOSAIC_AUDIT_SIGNING_KEY
+          MOSAIC_AUDIT_VERIFY_KEY=
+          MOSAIC_AUDIT_KEY_ID=ci
+          EOF
+          docker compose config --quiet
+      - name: Build backend container image
+        run: docker build --pull -t mosaic-backend:ci ./backend
