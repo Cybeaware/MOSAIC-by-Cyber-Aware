@@ -157,3 +157,11 @@ La quarantena non termina sincronicamente i job già in esecuzione: la loro leas
 Il ciclo heartbeat ora esegue una riconciliazione limitata alla singola installazione: marca offline i worker online/busy/degraded senza heartbeat entro la soglia alpha di 120 secondi, registra il cambio nella Security Audit Chain e recupera i job assegnati a worker offline/scaduti. I tentativi attivi diventano `timed_out`; i job vengono rimessi in coda con backoff oppure portati in `dead_letter` dopo il limite previsto. La stessa riconciliazione viene eseguita prima dell'assegnazione di nuovi job.
 
 Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dagli heartbeat dei worker validi: non è ancora un processo schedulato indipendente e non opera quando tutti i worker sono spenti. Timeout 120 secondi = configurazione iniziale alpha, non requisito/SLA approvato. CI non ancora confermata.
+
+
+### Worker reconciler indipendente (2026-12-03)
+- Aggiunto `backend/app/operations/worker_reconciler.py`, eseguibile una tantum per installazione con `python -m app.operations.worker_reconciler --installation-id <UUID>`. Può essere invocato da cron, systemd timer o scheduler del deployment; non è un daemon installato o attivato automaticamente.
+- Il reconciler apre una transazione tenant-scoped tramite `tenant_session`, imposta il contesto RLS e richiama le stesse routine di rilevamento worker scaduti e recupero job usate dal monitor heartbeat.
+- Timeout attuale 120 secondi: valore operativo provvisorio/proposta da configurare e validare in deployment, non requisito definitivo della specifica. Limite batch 100 per ciclo.
+- Aggiunta la funzione pura `_is_heartbeat_stale` usata dai test di soglia; prima mancava nel modulo importato dai test.
+- Non è ancora presente un servizio scheduler always-on, una configurazione systemd/Kubernetes/Compose o test d'integrazione PostgreSQL per il processo schedulato. Esecuzione e permessi del ruolo runtime devono essere verificati prima dell'uso.
