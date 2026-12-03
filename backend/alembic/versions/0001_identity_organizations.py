@@ -115,12 +115,14 @@ def upgrade() -> None:
             name="fk_memberships_user_identity_installation",
         ),
         sa.UniqueConstraint("organization_id", "user_id", name="uq_memberships_org_user"),
+        sa.CheckConstraint("installation_id = identity_installation_id", name="membership_same_installation"),
         schema="organizations",
     )
 
     # RLS fail-closed: ogni transazione applicativa deve impostare il contesto
     # installation_id verificato dal backend. Ruolo migration/owner escluso.
     for schema, table, column in (
+        ("organizations", "installations", "id"),
         ("identity", "users", "identity_installation_id"),
         ("identity", "user_emails", "identity_installation_id"),
         ("organizations", "organizations", "installation_id"),
