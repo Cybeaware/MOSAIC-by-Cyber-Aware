@@ -368,6 +368,114 @@ export default function PostgresApp() {
     }
   }
 
+  async function createDemoJob(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !selectedModuleKey) {
+      setError('Seleziona un’indagine e un modulo.')
+      return
+    }
+    setBusy(true)
+    try {
+      const module = modules.find(item => item.module_key === selectedModuleKey)
+      if (!module) throw new Error('Modulo non disponibile.')
+      const created = await api<JobItem>(`/api/v1/investigations/${selectedInvestigationId}/jobs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': crypto.randomUUID()
+        },
+        body: JSON.stringify({
+          module_key: module.module_key,
+          module_version: module.version,
+          input_parameters: { text: moduleText }
+        })
+      })
+      setJobs(items => [created, ...items.filter(item => item.id !== created.id)])
+      setNotice('Job messo in coda. Verrà prelevato da un worker compatibile.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione job non riuscita.')
+    } finally { setBusy(false) }
+  }
+
+  async function refreshJobs() {
+    if (!selectedInvestigationId) return
+    try {
+      const items = await api<JobItem[]>(`/api/v1/investigations/${selectedInvestigationId}/jobs`)
+      setJobs(items)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile aggiornare i job.')
+    }
+  }
+
+  async function inspectJob(id: string) {
+    try {
+      const item = await api<JobItem>(`/api/v1/jobs/${id}`)
+      setJobs(current => current.map(existing => existing.id === id ? item : existing))
+      if (item.latest_attempt?.output) {
+        setNotice('Risultato job: ' + JSON.stringify(item.latest_attempt.output))
+      } else {
+        setNotice('Stato job: ' + item.status + (item.latest_attempt?.error_code ? ' · ' + item.latest_attempt.error_code : ''))
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Dettaglio job non disponibile.')
+    }
+  }
+
+  async function cancelJob(id: string) {
+    try {
+      const item = await api<JobItem>(`/api/v1/jobs/${id}/cancel`, { method: 'POST' })
+      setJobs(current => current.map(existing => existing.id === id ? item : existing))
+      setNotice('Job annullato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Annullamento job non riuscito.')
+    }
+  }
+
+  async function loadWorkers() {
+    try {
+      const items = await api<WorkerItem[]>('/api/v1/workers')
+      setWorkers(items)
+    } catch {
+      // La lista worker è disponibile solo a Owner/Admin con MFA.
+      setWorkers([])
+    }
+  }
+
+  async function registerWorker(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const result = await api<{ worker: { id: string }; credential: { token: string } }>('/api/v1/workers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          worker_name: workerName,
+          worker_version: '1.0',
+          region: 'local',
+          capabilities: { capabilities: ['python3'], max_classification: 'internal' },
+          capacity_cpu: 1,
+          capacity_memory_mb: 512,
+          credential_ttl_days: 90
+        })
+      })
+      setWorkerId(result.worker.id)
+      setWorkerToken(result.credential.token)
+      setNotice('Worker registrato. Copia subito il token: non verrà mostrato di nuovo.')
+      await loadWorkers()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Registrazione worker non riuscita.')
+    } finally { setBusy(false) }
+  }
+
+  async function copyWorkerToken() {
+    try {
+      await navigator.clipboard.writeText(workerToken)
+      setNotice('Token worker copiato negli appunti.')
+    } catch {
+      setError('Copia automatica non disponibile: seleziona e copia il token visualizzato.')
+    }
+  }
+
   const filteredInvestigations = useMemo(() => investigations.filter(item =>
     (item.title + ' ' + item.description).toLowerCase().includes(query.toLowerCase())
   ), [investigations, query])
