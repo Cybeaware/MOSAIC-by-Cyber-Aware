@@ -143,12 +143,7 @@ def list_memberships(
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    own_membership = next(
-        (item for item in actor.memberships if item.organization_id == organization_id),
-        None,
-    )
-    if own_membership is None:
-        raise HTTPException(status_code=404, detail="Organizzazione non trovata.")
+    _organization_admin(actor, organization_id)
     rows = db.scalars(
         select(Membership).where(
             Membership.organization_id == organization_id,
