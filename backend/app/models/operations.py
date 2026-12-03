@@ -1,0 +1,160 @@
+"""Worker registry e orchestrazione dei job."""
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, TimestampMixin, UUIDPrimaryKey
+
+
+class Worker(UUIDPrimaryKey, TimestampMixin, Base):
+    __tablename__ = "workers"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["installation_id"],
+            ["organizations.installations.id"],
+            ondelete="RESTRICT",
+            name="fk_workers_installation",
+        ),
+        UniqueConstraint("id", "installation_id", name="uq_workers_id_installation"),
+        UniqueConstraint("installation_id", "worker_name", name="uq_workers_installation_name"),
+        CheckConstraint(
+            "status IN ('registered', 'online', 'busy', 'degraded', 'offline', 'revoked', 'quarantined')",
+            name="valid_worker_status",
+        ),
+        CheckConstraint("capacity_cpu >= 0 AND capacity_memory_mb >= 0", name="valid_worker_capacity"),
+        {"schema": "operations"},
+    )
+
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    worker_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    worker_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    region: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="registered")
+    capabilities: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    capacity_cpu: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    capacity_memory_mb: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkerCredential(UUIDPrimaryKey, Base):
+    __tablename__ = "worker_credentials"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["worker_id", "installation_id"],
+            ["operations.workers.id", "operations.workers.installation_id"],
+            ondelete="CASCADE",
+            name="fk_worker_credentials_worker_scope",
+        ),
+        UniqueConstraint("token_hash", name="uq_worker_credentials_token_hash"),
+        {"schema": "operations"},
+    )
+
+    worker_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Job(UUIDPrimaryKey, TimestampMixin, Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["investigation_id", "organization_id", "installation_id"],
+            [
+                "investigations.investigations.id",
+                "investigations.investigations.organization_id",
+                "investigations.investigations.installation_id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_jobs_investigation_scope",
+        ),
+        ForeignKeyConstraint(
+            ["module_version_id"],
+            ["osint.module_versions.id"],
+            ondelete="RESTRICT",
+            name="fk_jobs_module_version",
+        ),
+        ForeignKeyConstraint(
+            ["assigned_worker_id", "installation_id"],
+            ["operations.workers.id", "operations.workers.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_jobs_assigned_worker_scope",
+        ),
+        UniqueConstraint("installation_id", "idempotency_key", name="uq_jobs_idempotency"),
+        CheckConstraint(
+            "status IN ('queued', 'assigned', 'running', 'succeeded', 'failed', 'timed_out', 'cancelled', 'dead_letter')",
+            name="valid_job_status",
+        ),
+        CheckConstraint(
+            "classification_level IN ('public', 'internal', 'confidential', 'highly_confidential')",
+            name="valid_job_classification",
+        ),
+        CheckConstraint("attempt_count >= 0", name="valid_job_attempt_count"),
+        {"schema": "operations"},
+    )
+
+    investigation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    module_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    assigned_worker_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    requested_by_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
+    classification_level: Mapped[str] = mapped_column(String(24), nullable=False, default="internal")
+    input_parameters: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class JobAttempt(UUIDPrimaryKey, Base):
+    __tablename__ = "job_attempts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["job_id", "installation_id"],
+            ["operations.jobs.id", "operations.jobs.installation_id"],
+            ondelete="CASCADE",
+            name="fk_job_attempts_job_scope",
+        ),
+        ForeignKeyConstraint(
+            ["worker_id", "installation_id"],
+            ["operations.workers.id", "operations.workers.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_job_attempts_worker_scope",
+        ),
+        UniqueConstraint("job_id", "attempt_number", name="uq_job_attempts_number"),
+        CheckConstraint("status IN ('assigned', 'running', 'succeeded', 'failed', 'timed_out', 'cancelled')", name="valid_attempt_status"),
+        CheckConstraint("attempt_number >= 1", name="valid_attempt_number"),
+        {"schema": "operations"},
+    )
+
+    job_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    worker_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="assigned")
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    output_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    output_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
