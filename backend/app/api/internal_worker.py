@@ -58,6 +58,7 @@ def get_current_worker(
     except ValueError:
         raise HTTPException(status_code=401, detail="Credenziale worker non valida.")
 
+    requested_installation_id = db.info.get("mosaic.requested_installation_id")
     now = _now()
     pair = db.execute(
         select(WorkerCredential, Worker)
@@ -72,6 +73,8 @@ def get_current_worker(
         or (credential.expires_at is not None and credential.expires_at <= now)
         or worker.revoked_at is not None
         or worker.status in {"revoked", "quarantined"}
+        or requested_installation_id is None
+        or worker.installation_id != requested_installation_id
     ):
         raise HTTPException(status_code=401, detail="Credenziale worker revocata o scaduta.")
     if worker.installation_id != credential.installation_id:
