@@ -1,0 +1,347 @@
+"""Endpoint autenticazione per MOSAIC API v1.
+
+Registrazione pubblica non abilitata: la prima identità viene creata tramite
+bootstrap amministrativo locale; gli account successivi richiedono un flusso
+di invito/approvazione da implementare prima dell'esposizione pubblica.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import hashlib
+import hmac
+import json
+import os
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.models import (
+    AuthAttemptBucket,
+    Membership,
+    SecurityAuditEvent,
+    User,
+    UserCredential,
+    UserEmail,
+    UserMfaMethod,
+    UserSession,
+)
+from app.security.mfa import decrypt_totp_secret, verify_totp_once
+from app.security.passwords import verify_password
+from app.security.tokens import create_session_token, hash_session_token
+
+
+router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
+MAX_AUTH_ATTEMPTS = 8
+AUTH_WINDOW = timedelta(minutes=15)
+AUTH_BLOCK = timedelta(minutes=15)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+    otp: str | None = Field(default=None, pattern=r"^\d{6}$")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _rate_limit_key(installation_id: UUID, email: str, remote_ip: str) -> str:
+    pepper = os.environ.get("MOSAIC_AUTH_RATE_LIMIT_PEPPER", "")
+    if len(pepper) < 32:
+        raise RuntimeError("MOSAIC_AUTH_RATE_LIMIT_PEPPER deve contenere almeno 32 caratteri.")
+    value = f"{installation_id}:{email.strip().lower()}:{remote_ip}".encode("utf-8")
+    return hmac.new(pepper.encode("utf-8"), value, hashlib.sha256).hexdigest()
+
+
+def _audit(
+    db: Session,
+    installation_id: UUID,
+    actor_reference: str,
+    action: str,
+    result: str,
+    reason: str,
+    *,
+    occurred_at: datetime,
+) -> None:
+    """Scrive un evento audit append-only con hash collegato al precedente."""
+    previous = db.scalar(
+        select(SecurityAuditEvent)
+        .where(SecurityAuditEvent.installation_id == installation_id)
+        .order_by(SecurityAuditEvent.occurred_at.desc(), SecurityAuditEvent.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    previous_hash = previous.event_hash if previous else None
+    event_id = __import__("uuid").uuid4()
+    body = {
+        "event_id": str(event_id),
+        "installation_id": str(installation_id),
+        "actor_type": "user" if actor_reference != "anonymous" else "system",
+        "actor_reference": actor_reference,
+        "action": action,
+        "result": result,
+        "reason": reason,
+        "source": "api",
+        "occurred_at": occurred_at.isoformat(),
+        "previous_hash": previous_hash,
+    }
+    event_hash = sha256(
+        (previous_hash or "").encode("ascii") + json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    db.add(SecurityAuditEvent(
+        id=event_id,
+        installation_id=installation_id,
+        actor_type=body["actor_type"],
+        actor_reference=actor_reference,
+        action=action,
+        result=result,
+        reason=reason,
+        source="api",
+        occurred_at=occurred_at,
+        previous_hash=previous_hash,
+        event_hash=event_hash,
+        details={},
+    ))
+
+
+def _auth_bucket(db: Session, installation_id: UUID, key: str, now: datetime) -> AuthAttemptBucket:
+    stmt = pg_insert(AuthAttemptBucket).values(
+        installation_id=installation_id,
+        subject_key_hash=key,
+        window_started_at=now,
+        attempts=0,
+    ).on_conflict_do_nothing(
+        index_elements=["installation_id", "subject_key_hash"]
+    )
+    db.execute(stmt)
+    bucket = db.scalar(
+        select(AuthAttemptBucket)
+        .where(
+            AuthAttemptBucket.installation_id == installation_id,
+            AuthAttemptBucket.subject_key_hash == key,
+        )
+        .with_for_update()
+    )
+    if bucket is None:
+        raise RuntimeError("Impossibile inizializzare il contatore dei tentativi.")
+    if now - bucket.window_started_at > AUTH_WINDOW:
+        bucket.window_started_at = now
+        bucket.attempts = 0
+        bucket.blocked_until = None
+    return bucket
+
+
+def _record_failure(
+    db: Session,
+    installation_id: UUID,
+    bucket: AuthAttemptBucket,
+    credential: UserCredential | None,
+    now: datetime,
+) -> None:
+    bucket.attempts += 1
+    if bucket.attempts >= MAX_AUTH_ATTEMPTS:
+        bucket.blocked_until = now + AUTH_BLOCK
+    if credential is not None:
+        credential.failed_attempts += 1
+        if credential.failed_attempts >= MAX_AUTH_ATTEMPTS:
+            credential.locked_until = now + AUTH_BLOCK
+    _audit(
+        db, installation_id, "anonymous", "auth.login", "failure",
+        "Credenziali non valide o accesso temporaneamente limitato.", occurred_at=now,
+    )
+
+
+@router.post("/login")
+def login(
+    payload: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    installation_id = request.headers.get("X-MOSAIC-Installation-ID")
+    try:
+        installation_uuid = UUID(installation_id or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+
+    now = _now()
+    normalized_email = str(payload.email).strip().lower()
+    remote_ip = request.client.host if request.client else "unknown"
+    try:
+        bucket_key = _rate_limit_key(installation_uuid, normalized_email, remote_ip)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    bucket = _auth_bucket(db, installation_uuid, bucket_key, now)
+    if bucket.blocked_until is not None and bucket.blocked_until > now:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Accesso temporaneamente limitato. Riprova più tardi."},
+            headers={"Retry-After": str(max(1, int((bucket.blocked_until - now).total_seconds())))},
+        )
+
+    pair = db.execute(
+        select(UserEmail, User)
+        .join(User, User.id == UserEmail.user_id)
+        .where(
+            UserEmail.identity_installation_id == installation_uuid,
+            UserEmail.normalized_email == normalized_email,
+        )
+    ).first()
+    user = pair[1] if pair else None
+    email_row = pair[0] if pair else None
+    credential = (
+        db.scalar(select(UserCredential).where(
+            UserCredential.user_id == user.id,
+            UserCredential.identity_installation_id == installation_uuid,
+        ))
+        if user else None
+    )
+
+    valid = bool(
+        user
+        and email_row
+        and email_row.verified_at is not None
+        and user.status == "active"
+        and credential
+        and (credential.locked_until is None or credential.locked_until <= now)
+        and verify_password(payload.password, credential.password_hash)
+    )
+    if not valid:
+        _record_failure(db, installation_uuid, bucket, credential, now)
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Email o password non corretti, oppure account non attivo."},
+        )
+
+    memberships = db.scalars(
+        select(Membership).where(
+            Membership.user_id == user.id,
+            Membership.identity_installation_id == installation_uuid,
+            Membership.installation_id == installation_uuid,
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+        )
+    ).all()
+    privileged = any(m.role_code.lower() in {"owner", "admin"} for m in memberships)
+
+    mfa_method = db.scalar(
+        select(UserMfaMethod).where(
+            UserMfaMethod.user_id == user.id,
+            UserMfaMethod.identity_installation_id == installation_uuid,
+            UserMfaMethod.method_type == "totp",
+            UserMfaMethod.verified_at.is_not(None),
+            UserMfaMethod.status == "active",
+        ).with_for_update()
+    )
+    if privileged and mfa_method is None:
+        _audit(db, installation_uuid, str(user.id), "auth.login", "denied", "MFA obbligatoria non configurata.", occurred_at=now)
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Questo account amministrativo richiede MFA TOTP. Contatta l'amministratore dell'installazione."},
+        )
+    if mfa_method is not None:
+        if not payload.otp:
+            return JSONResponse(status_code=401, content={"detail": "Codice MFA richiesto."})
+        encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
+        aad = f"{installation_uuid}:{user.id}:totp".encode("utf-8")
+        secret = decrypt_totp_secret(mfa_method.encrypted_secret, encoded_key, aad)
+        counter = verify_totp_once(secret, payload.otp, mfa_method.last_used_counter, now=now)
+        if counter is None:
+            _record_failure(db, installation_uuid, bucket, credential, now)
+            return JSONResponse(status_code=401, content={"detail": "Email, password o codice MFA non corretti."})
+        mfa_method.last_used_counter = counter
+
+    credential.failed_attempts = 0
+    credential.locked_until = None
+    bucket.attempts = 0
+    bucket.blocked_until = None
+
+    raw_token = create_session_token()
+    ttl_minutes = int(os.environ.get("MOSAIC_SESSION_TTL_MINUTES", "480"))
+    if not 5 <= ttl_minutes <= 1440:
+        raise HTTPException(status_code=503, detail="MOSAIC_SESSION_TTL_MINUTES deve essere compreso tra 5 e 1440.")
+    expires_at = now + timedelta(minutes=ttl_minutes)
+    session = UserSession(
+        user_id=user.id,
+        identity_installation_id=installation_uuid,
+        token_hash=hash_session_token(raw_token),
+        created_at=now,
+        expires_at=expires_at,
+        last_used_at=now,
+        revoked_at=None,
+        revoke_reason=None,
+        mfa_verified=bool(mfa_method is not None),
+    )
+    db.add(session)
+    _audit(db, installation_uuid, str(user.id), "auth.login", "success", "Autenticazione completata.", occurred_at=now)
+    db.flush()
+    return {
+        "access_token": raw_token,
+        "token_type": "bearer",
+        "expires_at": expires_at,
+        "mfa_verified": session.mfa_verified,
+        "user": {"id": str(user.id), "display_name": user.display_name, "email": email_row.email},
+    }
+
+
+@router.get("/me")
+def me(
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, actor.user_id)
+    return {
+        "id": str(actor.user_id),
+        "display_name": user.display_name,
+        "mfa_verified": actor.mfa_verified,
+        "memberships": [
+            {
+                "organization_id": str(m.organization_id),
+                "role": m.role_code,
+                "expires_at": m.expires_at,
+            }
+            for m in actor.memberships
+        ],
+    }
+
+
+@router.post("/logout", status_code=204)
+def logout(
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    session = db.get(UserSession, actor.session_id)
+    if session and session.revoked_at is None:
+        session.revoked_at = _now()
+        session.revoke_reason = "user_logout"
+        _audit(db, actor.installation_id, str(actor.user_id), "auth.logout", "success", "Sessione revocata dall'utente.", occurred_at=_now())
+    return None
+
+
+@router.post("/logout-all", status_code=204)
+def logout_all(
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    now = _now()
+    sessions = db.scalars(
+        select(UserSession).where(
+            UserSession.user_id == actor.user_id,
+            UserSession.identity_installation_id == actor.installation_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        ).with_for_update()
+    ).all()
+    for item in sessions:
+        item.revoked_at = now
+        item.revoke_reason = "user_logout_all"
+    _audit(db, actor.installation_id, str(actor.user_id), "auth.logout_all", "success", "Tutte le sessioni attive sono state revocate.", occurred_at=now)
+    return None
