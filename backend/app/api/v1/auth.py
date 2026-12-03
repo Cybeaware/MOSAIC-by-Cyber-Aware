@@ -93,7 +93,10 @@ class ResendVerificationRequest(BaseModel):
 def _public_action_bucket(
     db: Session, installation_id: UUID, email_or_subject: str, remote_ip: str, now: datetime
 ) -> AuthAttemptBucket:
-    key = _rate_limit_key(installation_id, email_or_subject, remote_ip)
+    try:
+        key = _rate_limit_key(installation_id, email_or_subject, remote_ip)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return _auth_bucket(db, installation_id, key, now)
 
 
@@ -154,6 +157,8 @@ def register(
         installation_uuid = UUID(installation_id or "")
     except ValueError:
         raise HTTPException(status_code=400, detail="Header X-MOSAIC-Installation-ID mancante o non valido.")
+    if os.environ.get("MOSAIC_REGISTRATION_ENABLED", "false").strip().lower() != "true":
+        raise HTTPException(status_code=403, detail="La registrazione è disabilitata per questa installazione.")
     try:
         validate_email_delivery_configuration()
     except EmailDeliveryError as exc:
