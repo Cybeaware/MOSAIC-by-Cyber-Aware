@@ -9,6 +9,7 @@ def test_reporting_and_search_routes_are_registered():
     assert "/api/v1/investigations/{investigation_id}/report/export" in paths
     assert "/api/v1/investigations/{investigation_id}/report/export/{export_format}" in paths
     assert "/api/v1/investigations/{investigation_id}/search" in paths
+    assert "/api/v1/evidence/{evidence_id}/annotations" in paths
 
 
 def test_unauthenticated_search_is_rejected_before_data_access():
