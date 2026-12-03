@@ -137,6 +137,12 @@ def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action
     )
     if participant is None:
         raise HTTPException(status_code=404, detail="Evidenza non trovata.")
+    organization_membership = next(
+        (item for item in actor.memberships if item.organization_id == evidence.organization_id),
+        None,
+    )
+    if organization_membership is None:
+        raise HTTPException(status_code=404, detail="Evidenza non trovata.")
     principal = Principal(
         user_id=actor.user_id,
         installation_id=actor.installation_id,
@@ -144,6 +150,7 @@ def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action
         investigation_roles=frozenset({participant.role_code}),
         active=True,
         mfa_verified=actor.mfa_verified,
+        clearance=organization_membership.clearance_level,
     )
     resource = ResourceContext(
         installation_id=evidence.installation_id,
