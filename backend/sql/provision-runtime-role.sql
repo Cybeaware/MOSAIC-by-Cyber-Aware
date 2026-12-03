@@ -1,0 +1,28 @@
+-- Eseguire come amministratore DB/ruolo owner, sostituendo la password
+-- tramite variabile psql. Non salvare la password in questo file.
+-- Esempio:
+--   psql "$MOSAIC_ADMIN_DATABASE_URL" -v mosaic_runtime_password="$MOSAIC_RUNTIME_PASSWORD" -f backend/sql/provision-runtime-role.sql
+
+\set ON_ERROR_STOP on
+
+CREATE ROLE mosaic_runtime
+  LOGIN
+  PASSWORD :'mosaic_runtime_password'
+  NOSUPERUSER
+  NOCREATEDB
+  NOCREATEROLE
+  NOINHERIT
+  NOREPLICATION
+  NOBYPASSRLS;
+
+GRANT CONNECT ON DATABASE mosaic TO mosaic_runtime;
+GRANT USAGE ON SCHEMA identity, organizations TO mosaic_runtime;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA identity TO mosaic_runtime;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA organizations TO mosaic_runtime;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA identity
+  GRANT SELECT, INSERT, UPDATE ON TABLES TO mosaic_runtime;
+ALTER DEFAULT PRIVILEGES IN SCHEMA organizations
+  GRANT SELECT, INSERT, UPDATE ON TABLES TO mosaic_runtime;
+
+ALTER ROLE mosaic_runtime SET row_security = on;
