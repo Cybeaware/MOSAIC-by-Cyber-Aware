@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jsonschema import ValidationError as JsonSchemaValidationError
 from app.modules.schema_validation import validate_payload
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import get_db
@@ -21,6 +21,8 @@ from app.models import (
     JobAttempt,
     ModuleDefinition,
     ModuleVersion,
+    Organization,
+    OrganizationQuota,
     SecurityAuditEvent,
     Worker,
     WorkerCredential,
@@ -505,6 +507,33 @@ def claim_next_job(
     ).all()
 
     for job, module_version, module_definition in candidates:
+        # Serializza i claim della stessa organizzazione prima di contare i job attivi.
+        organization = db.scalar(
+            select(Organization).where(
+                Organization.id == job.organization_id,
+                Organization.installation_id == worker.installation_id,
+                Organization.status == "active",
+            ).with_for_update()
+        )
+        if organization is None:
+            continue
+        quota = db.scalar(
+            select(OrganizationQuota).where(
+                OrganizationQuota.organization_id == job.organization_id,
+                OrganizationQuota.installation_id == worker.installation_id,
+            )
+        )
+        concurrent_limit = quota.max_concurrent_jobs if quota else 10
+        active_count = db.scalar(
+            select(func.count()).select_from(Job).where(
+                Job.organization_id == job.organization_id,
+                Job.installation_id == worker.installation_id,
+                Job.status.in_(("assigned", "running")),
+            )
+        ) or 0
+        if active_count >= concurrent_limit:
+            continue
+
         manifest = module_version.manifest
         if not _worker_compatible_with_job(job, manifest, worker.worker):
             continue
