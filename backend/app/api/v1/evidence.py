@@ -57,6 +57,17 @@ def _staging_path(file_id: UUID) -> Path:
     return root / f"{file_id}.uploading"
 
 
+def _storage_or_503():
+    try:
+        return get_evidence_storage()
+    except RuntimeError as exc:
+        logger.error("Storage evidenze non disponibile: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Storage evidenze non configurato o non disponibile.",
+        ) from exc
+
+
 def _custody_event(
     db: Session,
     evidence: Evidence,
@@ -200,7 +211,7 @@ async def upload_evidence(
     now = _now()
     storage_key = f"{actor.installation_id}/{investigation.id}/{file_id}.bin"
     temporary_path = _staging_path(file_id)
-    storage = get_evidence_storage()
+    storage = _storage_or_503()
     stored_object = None
     digest = sha256()
     size = 0
