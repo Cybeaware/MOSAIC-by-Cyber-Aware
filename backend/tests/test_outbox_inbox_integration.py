@@ -1,0 +1,108 @@
+"""Test PostgreSQL dell'Outbox/Inbox tenant-scoped e idempotente."""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from app.db.session import SessionLocal
+from app.models import Installation
+from app.operations.outbox import (
+    claim_outbox_batch,
+    enqueue_event,
+    mark_inbox_processed,
+    mark_outbox_published,
+    record_inbox_message,
+    retry_outbox_event,
+)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("MOSAIC_DATABASE_URL"),
+    reason="Richiede PostgreSQL migrato.",
+)
+def test_outbox_lifecycle_and_inbox_deduplication():
+    installation_id = uuid4()
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.execute(
+            text("SELECT set_config('mosaic.installation_id', :scope, false)"),
+            {"scope": str(installation_id)},
+        )
+        db.add(Installation(
+            id=installation_id,
+            name="Outbox integration test",
+            deployment_profile="self_hosted",
+            status="active",
+        ))
+        db.flush()
+
+        aggregate_id = uuid4()
+        event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.aggregate.created",
+            aggregate_type="test",
+            aggregate_id=aggregate_id,
+            payload={"synthetic": True},
+            available_at=now,
+        )
+        db.commit()
+
+        claimed = claim_outbox_batch(
+            db, installation_id=installation_id, batch_size=10, now=now
+        )
+        assert [item.id for item in claimed] == [event.id]
+        assert claimed[0].status == "processing"
+        assert claimed[0].attempt_count == 1
+        db.commit()
+
+        assert retry_outbox_event(
+            db,
+            installation_id=installation_id,
+            event_id=event.id,
+            error_code="broker_unavailable",
+            now=now,
+        ) == "pending"
+        db.commit()
+
+        claimed_again = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            batch_size=10,
+            now=now.replace(year=now.year + 1),
+        )
+        assert len(claimed_again) == 1
+        assert claimed_again[0].attempt_count == 2
+        assert mark_outbox_published(
+            db, installation_id=installation_id, event_id=event.id, published_at=now
+        )
+        db.commit()
+
+        assert record_inbox_message(
+            db,
+            installation_id=installation_id,
+            consumer_name="integration-test",
+            message_id="message-001",
+            received_at=now,
+        )
+        db.commit()
+        assert not record_inbox_message(
+            db,
+            installation_id=installation_id,
+            consumer_name="integration-test",
+            message_id="message-001",
+            received_at=now,
+        )
+        assert mark_inbox_processed(
+            db,
+            installation_id=installation_id,
+            consumer_name="integration-test",
+            message_id="message-001",
+            outcome="accepted",
+            processed_at=now,
+        )
+        db.commit()
