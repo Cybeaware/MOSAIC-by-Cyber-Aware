@@ -216,14 +216,16 @@ def _authorized_investigation(
         ),
         None,
     )
-    if organization_membership is not None:
-        effective_clearance = organization_membership.clearance_level
-        principal_organization_ids = frozenset(m.organization_id for m in actor.memberships)
-    elif external_share_clearance is not None:
+    if external_share_clearance is not None:
+        # Per una condivisione cross-org si applica la clearance del destinatario,
+        # non quella eventualmente diversa dell'organizzazione proprietaria.
         effective_clearance = external_share_clearance
         principal_organization_ids = frozenset(
             set(m.organization_id for m in actor.memberships) | {investigation.organization_id}
         )
+    elif organization_membership is not None:
+        effective_clearance = organization_membership.clearance_level
+        principal_organization_ids = frozenset(m.organization_id for m in actor.memberships)
     else:
         raise HTTPException(status_code=404, detail="Indagine non trovata.")
     participant = SimpleNamespace(role_code=participant_role)
