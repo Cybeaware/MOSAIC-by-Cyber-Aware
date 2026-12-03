@@ -129,13 +129,24 @@ def create_team(
 ):
     _organization_admin(actor, organization_id)
     _validate_parent(db, actor, organization_id, payload.parent_team_id)
+    slug = _slugify(payload.name)
+    duplicate = db.scalar(
+        select(Team.id).where(
+            Team.organization_id == organization_id,
+            Team.installation_id == actor.installation_id,
+            Team.slug == slug,
+        ).limit(1)
+    )
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="Esiste già un team con questo nome.")
+
     team = Team(
         id=uuid4(),
         organization_id=organization_id,
         installation_id=actor.installation_id,
         parent_team_id=payload.parent_team_id,
         name=payload.name.strip(),
-        slug=_slugify(payload.name),
+        slug=slug,
         description=payload.description.strip(),
         status="active",
     )
@@ -165,8 +176,20 @@ def update_team(
     if not changes:
         raise HTTPException(status_code=422, detail="Nessuna modifica indicata.")
     if "name" in changes and changes["name"] is not None:
-        team.name = changes["name"].strip()
-        team.slug = _slugify(team.name)
+        new_name = changes["name"].strip()
+        new_slug = _slugify(new_name)
+        duplicate = db.scalar(
+            select(Team.id).where(
+                Team.organization_id == organization_id,
+                Team.installation_id == actor.installation_id,
+                Team.slug == new_slug,
+                Team.id != team.id,
+            ).limit(1)
+        )
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="Esiste già un team con questo nome.")
+        team.name = new_name
+        team.slug = new_slug
     if "description" in changes and changes["description"] is not None:
         team.description = changes["description"].strip()
     if "status" in changes and changes["status"] is not None:
