@@ -1,6 +1,7 @@
 """Importa i modelli per rendere completa la metadata Alembic."""
 from app.models.auth_attempt import AuthAttemptBucket
 from app.models.identity import User, UserEmail
+from app.models.investigations import Investigation, InvestigationParticipant
 from app.models.identity_security import (
     ExternalIdentityLink,
     UserCredential,
@@ -22,4 +23,6 @@ __all__ = [
     "Installation",
     "Organization",
     "Membership",
+    "Investigation",
+    "InvestigationParticipant",
 ]
