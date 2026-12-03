@@ -428,15 +428,23 @@ def fail_job(
         job.status = "dead_letter"
         job.completed_at = now
     else:
+        # Backoff esponenziale: evita cicli di retry aggressivi quando un modulo
+        # fallisce ripetutamente. Il tentativo resta tracciato in JobAttempt.
+        retry_delay_seconds = min(2 ** attempt.attempt_number, 300)
         job.status = "queued"
         job.assigned_worker_id = None
-        job.next_attempt_at = now
+        job.next_attempt_at = now + timedelta(seconds=retry_delay_seconds)
     worker.worker.status = "online"
     worker.worker.last_heartbeat_at = now
     _audit(db, worker, "worker.job.failed", job.id, {
         "attempt_number": attempt.attempt_number,
         "error_code": payload.error_code,
         "terminal": job.status == "dead_letter",
+        "retry_at": job.next_attempt_at.isoformat() if job.next_attempt_at else None,
     })
     db.commit()
-    return {"job_id": str(job.id), "status": job.status}
+    return {
+        "job_id": str(job.id),
+        "status": job.status,
+        "next_attempt_at": job.next_attempt_at,
+    }
