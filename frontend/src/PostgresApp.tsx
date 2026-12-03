@@ -44,6 +44,15 @@ type WorkerItem = {
   id: string; name: string; version: string; region: string; status: string
   last_heartbeat_at?: string | null; capacity_cpu: number; capacity_memory_mb: number
 }
+type SearchResults = {
+  query: string; investigation_id: string; limit_per_category: number
+  results: {
+    entities: Array<{ id: string; type: string; label: string; resolution_status: string }>
+    evidence: Array<{ id: string; title: string; status: string; classification_level: string }>
+    relationships: Array<{ id: string; type: string; verification_status: string }>
+    observations: Array<{ id: string; source_reference: string; observation_kind: string; observed_at: string }>
+  }
+}
 type ApiOptions = { method?: string; body?: BodyInit | null; headers?: Record<string, string> }
 
 function formatDate(value: string) {
@@ -78,6 +87,8 @@ export default function PostgresApp() {
   const [workerName, setWorkerName] = useState('local-worker-1')
   const [workerToken, setWorkerToken] = useState('')
   const [workerId, setWorkerId] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const [searchResults, setSearchResults] = useState<SearchResults | null>(null)
   const [view, setView] = useState('Overview')
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(false)
@@ -476,6 +487,53 @@ export default function PostgresApp() {
     }
   }
 
+  async function runInvestigationSearch(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || searchText.trim().length < 2) {
+      setError('Seleziona un’indagine e inserisci almeno due caratteri.')
+      return
+    }
+    try {
+      const result = await api<SearchResults>(
+        `/api/v1/investigations/${selectedInvestigationId}/search?q=${encodeURIComponent(searchText.trim())}&limit=50`
+      )
+      setSearchResults(result)
+      setNotice('Ricerca completata esclusivamente sull’indagine selezionata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Ricerca non riuscita.')
+    }
+  }
+
+  async function exportReport() {
+    if (!selectedInvestigationId) {
+      setError('Seleziona un’indagine prima di esportare.')
+      return
+    }
+    try {
+      const response = await fetch(API + `/api/v1/investigations/${selectedInvestigationId}/report/export`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-MOSAIC-Installation-ID': installationId.trim()
+        }
+      })
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}))
+        throw new Error(payload.detail || 'Export non autorizzato o non disponibile.')
+      }
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `mosaic-report-${selectedInvestigationId}.zip`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      setNotice('Pacchetto report esportato con manifest e hash SHA-256.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export non riuscito.')
+    }
+  }
+
   const filteredInvestigations = useMemo(() => investigations.filter(item =>
     (item.title + ' ' + item.description).toLowerCase().includes(query.toLowerCase())
   ), [investigations, query])
@@ -518,7 +576,8 @@ export default function PostgresApp() {
         <div className="pg-nav-group"><label>WORKSPACE</label>
           {[
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
-            ['Evidence vault', Archive], ['Knowledge graph', GitBranch], ['Modules & Jobs', Workflow]
+            ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
+            ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
             return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers() }}>
@@ -667,6 +726,42 @@ export default function PostgresApp() {
               <pre>{'cd backend\npython -m pip install -r requirements.txt\n# Imposta MOSAIC_WORKER_API_URL, MOSAIC_WORKER_INSTALLATION_ID e MOSAIC_WORKER_TOKEN\npython -m app.worker_agent'}</pre>
               <p className="pg-disclaimer">Il worker attuale esegue solo fixture.text_metrics con input locali e sintetici. Non avvia scansioni, scraping o connessioni a fonti esterne.</p>
             </div>
+          </>}
+          {view === 'Reports & Search' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">INVESTIGATION INTELLIGENCE / EXPORT</div><h1>Reports & Search<span>.</span></h1><p>Ricerca limitata alle risorse dell’indagine autorizzata ed export tracciati.</p></div><div className="pg-counter"><BookOpen size={18}/><b>{searchResults ? Object.values(searchResults.results).reduce((sum, items) => sum + items.length, 0) : 0}</b><small>risultati ricerca</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Indagine
+                <select value={selectedInvestigationId} onChange={event => { setSelectedInvestigationId(event.target.value); setSearchResults(null) }}>
+                  <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>
+              <button className="pg-secondary" onClick={() => void exportReport()} disabled={!selectedInvestigationId}><Download size={14}/> Esporta report ZIP</button>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Ricerca nell’indagine</h2><p>Il backend verifica permessi prima di restituire record e metadati.</p></div><Search size={18}/></div>
+              <form className="pg-search-form" onSubmit={runInvestigationSearch}>
+                <input value={searchText} onChange={event => setSearchText(event.target.value)} minLength={2} maxLength={200} placeholder="Cerca entità, reperti, relazioni o riferimenti…" required/>
+                <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId}><Search size={14}/> Cerca</button>
+              </form>
+            </section>
+            {searchResults && <div className="pg-search-results">
+              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Entità</h2><p>Risultati: {searchResults.results.entities.length}</p></div></div>
+                {searchResults.results.entities.length ? searchResults.results.entities.map(item => <div className="pg-module" key={item.id}><div><b>{item.label}</b><small>{item.type} · {item.resolution_status}</small></div></div>) : <p className="pg-muted">Nessun risultato.</p>}
+              </section>
+              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Reperti</h2><p>Risultati: {searchResults.results.evidence.length}</p></div></div>
+                {searchResults.results.evidence.length ? searchResults.results.evidence.map(item => <div className="pg-module" key={item.id}><div><b>{item.title}</b><small>{item.status} · {item.classification_level}</small></div></div>) : <p className="pg-muted">Nessun risultato.</p>}
+              </section>
+              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Relazioni</h2><p>Risultati: {searchResults.results.relationships.length}</p></div></div>
+                {searchResults.results.relationships.length ? searchResults.results.relationships.map(item => <div className="pg-module" key={item.id}><div><b>{item.type}</b><small>{item.verification_status}</small></div></div>) : <p className="pg-muted">Nessun risultato.</p>}
+              </section>
+              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Osservazioni</h2><p>Risultati: {searchResults.results.observations.length}</p></div></div>
+                {searchResults.results.observations.length ? searchResults.results.observations.map(item => <div className="pg-module" key={item.id}><div><b>{item.source_reference}</b><small>{item.observation_kind} · {formatDate(item.observed_at)}</small></div></div>) : <p className="pg-muted">Nessun risultato.</p>}
+              </section>
+            </div>}
+            <section className="pg-panel pg-worker-instructions">
+              <div className="pg-panel-head"><div><h2>Formato del report</h2><p>Il pacchetto contiene report.json e manifest.json.</p></div><ShieldCheck size={18}/></div>
+              <p className="pg-disclaimer">L'export mantiene la classificazione dell'indagine, include hash e provenienza disponibile e non declassifica i dati. In questa versione non incorpora i byte originali dei file. La disponibilità dipende dai permessi report.export.</p>
+            </section>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
         </div>
