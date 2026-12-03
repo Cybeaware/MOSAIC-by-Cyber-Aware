@@ -12,6 +12,8 @@ from app.db.session import SessionLocal
 from app.models import DeadLetterEvent, Installation, OutboxEvent
 from app.operations.dispatcher import dispatch_once
 from app.operations.outbox import (
+    InboxPayloadConflict,
+    OutboxIdempotencyConflict,
     claim_outbox_batch,
     enqueue_event,
     mark_inbox_processed,
@@ -104,6 +106,15 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             payload={"kind": "synthetic"},
             received_at=now,
         )
+        with pytest.raises(InboxPayloadConflict):
+            record_inbox_message(
+                db,
+                installation_id=installation_id,
+                consumer_name="integration-test",
+                message_id="message-001",
+                payload={"kind": "tampered"},
+                received_at=now,
+            )
         assert mark_inbox_processed(
             db,
             installation_id=installation_id,
@@ -113,6 +124,18 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             processed_at=now,
         )
         db.commit()
+
+        with pytest.raises(OutboxIdempotencyConflict):
+            enqueue_event(
+                db,
+                installation_id=installation_id,
+                event_type="test.aggregate.created",
+                aggregate_type="test",
+                aggregate_id=aggregate_id,
+                payload={"synthetic": False},
+                event_key=event.event_key,
+            )
+        db.rollback()
 
         # La soglia di retry crea una copia nella DLQ e conserva il record Outbox.
         dead_event = enqueue_event(
