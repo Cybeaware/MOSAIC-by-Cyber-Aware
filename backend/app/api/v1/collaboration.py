@@ -352,6 +352,10 @@ def update_participant(
         raise HTTPException(status_code=404, detail="Partecipante non trovato.")
     if participant.role_code == "owner":
         raise HTTPException(status_code=409, detail="L'Owner può essere sostituito solo tramite trasferimento proprietà.")
+    if participant.status == "invited":
+        raise HTTPException(status_code=409, detail="Modifica o revoca l'invito pendente tramite gli endpoint inviti.")
+    if participant.status == "revoked":
+        raise HTTPException(status_code=409, detail="Un partecipante revocato deve ricevere un nuovo invito.")
     if requester.role_code != "owner" and payload.role_code == "admin":
         raise HTTPException(status_code=403, detail="Solo l'Owner può assegnare il ruolo Admin.")
     changes = payload.model_dump(exclude_unset=True)
@@ -384,9 +388,27 @@ def transfer_ownership(
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    investigation, current_owner = _authorized_investigation(
+    investigation, _ = _authorized_investigation(
         db, actor, investigation_id, "investigation.transfer_owner"
     )
+    # Serializza i trasferimenti concorrenti e blocca la riga del proprietario attuale.
+    from app.models import Investigation
+    investigation = db.scalar(
+        select(Investigation).where(
+            Investigation.id == investigation.id,
+            Investigation.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    current_owner = db.scalar(
+        select(InvestigationParticipant).where(
+            InvestigationParticipant.investigation_id == investigation.id,
+            InvestigationParticipant.user_id == actor.user_id,
+            InvestigationParticipant.role_code == "owner",
+            InvestigationParticipant.status == "active",
+        ).with_for_update()
+    )
+    if current_owner is None or investigation.owner_user_id != actor.user_id:
+        raise HTTPException(status_code=409, detail="Ownership non coerente; trasferimento bloccato.")
     if payload.new_owner_user_id == actor.user_id:
         raise HTTPException(status_code=409, detail="L'utente indicato è già proprietario.")
     target = db.scalar(
