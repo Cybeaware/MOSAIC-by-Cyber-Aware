@@ -259,6 +259,12 @@ def create_audit_checkpoint(
     now = datetime.now(timezone.utc)
 
     if latest is not None:
+        previous_verification = verify_audit_checkpoint(latest.id, actor, db)
+        if not previous_verification["is_valid"]:
+            raise HTTPException(
+                status_code=409,
+                detail="Il checkpoint precedente non è valido; la sequenza non può essere estesa.",
+            )
         sequence_number = latest.sequence_number + 1
         previous_checkpoint_hash = latest.checkpoint_hash
         previous_index = next(
@@ -379,6 +385,11 @@ def verify_audit_checkpoint(
         and last_index is not None
         and last_index >= first_index
         and last_index - first_index + 1 == checkpoint.event_count
+        and (
+            first_index == 0
+            if checkpoint.sequence_number == 1
+            else True
+        )
     )
 
     previous_checkpoint_valid = checkpoint.sequence_number == 1 and checkpoint.previous_checkpoint_hash is None
