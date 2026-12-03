@@ -1429,6 +1429,33 @@ export default function PostgresApp() {
     }
   }
 
+  async function exportReportDocument(format: 'pdf' | 'docx') {
+    if (!selectedInvestigationId) return
+    try {
+      const response = await fetch(API + `/api/v1/investigations/${selectedInvestigationId}/report/export/${format}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-MOSAIC-Installation-ID': installationId.trim()
+        }
+      })
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}))
+        throw new Error(payload.detail || 'Export non autorizzato o non disponibile.')
+      }
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `mosaic-report-${selectedInvestigationId}.${format}`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      setNotice(`Report ${format.toUpperCase()} esportato. Classificazione e audit sono preservati.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export documento non riuscito.')
+    }
+  }
+
   const filteredInvestigations = useMemo(() => investigations.filter(item =>
     (item.title + ' ' + item.description).toLowerCase().includes(query.toLowerCase())
   ), [investigations, query])
@@ -1641,7 +1668,7 @@ export default function PostgresApp() {
                   <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                 </select>
               </label>
-              <button className="pg-secondary" onClick={() => void exportReport()} disabled={!selectedInvestigationId}><Download size={14}/> Esporta report ZIP</button>
+              <div className="pg-row-actions"><button className="pg-secondary" onClick={() => void exportReport()} disabled={!selectedInvestigationId}><Download size={14}/> ZIP</button><button className="pg-secondary" onClick={() => void exportReportDocument('pdf')} disabled={!selectedInvestigationId}>PDF</button><button className="pg-secondary" onClick={() => void exportReportDocument('docx')} disabled={!selectedInvestigationId}>DOCX</button></div>
             </div>
             <section className="pg-panel">
               <div className="pg-panel-head"><div><h2>Ricerca nell’indagine</h2><p>Il backend verifica permessi prima di restituire record e metadati.</p></div><Search size={18}/></div>
