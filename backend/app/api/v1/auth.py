@@ -11,7 +11,7 @@ import json
 import os
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import select
@@ -37,9 +37,10 @@ from app.security.mfa import decrypt_totp_secret, verify_totp_once
 from app.security.passwords import dummy_password_hash, hash_password, validate_password_policy, verify_password
 from app.security.tokens import create_session_token, hash_session_token
 from app.security.audit_chain import lock_installation_audit_chain
+from app.operations.outbox import enqueue_event
 from app.security.email_delivery import (
     EmailDeliveryError,
-    send_account_action_email,
+    encrypt_email_outbox_token,
     validate_email_delivery_configuration,
 )
 
@@ -128,28 +129,43 @@ def _new_email_action_token(
     return raw_token
 
 
-def _deliver_account_action(
-    *, recipient: str, display_name: str, token: str, installation_id: UUID, purpose: str
+def _enqueue_account_action_email(
+    db: Session, *, user: User, installation_id: UUID,
+    purpose: str, raw_token: str, now: datetime,
 ) -> None:
-    try:
-        send_account_action_email(
-            recipient=recipient,
-            display_name=display_name,
-            token=token,
-            installation_id=str(installation_id),
-            purpose=purpose,
-        )
-    except EmailDeliveryError as exc:
-        # Non registrare mai destinatario, URL o token. La risposta pubblica
-        # resta uniforme; l'utente può richiedere un nuovo invio.
-        logger.warning("Consegna email account non riuscita (%s).", type(exc).__name__)
+    """Accoda l'email account nella transazione che crea il token monouso."""
+    db.flush()
+    token_hash = sha256(raw_token.encode("utf-8")).hexdigest()
+    token_record = db.scalar(select(EmailActionToken).where(
+        EmailActionToken.identity_installation_id == installation_id,
+        EmailActionToken.user_id == user.id,
+        EmailActionToken.purpose == purpose,
+        EmailActionToken.token_hash == token_hash,
+        EmailActionToken.used_at.is_(None),
+        EmailActionToken.revoked_at.is_(None),
+    ).with_for_update())
+    if token_record is None:
+        raise RuntimeError("Email action token non trovato dopo il flush.")
+    encrypted_token = encrypt_email_outbox_token(
+        token=raw_token, installation_id=str(installation_id),
+        invitation_id=str(token_record.id), purpose="account-action",
+    )
+    enqueue_event(
+        db, installation_id=installation_id,
+        event_type="account.action.email_requested",
+        aggregate_type="email_action_token", aggregate_id=token_record.id,
+        event_key=f"account-action-email:{token_record.id}",
+        payload={"action_token_id": str(token_record.id), "user_id": str(user.id),
+                 "purpose": purpose, "encrypted_token": encrypted_token},
+        available_at=now,
+    )
 
 
 @router.post("/register", status_code=202)
 def register(
     payload: RegisterRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
+
     db: Session = Depends(get_db),
 ):
     """Crea un'identità pending; nessuna membership viene assegnata automaticamente."""
@@ -216,15 +232,15 @@ def register(
     _audit(db, installation_uuid, "anonymous", "auth.registration_requested", "success",
            "Creata identità pending in attesa di verifica email.", occurred_at=now)
     try:
+        _enqueue_account_action_email(db, user=user, installation_id=installation_uuid,
+                                      purpose="email_verification", raw_token=raw_token, now=now)
         db.commit()
     except IntegrityError:
         db.rollback()
         return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
-    background_tasks.add_task(
-        _deliver_account_action,
-        recipient=normalized, display_name=user.display_name, token=raw_token,
-        installation_id=installation_uuid, purpose="email_verification",
-    )
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Cifratura coda email non disponibile.") from exc
     return {"message": "Se i dati sono idonei, riceverai un messaggio con le istruzioni."}
 
 
@@ -281,7 +297,7 @@ def verify_email(
 def resend_verification(
     payload: ResendVerificationRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
+
     db: Session = Depends(get_db),
 ):
     installation_id = request.headers.get("X-MOSAIC-Installation-ID")
@@ -310,13 +326,9 @@ def resend_verification(
     ).first()
     if pair and pair[0].verified_at is None and pair[1].status == "pending":
         raw_token = _new_email_action_token(db, pair[1], installation_uuid, "email_verification", now)
-        db.flush()
+        _enqueue_account_action_email(db, user=pair[1], installation_id=installation_uuid,
+                                      purpose="email_verification", raw_token=raw_token, now=now)
         db.commit()
-        background_tasks.add_task(
-            _deliver_account_action,
-            recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
-            installation_id=installation_uuid, purpose="email_verification",
-        )
     return {"message": "Se l'account necessita di verifica, riceverai un messaggio."}
 
 
@@ -324,7 +336,7 @@ def resend_verification(
 def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
+
     db: Session = Depends(get_db),
 ):
     installation_id = request.headers.get("X-MOSAIC-Installation-ID")
@@ -357,13 +369,9 @@ def forgot_password(
     ).first()
     if pair:
         raw_token = _new_email_action_token(db, pair[1], installation_uuid, "password_reset", now)
-        db.flush()
+        _enqueue_account_action_email(db, user=pair[1], installation_id=installation_uuid,
+                                      purpose="password_reset", raw_token=raw_token, now=now)
         db.commit()
-        background_tasks.add_task(
-            _deliver_account_action,
-            recipient=pair[0].email, display_name=pair[1].display_name, token=raw_token,
-            installation_id=installation_uuid, purpose="password_reset",
-        )
     return {"message": "Se l'account esiste, riceverai le istruzioni per reimpostare la password."}
 
 
