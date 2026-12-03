@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, exists
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
@@ -289,6 +289,10 @@ def list_investigations(
             (InvestigationTeam.expires_at.is_(None)) | (InvestigationTeam.expires_at > now),
             Team.status == "active",
             TeamMembership.user_id == actor.user_id,
+            ~exists().where(
+                InvestigationParticipant.investigation_id == Investigation.id,
+                InvestigationParticipant.user_id == actor.user_id,
+            ),
             TeamMembership.status == "active",
             (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > now),
             Membership.status == "active",
