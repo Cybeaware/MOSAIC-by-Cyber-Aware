@@ -278,3 +278,13 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - I byte dei file originali non vengono ancora inclusi nell'archivio: il pacchetto attesta metadati e impronte, non costituisce una copia forense completa dei file.
 
 - La UI Reports & Search espone ora tre formati di esportazione: ZIP con manifest e hash, PDF e DOCX. La generazione dei documenti è implementata lato API; copertura Unicode completa e carichi di grandi dimensioni restano da verificare con V-03 e test dedicati.
+
+
+### Retention, legal hold e registro cancellazioni — 03/12/2026
+- Aggiunto schema operativo tenant-scoped per policy di conservazione, legal hold e registro indipendente delle cancellazioni.
+- Categorie configurabili: originali/derivati delle evidenze, attività indagine, audit, log operativi, export, file temporanei e backup.
+- Policy configurabili per installazione, organizzazione o indagine. Il periodo effettivo seleziona la conservazione più restrittiva tra le policy applicabili; `retention_days = NULL` rappresenta conservazione senza scadenza. Nessun periodo numerico predefinito viene imposto dalla specifica.
+- Legal hold attivabile su indagine o risorsa; il rilascio è esplicito, attribuito e auditato. Le voci già bloccate non vengono riattivate automaticamente, per evitare di ignorare hold sovrapposti.
+- Il registro conserva target, scadenza, motivazione, stato e riferimento all'eventuale hold. Le scadenze richiedono timestamp timezone-aware.
+- Endpoint protetti da Owner/Admin con MFA e RLS per installazione.
+- **Limite dichiarato:** questo incremento non esegue cancellazioni fisiche e non installa un purge scheduler. La cancellazione effettiva, la gestione dei backup/restore e la Deletion Registry indipendente richiedono ancora un esecutore controllato, verifiche e test di ripristino. Nessun dato viene cancellato automaticamente.
