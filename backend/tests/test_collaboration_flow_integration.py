@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import select, text
 
 from app.api.v1.collaboration import (
     InvitationAccept,
@@ -217,33 +217,7 @@ def test_invitation_acceptance_and_owner_transfer_are_atomic_and_scoped():
             assert replay_error.value.status_code == 409
             db.rollback()
         finally:
-            # La cleanup viene eseguita con il contesto dell'installazione di test.
+            # La base PostgreSQL della CI è effimera e viene distrutta a fine job.
+            # Non si cancellano eventi audit/attività: le tabelle sono append-only
+            # per progetto e una pulizia DELETE violerebbe intenzionalmente i trigger.
             db.rollback()
-            db.execute(
-                delete(InvestigationActivity).where(
-                    InvestigationActivity.investigation_id == investigation_id
-                )
-            )
-            db.execute(
-                delete(InvestigationInvitation).where(
-                    InvestigationInvitation.investigation_id == investigation_id
-                )
-            )
-            db.execute(
-                delete(InvestigationParticipant).where(
-                    InvestigationParticipant.investigation_id == investigation_id
-                )
-            )
-            db.execute(delete(Investigation).where(Investigation.id == investigation_id))
-            db.execute(
-                delete(Membership).where(Membership.organization_id == organization_id)
-            )
-            db.execute(
-                delete(UserEmail).where(
-                    UserEmail.identity_installation_id == installation_id
-                )
-            )
-            db.execute(delete(User).where(User.identity_installation_id == installation_id))
-            db.execute(delete(Organization).where(Organization.id == organization_id))
-            db.execute(delete(Installation).where(Installation.id == installation_id))
-            db.commit()
