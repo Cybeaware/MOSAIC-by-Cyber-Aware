@@ -34,7 +34,7 @@ def verify_hash_chain(
     rows: Iterable[Any],
     body_builder: Callable[[Any], dict],
     *,
-    ensure_ascii: bool = True,
+    ensure_ascii: bool | Callable[[Any], bool] = True,
 ) -> ChainVerification:
     """Ricalcola digest e struttura di una catena con un solo genesis.
 
@@ -77,11 +77,12 @@ def verify_hash_chain(
         previous_hash = getattr(item, "previous_hash", None)
         try:
             body = body_builder(item)
+            ascii_mode = ensure_ascii(item) if callable(ensure_ascii) else ensure_ascii
             encoded = json.dumps(
                 body,
                 sort_keys=True,
                 separators=(",", ":"),
-                ensure_ascii=ensure_ascii,
+                ensure_ascii=ascii_mode,
             ).encode("utf-8")
             expected = sha256(
                 (previous_hash or "").encode("ascii") + encoded
