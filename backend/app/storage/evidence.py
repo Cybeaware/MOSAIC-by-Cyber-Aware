@@ -96,7 +96,11 @@ class FilesystemEvidenceStorage:
                 output_stream.flush()
                 os.fsync(output_stream.fileno())
             os.replace(temporary, target)
-            source.unlink(missing_ok=True)
+            try:
+                source.unlink(missing_ok=True)
+            except Exception:
+                target.unlink(missing_ok=True)
+                raise
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
@@ -181,7 +185,9 @@ class S3EvidenceStorage:
         with source.open("rb") as body:
             response = self.client.put_object(Body=body, **args)
         version_id = response.get("VersionId")
-        if self.require_versioning and not version_id:
+        if self.require_versioning and (
+            not version_id or str(version_id).strip().lower() == "null"
+        ):
             # Non registrare mai un oggetto che non possiamo puntare a una
             # versione immutabile. Tentiamo la rimozione della chiave corrente;
             # il provider potrebbe conservare versioni pregresse, da verificare.
@@ -190,8 +196,17 @@ class S3EvidenceStorage:
             except Exception:
                 logger.exception("Cleanup dell'oggetto S3 senza VersionId fallito per key %s", key)
             raise RuntimeError("Il provider S3 non ha restituito VersionId per l'oggetto.")
-        source.unlink(missing_ok=True)
-        return StoredObject(version_id=str(version_id) if version_id else None)
+        normalized_version = str(version_id) if version_id else None
+        try:
+            source.unlink(missing_ok=True)
+        except Exception:
+            if normalized_version:
+                try:
+                    self.delete(key, normalized_version)
+                except Exception:
+                    logger.exception("Cleanup S3 fallito dopo errore staging per key %s", key)
+            raise
+        return StoredObject(version_id=normalized_version)
 
     def delete(self, key: str, version_id: str | None = None) -> None:
         _validate_key(key)
