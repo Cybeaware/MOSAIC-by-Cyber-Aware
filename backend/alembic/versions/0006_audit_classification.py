@@ -213,9 +213,9 @@ def upgrade() -> None:
         schema="classification",
     )
 
+    _append_only_function("audit", "reject_audit_mutation", "audit records are append-only")
     for table in ("security_audit_events", "investigation_activity", "audit_checkpoints", "audit_anchors"):
         _protect_table("audit", table, "reject_audit_mutation")
-    _append_only_function("audit", "reject_audit_mutation", "audit records are append-only")
 
     for table in ("policies", "classification_records", "classification_events"):
         op.execute(f'ALTER TABLE classification."{table}" ENABLE ROW LEVEL SECURITY')
@@ -224,13 +224,6 @@ def upgrade() -> None:
             f'CREATE POLICY rls_{table}_installation_scope ON classification."{table}" '
             "USING (installation_id = NULLIF(current_setting('mosaic.installation_id', true), '')::uuid) "
             "WITH CHECK (installation_id = NULLIF(current_setting('mosaic.installation_id', true), '')::uuid)"
-        )
-    for table in ("security_audit_events", "investigation_activity", "audit_checkpoints", "audit_anchors"):
-        # _protect_table was used only to set RLS; the append-only function
-        # is created below and the trigger is attached in the next statement.
-        op.execute(
-            f'CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON audit."{table}" '
-            "FOR EACH ROW EXECUTE FUNCTION audit.reject_audit_mutation()"
         )
     op.execute('ALTER TABLE operations."operational_logs" ENABLE ROW LEVEL SECURITY')
     op.execute('ALTER TABLE operations."operational_logs" FORCE ROW LEVEL SECURITY')
