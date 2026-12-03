@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
