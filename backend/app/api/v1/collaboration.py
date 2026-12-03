@@ -358,7 +358,7 @@ def update_participant(
         raise HTTPException(status_code=409, detail="Un partecipante revocato deve ricevere un nuovo invito.")
     if requester.role_code != "owner" and payload.role_code == "admin":
         raise HTTPException(status_code=403, detail="Solo l'Owner può assegnare il ruolo Admin.")
-    changes = payload.model_dump(exclude_unset=True)
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
     if not changes:
         raise HTTPException(status_code=400, detail="Nessuna modifica indicata.")
     if "expires_at" in changes and changes["expires_at"] is not None:
