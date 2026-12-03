@@ -171,6 +171,13 @@ def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker) -> tuple[J
 LEASE_TIMEOUT = timedelta(seconds=120)
 
 
+def _is_heartbeat_stale(last_heartbeat_at: datetime | None, now: datetime, timeout: timedelta) -> bool:
+    """True se l'heartbeat manca o è strettamente più vecchio della soglia."""
+    if timeout.total_seconds() <= 0:
+        raise ValueError("timeout deve essere positivo")
+    return last_heartbeat_at is None or last_heartbeat_at < now - timeout
+
+
 
 def _mark_stale_workers_offline(
     db: Session,
