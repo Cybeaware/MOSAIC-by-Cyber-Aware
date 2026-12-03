@@ -50,6 +50,7 @@ def _append_security_event(
     resource_id: UUID,
     details: dict,
     reason: str,
+    resource_type: str = "organization_membership",
 ) -> None:
     lock_installation_audit_chain(db, actor.installation_id)
     previous = db.scalar(
@@ -68,7 +69,7 @@ def _append_security_event(
         "actor_type": "user",
         "actor_reference": str(actor.user_id),
         "action": action,
-        "resource_type": "organization_membership",
+        "resource_type": resource_type,
         "resource_id": str(resource_id),
         "result": "success",
         "reason": reason,
@@ -87,7 +88,7 @@ def _append_security_event(
         actor_type="user",
         actor_reference=str(actor.user_id),
         action=action,
-        resource_type="organization_membership",
+        resource_type=resource_type,
         resource_id=resource_id,
         result="success",
         reason=reason,
