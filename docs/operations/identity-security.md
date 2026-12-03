@@ -66,7 +66,7 @@ Il backend supporta SMTP con STARTTLS e verifica TLS del certificato. Configurar
 - `MOSAIC_EMAIL_FROM`
 - `MOSAIC_PUBLIC_APP_URL` (HTTPS obbligatorio fuori da localhost)
 
-Non viene fornito un provider preconfigurato né un fallback che restituisca i token via API. Se le variabili non sono configurate, le operazioni che richiedono email falliscono con HTTP 503 prima di creare nuovi token. Gli errori transitori di consegna non vengono esposti all'utente né registrano destinatario/token nei log; è possibile richiedere un nuovo invio. La consegna è sincrona nel processo API: per carichi elevati va spostata su outbox/worker con retry e osservabilità dedicati.
+Non viene fornito un provider preconfigurato né un fallback che restituisca i token via API. Se le variabili non sono configurate, le operazioni che richiedono email falliscono con HTTP 503 prima di creare nuovi token. Gli errori transitori di consegna non vengono esposti all'utente né registrano destinatario/token nei log; è possibile richiedere un nuovo invio. La consegna viene eseguita tramite BackgroundTasks nel processo API dopo la risposta HTTP. Non è una coda durevole: un arresto improvviso del processo può perdere l'invio, anche se il token è già persistito. Per carichi elevati o requisiti di consegna garantita va spostata su outbox/worker con retry e osservabilità dedicati.
 
 Gli endpoint pubblici applicano rate limiting persistente per installazione, indirizzo/subject e IP. La registrazione è opt-in e resta disabilitata per impostazione predefinita. Le risposte di registrazione, reinvio e richiesta reset non confermano se un indirizzo è registrato. Le operazioni sono tenant-scoped con RLS FORCE.
 
