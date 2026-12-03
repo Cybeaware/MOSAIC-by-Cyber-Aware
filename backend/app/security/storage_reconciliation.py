@@ -92,37 +92,94 @@ def compare_object_inventory(
     }
 
 
-def _expected_by_provider(installation_id: UUID) -> dict[str, set[tuple[str, str | None]]]:
-    result: dict[str, set[tuple[str, str | None]]] = {
-        "filesystem": set(),
-        "s3": set(),
-    }
+def _expected_records_by_provider(installation_id: UUID) -> dict[str, list[dict]]:
+    result: dict[str, list[dict]] = {"filesystem": [], "s3": []}
     with SessionLocal.begin() as db:
         db.execute(
             text("SELECT set_config('mosaic.installation_id', :scope, true)"),
             {"scope": str(installation_id)},
         )
         rows = db.scalars(
-            select(EvidenceFile).where(
-                EvidenceFile.installation_id == installation_id
-            )
+            select(EvidenceFile).where(EvidenceFile.installation_id == installation_id)
         ).all()
         for row in rows:
             if row.storage_backend not in result:
                 raise RuntimeError(
                     f"Provider non supportato nel record evidenza {row.id}: {row.storage_backend}"
                 )
-            result[row.storage_backend].add((row.storage_key, row.storage_version_id))
+            result[row.storage_backend].append({
+                "evidence_file_id": str(row.id),
+                "key": row.storage_key,
+                "version_id": row.storage_version_id,
+                "content_hash": row.content_hash,
+                "hash_algorithm": row.hash_algorithm,
+                "size_bytes": row.size_bytes,
+            })
     return result
 
 
+def _expected_by_provider(installation_id: UUID) -> dict[str, set[tuple[str, str | None]]]:
+    """Compatibilità con i consumer che richiedono il solo inventario."""
+    records = _expected_records_by_provider(installation_id)
+    return {
+        backend: {(item["key"], item["version_id"]) for item in items}
+        for backend, items in records.items()
+    }
+
+
+def _verify_expected_contents(storage, expected_records: list[dict], observed_versions: list[EvidenceObjectVersion]) -> list[dict]:
+    observed_pairs = {
+        (item.key, item.version_id)
+        for item in observed_versions
+        if not item.is_delete_marker
+    }
+    checks = []
+    for record in expected_records:
+        pair = (record["key"], record["version_id"])
+        if pair not in observed_pairs:
+            continue
+        try:
+            result = verify_content_digest(
+                storage.iter_chunks(record["key"], record["version_id"]),
+                record["content_hash"],
+                record["hash_algorithm"],
+            )
+            size_matches = result.get("size_bytes") == record["size_bytes"]
+            status = result["status"] if size_matches else "size_mismatch"
+            checks.append({
+                "evidence_file_id": record["evidence_file_id"],
+                "key": record["key"],
+                "version_id": record["version_id"],
+                "status": status,
+                "algorithm": result.get("algorithm"),
+                "expected_hash": result.get("expected_hash"),
+                "actual_hash": result.get("actual_hash"),
+                "expected_size_bytes": record["size_bytes"],
+                "actual_size_bytes": result.get("size_bytes"),
+            })
+        except Exception as exc:
+            logger.exception(
+                "Storage content verification failed for evidence_file_id=%s",
+                record["evidence_file_id"],
+            )
+            checks.append({
+                "evidence_file_id": record["evidence_file_id"],
+                "key": record["key"],
+                "version_id": record["version_id"],
+                "status": "error",
+                "error_type": type(exc).__name__,
+            })
+    return checks
+
+
 def reconcile_installation(installation_id: UUID) -> dict:
-    expected = _expected_by_provider(installation_id)
+    expected_records = _expected_records_by_provider(installation_id)
     providers = []
     overall_issues = False
 
     for backend in ("filesystem", "s3"):
-        expected_items = expected[backend]
+        records = expected_records[backend]
+        expected_items = {(item["key"], item["version_id"]) for item in records}
         if backend == "s3" and not os.environ.get("MOSAIC_S3_BUCKET", "").strip():
             if expected_items:
                 providers.append({
@@ -138,13 +195,17 @@ def reconcile_installation(installation_id: UUID) -> dict:
             storage = get_evidence_storage(backend)
             observed = list(storage.iter_object_versions(prefix=f"{installation_id}/"))
             diff = compare_object_inventory(expected_items, observed)
-            status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) else "review_required"
+            content_checks = _verify_expected_contents(storage, records, observed)
+            content_issues = any(item["status"] != "match" for item in content_checks)
+            status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) and not content_issues else "review_required"
             if status != "ok":
                 overall_issues = True
             providers.append({
                 "backend": backend,
                 "status": status,
                 **diff,
+                "content_checks": content_checks,
+                "content_check_count": len(content_checks),
             })
         except Exception as exc:
             logger.exception(
@@ -170,7 +231,8 @@ def reconcile_installation(installation_id: UUID) -> dict:
         "limitations": [
             "Il report confronta gli oggetti/versioni visibili con i riferimenti EvidenceFile nell'installazione selezionata.",
             "Un oggetto non referenziato è segnalato come orphaned; non viene eliminato automaticamente.",
-            "Il report non prova autenticità, completezza storica o conformità Object Lock/WORM.",
+            "I digest vengono ricalcolati in streaming per ogni versione referenziata e disponibile; il match prova solo l'integrità rispetto al digest registrato, non autenticità o veridicità.",
+            "Il report non prova completezza storica o conformità Object Lock/WORM.",
             "Per S3 servono credenziali amministrative read-only con s3:ListBucketVersions oltre ai permessi di lettura.",
         ],
     }
