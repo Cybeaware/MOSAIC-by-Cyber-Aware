@@ -242,3 +242,24 @@ Impostare `MOSAIC_AUDIT_INSTALLATION_ID` nel file `.env` all'UUID effettivo dell
 Il servizio usa il ruolo PostgreSQL `mosaic_reconciler` e monta il volume filesystem in sola lettura. Per S3 configurare credenziali/ruolo separati con permessi read-only `s3:ListBucketVersions` e `s3:GetBucketVersioning` sul bucket/prefix; non riutilizzare il ruolo API. La riconciliazione S3 è paginata e include anche i delete marker.
 
 Il processo restituisce JSON e termina con codice 0 se non trova differenze, 2 quando è richiesta revisione e codice diverso da zero in caso di configurazione/errore. Gli orfani sono solo segnalati: eventuali interventi richiedono un processo amministrativo separato e approvato. Non è implementata alcuna cancellazione automatica.
+
+
+## Outbox / Inbox transazionale (dispatcher broker non ancora selezionato)
+
+La creazione di un job inserisce il record `operations.jobs`, l'attività investigativa e l'evento `operations.outbox_events` nella **stessa transazione PostgreSQL**. Se il commit non avviene, nessuno dei tre record viene confermato.
+
+### Outbox
+
+- `event_key` è univoca per installazione e identifica l'evento logico; un enqueue ripetuto con payload/aggregate/schema identici restituisce l'evento esistente. Riusare la chiave con un contenuto differente produce un conflitto.
+- `schema_version` identifica la versione del contratto evento; `payload_hash` è SHA-256 del JSON canonico.
+- `claim_outbox_batch` seleziona eventi pending o lease scadute con `FOR UPDATE SKIP LOCKED`, imposta dispatcher owner e un `lease_token` casuale.
+- `mark_outbox_published` e `retry_outbox_event` richiedono il token del lease corrente: un ACK tardivo proveniente da un dispatcher precedente non può chiudere un lease riassegnato.
+- I retry usano backoff esponenziale e dopo 12 tentativi il messaggio passa a `dead_letter`; una copia del payload/hash/error code viene registrata in `operations.dead_letter_events`.
+
+### Inbox
+
+`record_inbox_message` deduplica per installazione, consumer e `message_id`. La ripetizione dello stesso ID con lo stesso payload è ignorata; lo stesso ID con payload differente viene rifiutato. `mark_inbox_processed` è una transizione one-shot da received a processed/failed. Le receipt devono essere committate nella stessa transazione dell'effetto applicativo del consumer.
+
+### Limiti operativi
+
+Questa milestone consegna persistenza, deduplicazione, lease, retry e Dead Letter, non un trasporto broker. Non è ancora implementato un dispatcher che pubblichi verso NATS, RabbitMQ, SQS o altro provider, né una garanzia end-to-end di consegna. La scelta del broker resta APERTA e il job worker alpha continua a interrogare il database direttamente. Un dispatcher futuro dovrà inviare fuori dalla transazione DB, attendere ACK del broker e solo dopo marcare pubblicato con il lease token.
