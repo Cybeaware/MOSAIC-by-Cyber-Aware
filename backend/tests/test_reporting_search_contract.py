@@ -29,3 +29,48 @@ def test_report_export_is_post_only():
         headers={"X-MOSAIC-Installation-ID": str(uuid4())},
     )
     assert response.status_code == 405
+
+
+def test_evidence_export_package_contains_verified_manifests():
+    import hashlib
+    import io
+    import json
+    import zipfile
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.api.v1.reports import _build_export_zip
+
+    investigation = SimpleNamespace(id=uuid4(), classification_level="confidential")
+    report = {
+        "evidence": [{
+            "id": str(uuid4()),
+            "title": "Synthetic evidence",
+            "status": "acquired",
+            "classification_level": "confidential",
+            "original_file": {
+                "filename": "synthetic.txt",
+                "size_bytes": 8,
+                "hash_algorithm": "sha256",
+                "content_hash": "a" * 64,
+            },
+            "annotations": [{"type": "fact", "content": "synthetic"}],
+            "custody_chain_integrity": {"valid": True, "event_count": 1},
+            "validations": [],
+        }]
+    }
+    package, report_hash, manifest_hash = _build_export_zip(report, investigation)
+    with zipfile.ZipFile(package) as archive:
+        assert set(archive.namelist()) == {"report.json", "evidence-manifest.json", "manifest.json"}
+        report_bytes = archive.read("report.json")
+        evidence_manifest_bytes = archive.read("evidence-manifest.json")
+        manifest_bytes = archive.read("manifest.json")
+        manifest = json.loads(manifest_bytes)
+        assert hashlib.sha256(report_bytes).hexdigest() == report_hash
+        assert hashlib.sha256(manifest_bytes).hexdigest() == manifest_hash
+        files = {item["path"]: item for item in manifest["files"]}
+        assert files["report.json"]["sha256"] == report_hash
+        assert files["evidence-manifest.json"]["sha256"] == hashlib.sha256(evidence_manifest_bytes).hexdigest()
+        evidence_manifest = json.loads(evidence_manifest_bytes)
+        assert evidence_manifest["evidence"][0]["annotation_count"] == 1
+        assert evidence_manifest["evidence"][0]["custody_chain_integrity_valid"] is True
