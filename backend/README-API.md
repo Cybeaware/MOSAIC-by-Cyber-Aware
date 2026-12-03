@@ -218,3 +218,23 @@ Il comando one-shot `python -m app.security.audit_checkpoint_scheduler` controll
 - `MOSAIC_AUDIT_SIGNING_KEY` e `MOSAIC_AUDIT_VERIFY_KEY`: chiavi Ed25519 dal secret manager.
 
 Pianificare il comando ogni minuto tramite cron, Task Scheduler o CronJob del deployment. Il comando crea un checkpoint solo quando la soglia è raggiunta: almeno 5 minuti dal precedente oppure 10.000 nuovi eventi. Per SaaS multi-tenant l'orchestratore deve pianificare un'esecuzione scoped per ogni installazione; il comando non enumera né accede a tenant diversi. La disponibilità del job pianificato deve essere monitorata dal deployment, non si presume attiva per il solo fatto che il comando esiste.
+
+
+## Riconciliazione read-only degli oggetti evidenza
+
+La procedura `python -m app.security.storage_reconciliation --installation-id UUID` confronta i riferimenti `EvidenceFile` di una singola installazione con le versioni visibili nello storage:
+- `missing`: record DB senza oggetto/versione corrispondente;
+- `orphaned`: oggetti/versioni senza record DB;
+- `delete_markers`: delete marker S3 che richiedono revisione.
+
+La procedura non modifica DB o storage, non cancella oggetti e non rimuove delete marker. Usa una connessione DB dedicata `mosaic_reconciler` (sola SELECT sullo schema `evidence`, `NOBYPASSRLS`) e il tenant context RLS. Il ruolo API `mosaic_runtime` non deve ricevere i permessi di listing S3.
+
+### Avvio con Docker Compose
+
+Impostare `MOSAIC_AUDIT_INSTALLATION_ID` nel file `.env` all'UUID effettivo dell'installazione e avviare:
+
+`docker compose --profile operations run --rm storage-reconcile`
+
+Il servizio usa il ruolo PostgreSQL `mosaic_reconciler` e monta il volume filesystem in sola lettura. Per S3 configurare credenziali/ruolo separati con permessi di listing versioni read-only (ad esempio `s3:ListBucketVersions` sul bucket/prefix); non riutilizzare il ruolo API. La riconciliazione S3 è paginata e include anche i delete marker.
+
+Il processo restituisce JSON e termina con codice 0 se non trova differenze, 2 quando è richiesta revisione e codice diverso da zero in caso di configurazione/errore. Gli orfani sono solo segnalati: eventuali interventi richiedono un processo amministrativo separato e approvato. Non è implementata alcuna cancellazione automatica.
