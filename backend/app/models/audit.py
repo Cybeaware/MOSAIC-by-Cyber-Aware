@@ -97,6 +97,7 @@ class AuditCheckpoint(UUIDPrimaryKey, Base):
     __tablename__ = "audit_checkpoints"
     __table_args__ = (
         UniqueConstraint("installation_id", "sequence_number", name="uq_audit_checkpoint_sequence"),
+        UniqueConstraint("id", "installation_id", name="uq_audit_checkpoint_id_installation"),
         CheckConstraint("event_count > 0", name="valid_checkpoint_event_count"),
         CheckConstraint("status IN ('created', 'attested', 'failed')", name="valid_checkpoint_status"),
         {"schema": "audit"},
