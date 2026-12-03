@@ -117,6 +117,17 @@ def load_verification_public_key(key_id: str | None = None) -> Ed25519PublicKey:
     return load_signing_private_key().public_key()
 
 
+def load_legacy_verification_public_key() -> Ed25519PublicKey:
+    """Verifica checkpoint pre-keyring usando esclusivamente la configurazione legacy."""
+    encoded = os.environ.get("MOSAIC_AUDIT_VERIFY_KEY", "").strip()
+    if encoded:
+        raw = _decode_urlsafe(encoded)
+        if len(raw) != 32:
+            raise RuntimeError("MOSAIC_AUDIT_VERIFY_KEY deve codificare esattamente 32 byte Ed25519.")
+        return Ed25519PublicKey.from_public_bytes(raw)
+    return load_signing_private_key().public_key()
+
+
 def public_key_base64url(private_key: Ed25519PrivateKey) -> str:
     return public_key_value_base64url(private_key.public_key())
 
