@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.db.base import new_uuid7
 from app.models import DeadLetterEvent, OrganizationInvitation, OutboxEvent
 from app.operations.outbox import canonical_payload_hash
 from app.security.email_delivery import EmailDeliveryError, decrypt_email_outbox_token
@@ -207,7 +208,7 @@ def replay_dead_letter(
         raise HTTPException(status_code=409, detail="Invito non più pendente o scaduto; crearne uno nuovo.")
 
     replay_event = OutboxEvent(
-        id=uuid4(),
+        id=new_uuid7(),
         installation_id=actor.installation_id,
         event_key=f"dlq-replay:{item.id}:{uuid4().hex}",
         event_type=event.event_type,
