@@ -172,3 +172,13 @@ Conservare `MOSAIC_AUDIT_SIGNING_KEY` solo in un secret manager/KMS e distribuir
 - `GET /api/v1/audit/checkpoints/{checkpoint_id}/verify` — verifica della firma e della copertura.
 
 Creazione e consultazione installation-wide richiedono Owner attivo con MFA. Il checkpoint viene registrato append-only. L'alpha non invia timestamp a una TSA, non scrive prove su un servizio esterno e restituisce `external_anchor_status=not_anchored`: non interpretare una firma interna come attestazione temporale indipendente.
+
+
+### Pianificazione periodica checkpoint
+
+Il comando one-shot `python -m app.security.audit_checkpoint_scheduler` controlla una singola installazione. Impostare:
+- `MOSAIC_AUDIT_INSTALLATION_ID`: UUID dell'installazione da schedulare;
+- `MOSAIC_DATABASE_URL`: connessione DB con ruolo runtime non-owner e `NOBYPASSRLS`;
+- `MOSAIC_AUDIT_SIGNING_KEY` e `MOSAIC_AUDIT_VERIFY_KEY`: chiavi Ed25519 dal secret manager.
+
+Pianificare il comando ogni minuto tramite cron, Task Scheduler o CronJob del deployment. Il comando crea un checkpoint solo quando la soglia è raggiunta: almeno 5 minuti dal precedente oppure 10.000 nuovi eventi. Per SaaS multi-tenant l'orchestratore deve pianificare un'esecuzione scoped per ogni installazione; il comando non enumera né accede a tenant diversi. La disponibilità del job pianificato deve essere monitorata dal deployment, non si presume attiva per il solo fatto che il comando esiste.
