@@ -208,14 +208,15 @@ def _authorized_investigation(
         participant_role, external_share_clearance = external_share
 
     organization_membership = next(
-        (item for item in actor.memberships if item.organization_id == investigation.organization_id),
+        (
+            item for item in actor.memberships
+            if item.organization_id == investigation.organization_id
+            and item.status == "active"
+            and (item.expires_at is None or item.expires_at > now)
+        ),
         None,
     )
     if organization_membership is not None:
-        if organization_membership.status != "active" or (
-            organization_membership.expires_at is not None and organization_membership.expires_at <= now
-        ):
-            raise HTTPException(status_code=404, detail="Indagine non trovata.")
         effective_clearance = organization_membership.clearance_level
         principal_organization_ids = frozenset(m.organization_id for m in actor.memberships)
     elif external_share_clearance is not None:
