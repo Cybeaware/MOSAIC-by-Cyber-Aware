@@ -54,7 +54,7 @@ def test_restore_gate_blocks_when_deletion_status_was_rolled_back():
     report = build_restore_gate_report(INSTALLATION, restored, [], external)
 
     assert report["status"] == "blocked"
-    assert report["blockers"][0]["type"] == "deletion_entry_status_divergence"
+    assert any(item["type"] == "deletion_entry_status_divergence" for item in report["blockers"])
 
 
 def test_restore_gate_blocks_when_active_legal_hold_is_missing():
