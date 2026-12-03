@@ -199,7 +199,7 @@ def get_classification(
             {
                 "id": str(item.id),
                 "title": item.title,
-                "classification_level": item.classification_level,
+                "classification_level": _effective_level(db, "evidence", item),
             }
             for item in evidence_rows
         ],
