@@ -1,0 +1,369 @@
+"""Upload, verifica, lista e download delle evidenze originali.
+
+Storage locale: modalità di sviluppo. L'adapter S3-compatible e le policy di
+cifratura/retention sono milestone successive, non simulate qui.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.models import (
+    CustodyEvent,
+    Evidence,
+    EvidenceAcquisition,
+    EvidenceFile,
+    EvidenceValidation,
+)
+from app.security.authorization import (
+    PolicyDecision,
+    Principal,
+    ResourceContext,
+    evaluate,
+)
+
+
+router = APIRouter(tags=["Evidence"])
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+CHUNK_BYTES = 1024 * 1024
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _storage_root() -> Path:
+    configured = os.environ.get("MOSAIC_EVIDENCE_STORAGE_DIR", "").strip()
+    root = Path(configured) if configured else Path(__file__).resolve().parents[2] / "storage" / "evidence-v1"
+    root.mkdir(parents=True, exist_ok=True)
+    return root.resolve()
+
+
+def _custody_event(
+    db: Session,
+    evidence: Evidence,
+    actor_id: str,
+    event_type: str,
+    details: dict,
+) -> None:
+    previous = db.scalar(
+        select(CustodyEvent)
+        .where(
+            CustodyEvent.evidence_id == evidence.id,
+            CustodyEvent.installation_id == evidence.installation_id,
+        )
+        .order_by(CustodyEvent.occurred_at.desc(), CustodyEvent.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    now = _now()
+    previous_hash = previous.event_hash if previous else None
+    event_id = uuid4()
+    body = {
+        "event_id": str(event_id),
+        "evidence_id": str(evidence.id),
+        "actor_reference": actor_id,
+        "event_type": event_type,
+        "details": details,
+        "occurred_at": now.isoformat(),
+        "previous_hash": previous_hash,
+    }
+    digest = sha256(
+        (previous_hash or "").encode("ascii")
+        + json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    db.add(CustodyEvent(
+        id=event_id,
+        evidence_id=evidence.id,
+        installation_id=evidence.installation_id,
+        actor_type="user",
+        actor_reference=actor_id,
+        event_type=event_type,
+        occurred_at=now,
+        details=details,
+        previous_hash=previous_hash,
+        event_hash=digest,
+    ))
+
+
+def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action: str) -> Evidence:
+    evidence = db.scalar(
+        select(Evidence).where(
+            Evidence.id == evidence_id,
+            Evidence.installation_id == actor.installation_id,
+        )
+    )
+    if evidence is None:
+        raise HTTPException(status_code=404, detail="Evidenza non trovata.")
+
+    # La partecipazione all'indagine è verificata nuovamente lato server.
+    from app.models import InvestigationParticipant
+
+    now = _now()
+    participant = db.scalar(
+        select(InvestigationParticipant).where(
+            InvestigationParticipant.investigation_id == evidence.investigation_id,
+            InvestigationParticipant.user_id == actor.user_id,
+            InvestigationParticipant.status == "active",
+            (InvestigationParticipant.expires_at.is_(None))
+            | (InvestigationParticipant.expires_at > now),
+        )
+    )
+    if participant is None:
+        raise HTTPException(status_code=404, detail="Evidenza non trovata.")
+    principal = Principal(
+        user_id=actor.user_id,
+        installation_id=actor.installation_id,
+        organization_ids=frozenset(item.organization_id for item in actor.memberships),
+        investigation_roles=frozenset({participant.role_code}),
+        active=True,
+        mfa_verified=actor.mfa_verified,
+    )
+    resource = ResourceContext(
+        installation_id=evidence.installation_id,
+        organization_id=evidence.organization_id,
+        resource_type="evidence",
+        resource_id=evidence.id,
+        classification_level=evidence.classification_level,
+        owner_user_id=None,
+        investigation_id=evidence.investigation_id,
+    )
+    result = evaluate(principal, resource, action, now=now)
+    if result.decision == PolicyDecision.INDETERMINATE:
+        raise HTTPException(status_code=503, detail="Decisione autorizzativa non determinabile.")
+    if result.decision != PolicyDecision.ALLOW:
+        raise HTTPException(status_code=403, detail="Operazione non autorizzata.")
+    return evidence
+
+
+def _file_path(storage_key: str) -> Path:
+    root = _storage_root()
+    candidate = (root / storage_key).resolve()
+    if root not in candidate.parents:
+        raise HTTPException(status_code=500, detail="Percorso storage non valido.")
+    return candidate
+
+
+@router.post("/api/v1/investigations/{investigation_id}/evidence", status_code=201)
+async def upload_evidence(
+    investigation_id: str,
+    file: UploadFile = File(...),
+    notes: str = Form(default="", max_length=5000),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    from app.api.v1.investigations import _authorized_investigation
+
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "evidence.upload")
+    original_name = (file.filename or "evidence.bin").replace("\\", "/").split("/")[-1]
+    if not original_name or len(original_name) > 255:
+        raise HTTPException(status_code=400, detail="Nome file non valido.")
+
+    evidence_id = uuid4()
+    acquisition_id = uuid4()
+    file_id = uuid4()
+    now = _now()
+    storage_key = f"{actor.installation_id}/{investigation.id}/{file_id}.bin"
+    final_path = _file_path(storage_key)
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = final_path.with_suffix(".uploading")
+    digest = sha256()
+    size = 0
+
+    try:
+        with temporary_path.open("xb") as destination:
+            while chunk := await file.read(CHUNK_BYTES):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Il file supera il limite di 25 MB.")
+                digest.update(chunk)
+                destination.write(chunk)
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.replace(temporary_path, final_path)
+
+        record = Evidence(
+            id=evidence_id,
+            investigation_id=investigation.id,
+            organization_id=investigation.organization_id,
+            installation_id=actor.installation_id,
+            title=original_name,
+            description=notes,
+            status="acquired",
+            classification_level=investigation.classification_level,
+            version=1,
+        )
+        db.add(record)
+        db.flush()
+        db.add(EvidenceAcquisition(
+            id=acquisition_id,
+            evidence_id=evidence_id,
+            installation_id=actor.installation_id,
+            source_name="manual_upload",
+            method="desktop_or_web_upload",
+            acquired_at=now,
+            status="completed",
+            parameters={},
+        ))
+        db.add(EvidenceFile(
+            id=file_id,
+            evidence_id=evidence_id,
+            acquisition_id=acquisition_id,
+            installation_id=actor.installation_id,
+            original_file_id=None,
+            file_role="original",
+            version=1,
+            storage_key=storage_key,
+            original_filename=original_name,
+            media_type=file.content_type,
+            size_bytes=size,
+            content_hash=digest.hexdigest(),
+            hash_algorithm="sha256",
+            created_at=now,
+        ))
+        _custody_event(db, record, str(actor.user_id), "evidence_acquired", {
+            "source": "manual_upload",
+            "filename": original_name,
+            "size_bytes": size,
+            "hash_algorithm": "sha256",
+            "content_hash": digest.hexdigest(),
+        })
+        db.commit()
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        final_path.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+    return {
+        "id": str(evidence_id),
+        "investigation_id": str(investigation.id),
+        "filename": original_name,
+        "size_bytes": size,
+        "sha256": digest.hexdigest(),
+        "status": "acquired",
+        "classification_level": investigation.classification_level,
+    }
+
+
+@router.get("/api/v1/investigations/{investigation_id}/evidence")
+def list_evidence(
+    investigation_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    from app.api.v1.investigations import _authorized_investigation
+
+    _authorized_investigation(db, actor, investigation_id, "evidence.read")
+    rows = db.scalars(
+        select(Evidence).where(
+            Evidence.investigation_id == investigation_id,
+            Evidence.installation_id == actor.installation_id,
+        ).order_by(Evidence.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": str(item.id),
+            "title": item.title,
+            "description": item.description,
+            "status": item.status,
+            "classification_level": item.classification_level,
+            "version": item.version,
+            "created_at": item.created_at,
+        }
+        for item in rows
+    ]
+
+
+@router.post("/api/v1/evidence/{evidence_id}/verify")
+def verify_evidence(
+    evidence_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.verify")
+    evidence_file = db.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+            EvidenceFile.file_role == "original",
+        )
+    )
+    if evidence_file is None:
+        raise HTTPException(status_code=404, detail="File originale non trovato.")
+    path = _file_path(evidence_file.storage_key)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+
+    digest = sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(CHUNK_BYTES), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    matches = actual == evidence_file.content_hash
+    now = _now()
+    evidence.status = "verified" if matches else "untrusted"
+    evidence.version += 1
+    db.add(EvidenceValidation(
+        id=uuid4(),
+        evidence_id=evidence.id,
+        installation_id=actor.installation_id,
+        validator_reference=str(actor.user_id),
+        method="sha256_recalculation",
+        validation_status="verified" if matches else "untrusted",
+        validated_at=now,
+        notes="Il digest coincide." if matches else "Il digest non coincide.",
+    ))
+    _custody_event(db, evidence, str(actor.user_id), "integrity_verified" if matches else "integrity_mismatch", {
+        "expected_hash": evidence_file.content_hash,
+        "computed_hash": actual,
+        "algorithm": evidence_file.hash_algorithm,
+        "matches": matches,
+    })
+    db.commit()
+    return {
+        "evidence_id": str(evidence.id),
+        "stored_hash": evidence_file.content_hash,
+        "computed_hash": actual,
+        "matches": matches,
+        "status": evidence.status,
+        "note": "La corrispondenza hash verifica l'integrità dei byte, non l'autenticità della fonte.",
+    }
+
+
+@router.get("/api/v1/evidence/{evidence_id}/download")
+def download_evidence(
+    evidence_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.download")
+    evidence_file = db.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+            EvidenceFile.file_role == "original",
+        )
+    )
+    if evidence_file is None:
+        raise HTTPException(status_code=404, detail="File originale non trovato.")
+    path = _file_path(evidence_file.storage_key)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+    return FileResponse(
+        path=path,
+        media_type=evidence_file.media_type or "application/octet-stream",
+        filename=evidence_file.original_filename,
+        headers={"X-Content-SHA256": evidence_file.content_hash},
+    )
