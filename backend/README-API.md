@@ -110,3 +110,12 @@ La CI provisiona il ruolo su PostgreSQL e verifica che due installazioni non pos
 - Il runner dimostrativo non sostituisce un orchestrator distribuito completo, broker durevole, sandbox container o isolamento di rete del worker.
 - Non sono ancora implementate attestazione/signature dei pacchetti modulo, KMS/HSM, storage S3, egress allowlist reale, scheduler multi-regione o recupero lease dei job dopo crash.
 - Prima di moduli che interrogano fonti esterne servono decisioni approvate su fonti, licenze, condizioni d'uso, rate limit, isolamento e threat review.
+
+
+## Search e reporting
+
+- `GET /api/v1/investigations/{id}/search?q=...` — ricerca testuale circoscritta a una singola indagine, con limite di 100 risultati per categoria.
+- `GET /api/v1/investigations/{id}/report` — report JSON strutturato, disponibile agli utenti con `report.generate`.
+- `POST /api/v1/investigations/{id}/report/export` — pacchetto ZIP con `report.json` e `manifest.json`, SHA-256 e classificazione; richiede `report.export`.
+
+Il report contiene metadati di evidenze, hash file originali, entità, relazioni, osservazioni e attività investigativa. In questa versione non incorpora i byte originali, non riduce la classificazione e dichiara i limiti dell'evidenza. PDF/DOCX e pacchetti completi con allegati sono ancora da implementare.
