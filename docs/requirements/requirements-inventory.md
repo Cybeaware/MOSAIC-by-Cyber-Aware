@@ -150,3 +150,10 @@ Aggiunto ciclo di quarantena per worker sospetti:
 - Entrambe le transizioni sono registrate nella catena Security Audit. Un worker revocato non può essere riabilitato tramite questo flusso.
 
 La quarantena non termina sincronicamente i job già in esecuzione: la loro lease viene recuperata dal meccanismo di riconciliazione quando un worker abilitato interroga la coda. Un monitor/daemon autonomo e la riconciliazione pianificata restano mancanti. Test di contratto delle rotte e dell'autenticazione aggiunti; esecuzione CI non ancora confermata.
+
+
+## Monitoraggio heartbeat e recupero job — 03/12/2026
+
+Il ciclo heartbeat ora esegue una riconciliazione limitata alla singola installazione: marca offline i worker online/busy/degraded senza heartbeat entro la soglia alpha di 120 secondi, registra il cambio nella Security Audit Chain e recupera i job assegnati a worker offline/scaduti. I tentativi attivi diventano `timed_out`; i job vengono rimessi in coda con backoff oppure portati in `dead_letter` dopo il limite previsto. La stessa riconciliazione viene eseguita prima dell'assegnazione di nuovi job.
+
+Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dagli heartbeat dei worker validi: non è ancora un processo schedulato indipendente e non opera quando tutti i worker sono spenti. Timeout 120 secondi = configurazione iniziale alpha, non requisito/SLA approvato. CI non ancora confermata.
