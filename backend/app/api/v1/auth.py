@@ -1,9 +1,4 @@
-"""Endpoint autenticazione per MOSAIC API v1.
-
-Registrazione pubblica non abilitata: la prima identità viene creata tramite
-bootstrap amministrativo locale; gli account successivi richiedono un flusso
-di invito/approvazione da implementare prima dell'esposizione pubblica.
-"""
+"""Autenticazione, verifica identità e recupero account per MOSAIC API v1."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -404,6 +399,8 @@ def reset_password(
     ).with_for_update())
     if user is None or credential is None:
         raise HTTPException(status_code=400, detail="Il collegamento non è valido o è scaduto.")
+    if verify_password(payload.new_password, credential.password_hash):
+        raise HTTPException(status_code=422, detail="La nuova password deve essere diversa da quella attuale.")
     credential.password_hash = hash_password(payload.new_password)
     credential.password_changed_at = now
     credential.failed_attempts = 0
@@ -769,6 +766,8 @@ def change_password(
         raise HTTPException(status_code=422, detail="La nuova password deve essere diversa da quella attuale.")
 
     now = _now()
+    if verify_password(payload.new_password, credential.password_hash):
+        raise HTTPException(status_code=422, detail="La nuova password deve essere diversa da quella attuale.")
     credential.password_hash = hash_password(payload.new_password)
     credential.password_changed_at = now
     credential.failed_attempts = 0
@@ -785,6 +784,15 @@ def change_password(
     for session in sessions:
         session.revoked_at = now
         session.revoke_reason = "password_changed"
+    pending_reset_tokens = db.scalars(select(EmailActionToken).where(
+        EmailActionToken.user_id == actor.user_id,
+        EmailActionToken.identity_installation_id == actor.installation_id,
+        EmailActionToken.purpose == "password_reset",
+        EmailActionToken.used_at.is_(None),
+        EmailActionToken.revoked_at.is_(None),
+    ).with_for_update()).all()
+    for reset_token in pending_reset_tokens:
+        reset_token.revoked_at = now
 
     _audit(
         db, actor.installation_id, str(actor.user_id), "auth.password_changed", "success",
