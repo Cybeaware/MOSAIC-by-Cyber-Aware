@@ -9,6 +9,15 @@ from app.models.evidence import (
     EvidenceFile,
     EvidenceValidation,
 )
+from app.models.graph import (
+    Correlation,
+    Entity,
+    EntityAttribute,
+    EntityResolutionEvent,
+    Identifier,
+    Observation,
+    Relationship,
+)
 from app.models.investigations import Investigation, InvestigationParticipant
 from app.models.identity_security import (
     ExternalIdentityLink,
@@ -39,4 +48,11 @@ __all__ = [
     "CustodyEvent",
     "EvidenceAnnotation",
     "EvidenceValidation",
+    "Entity",
+    "Observation",
+    "Identifier",
+    "EntityAttribute",
+    "Relationship",
+    "Correlation",
+    "EntityResolutionEvent",
 ]
