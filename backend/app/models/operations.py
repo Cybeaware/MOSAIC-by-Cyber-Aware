@@ -97,6 +97,7 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
             ondelete="RESTRICT",
             name="fk_jobs_assigned_worker_scope",
         ),
+        UniqueConstraint("id", "installation_id", name="uq_jobs_id_installation"),
         UniqueConstraint("installation_id", "idempotency_key", name="uq_jobs_idempotency"),
         CheckConstraint(
             "status IN ('queued', 'assigned', 'running', 'succeeded', 'failed', 'timed_out', 'cancelled', 'dead_letter')",
