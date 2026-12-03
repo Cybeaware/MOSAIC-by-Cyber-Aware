@@ -99,6 +99,15 @@ def upgrade() -> None:
         schema="investigations",
     )
 
+    op.create_index(
+        "uq_investigation_single_active_owner",
+        "investigation_participants",
+        ["investigation_id"],
+        unique=True,
+        schema="investigations",
+        postgresql_where=sa.text("role_code = 'owner' AND status = 'active'"),
+    )
+
     for table in ("investigations", "investigation_participants"):
         op.execute(f'ALTER TABLE investigations."{table}" ENABLE ROW LEVEL SECURITY')
         op.execute(f'ALTER TABLE investigations."{table}" FORCE ROW LEVEL SECURITY')
@@ -110,6 +119,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index(
+        "uq_investigation_single_active_owner",
+        table_name="investigation_participants",
+        schema="investigations",
+    )
     op.drop_table("investigation_participants", schema="investigations")
     op.drop_index("ix_investigations_organization_created", table_name="investigations", schema="investigations")
     op.drop_table("investigations", schema="investigations")
