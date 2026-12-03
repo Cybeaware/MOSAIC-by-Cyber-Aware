@@ -267,3 +267,12 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La lettura della provenienza genera un evento di audit; la UI Evidence Vault consente di aprire il dettaglio per ogni reperto.
 - Corretto il controllo accessi delle evidenze per riutilizzare la decisione completa dell'indagine: membership diretta, grant team e condivisione cross-organizzazione esplicita. Per gli utenti destinatari cross-org viene applicata la clearance dell'organizzazione destinataria anche ai reperti.
 - Storage: filesystem resta il provider di sviluppo; adapter S3-compatible usa versioning obbligatorio per ambienti diversi da development/test e SSE AES256 o SSE-KMS. Object Lock/WORM, retention effettiva, backup e KMS lifecycle non sono dichiarati configurati o verificati.
+
+
+### Annotazioni forensi e pacchetto export — 03/12/2026
+- Implementati endpoint autenticati per consultare e aggiungere annotazioni ai reperti: `GET/POST /api/v1/evidence/{evidence_id}/annotations`.
+- Tipi distinti e validati: `fact`, `interpretation`, `opinion`. Contenuto obbligatorio, non vuoto dopo trim e massimo 12.000 caratteri.
+- Le annotazioni sono append-only a livello database con trigger che rifiuta UPDATE/DELETE. Una correzione deve essere una nuova annotazione, non una modifica retroattiva. Ogni aggiunta genera un evento hash-linked nella catena di custodia e un evento di audit.
+- I report JSON e i pacchetti ZIP includono annotazioni, validazioni, eventi di custodia e stato di verifica della catena per ogni reperto.
+- Il pacchetto ZIP ora contiene `report.json`, `evidence-manifest.json` e `manifest.json`; quest'ultimo registra dimensioni e SHA-256 dei primi due file. Il manifest delle evidenze conserva classificazione, hash del file originale, conteggio annotazioni/eventi e stato di integrità.
+- I byte dei file originali non vengono ancora inclusi nell'archivio: il pacchetto attesta metadati e impronte, non costituisce una copia forense completa dei file.
