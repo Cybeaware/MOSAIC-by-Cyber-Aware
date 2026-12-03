@@ -57,9 +57,9 @@ def _staging_path(file_id: UUID) -> Path:
     return root / f"{file_id}.uploading"
 
 
-def _storage_or_503():
+def _storage_or_503(backend_name: str | None = None):
     try:
-        return get_evidence_storage()
+        return get_evidence_storage(backend_name)
     except RuntimeError as exc:
         logger.error("Storage evidenze non disponibile: %s", exc)
         raise HTTPException(
@@ -266,6 +266,7 @@ async def upload_evidence(
             file_role="original",
             version=1,
             storage_key=storage_key,
+            storage_backend=storage.backend_name,
             storage_version_id=stored_object.version_id,
             original_filename=original_name,
             media_type=file.content_type,
