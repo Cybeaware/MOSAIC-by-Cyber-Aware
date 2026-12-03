@@ -249,3 +249,27 @@ def test_s3_storage_rejects_null_version_id_and_attempts_cleanup(tmp_path):
         )
     assert source.exists() is True
     assert not any(call[0] == "delete_object" for call in client.calls)
+
+
+def test_empty_compose_aws_credentials_are_removed_for_workload_identity(monkeypatch):
+    from app.storage.evidence import _normalize_aws_environment_credentials
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "")
+    monkeypatch.setenv("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/mosaic-evidence")
+    _normalize_aws_environment_credentials()
+
+    assert "AWS_ACCESS_KEY_ID" not in __import__("os").environ
+    assert "AWS_SECRET_ACCESS_KEY" not in __import__("os").environ
+    assert "AWS_SESSION_TOKEN" not in __import__("os").environ
+    assert __import__("os").environ["AWS_ROLE_ARN"].endswith("mosaic-evidence")
+
+
+def test_partial_static_aws_credentials_fail_closed(monkeypatch):
+    from app.storage.evidence import _normalize_aws_environment_credentials
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "access")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "")
+    with pytest.raises(RuntimeError, match="configurati insieme"):
+        _normalize_aws_environment_credentials()
