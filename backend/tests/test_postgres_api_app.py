@@ -102,3 +102,53 @@ def test_email_delivery_rejects_non_https_public_url_outside_localhost(monkeypat
     monkeypatch.setenv("MOSAIC_PUBLIC_APP_URL", "http://mosaic.example.test")
     with pytest.raises(EmailDeliveryError):
         validate_email_delivery_configuration()
+
+
+def test_account_email_uses_fragment_for_secret_token(monkeypatch):
+    from app.security.email_delivery import send_account_action_email
+
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            assert host == "smtp.example.test"
+            assert port == 587
+            assert timeout == 10
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def ehlo(self):
+            return None
+
+        def starttls(self, context):
+            assert context is not None
+
+        def login(self, username, password):
+            assert username == "mosaic"
+            assert password == "smtp-test-secret"
+
+        def send_message(self, message):
+            sent.append(message)
+
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_PORT", "587")
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_USERNAME", "mosaic")
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_PASSWORD", "smtp-test-secret")
+    monkeypatch.setenv("MOSAIC_EMAIL_FROM", "noreply@example.test")
+    monkeypatch.setenv("MOSAIC_PUBLIC_APP_URL", "https://mosaic.example.test")
+    monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
+
+    send_account_action_email(
+        recipient="analyst@mosaic-platform.com",
+        display_name="Analyst",
+        token="one-time-token",
+        installation_id="00000000-0000-0000-0000-000000000001",
+        purpose="email_verification",
+    )
+    body = sent[0].get_content()
+    assert "https://mosaic.example.test/#mosaic_action=verify_email" in body
+    assert "token=one-time-token" in body
