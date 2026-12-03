@@ -29,3 +29,9 @@ def test_membership_contains_installation_scoped_foreign_keys():
     }
     assert ("organization_id", "installation_id") in fk_columns
     assert ("user_id", "identity_installation_id") in fk_columns
+
+
+def test_membership_rejects_cross_installation_scope():
+    table = Base.metadata.tables["organizations.memberships"]
+    checks = {str(constraint.sqltext) for constraint in table.constraints if hasattr(constraint, "sqltext")}
+    assert "installation_id = identity_installation_id" in checks
