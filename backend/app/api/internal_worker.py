@@ -9,7 +9,8 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jsonschema import Draft202012Validator, ValidationError as JsonSchemaValidationError
+from jsonschema import ValidationError as JsonSchemaValidationError
+from app.modules.schema_validation import validate_payload
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -305,7 +306,7 @@ def complete_job(
     if len(serialized.encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise HTTPException(status_code=413, detail="Output oltre 256 KB.")
     try:
-        Draft202012Validator(version.manifest["output_schema"]).validate(payload.output)
+        validate_payload(version.manifest["output_schema"], payload.output)
     except JsonSchemaValidationError as exc:
         raise HTTPException(status_code=422, detail=f"Output non conforme allo schema: {exc.message}") from exc
     except (KeyError, TypeError) as exc:
