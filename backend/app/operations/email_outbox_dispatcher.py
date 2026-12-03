@@ -1,4 +1,4 @@
-"""Dispatcher durevole delle email di invito organizzativo.
+"""Dispatcher durevole delle email di account e degli inviti organizzativi.
 
 Esecuzione singola:
     python -m app.operations.email_outbox_dispatcher --installation-id <UUID>
