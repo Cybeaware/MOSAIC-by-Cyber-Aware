@@ -343,6 +343,11 @@ export default function PostgresApp() {
     try { await api<void>('/api/v1/auth/logout', { method: 'POST' }) } catch { /* revoca server-side può già essere avvenuta */ }
     setToken('')
     setUser(null)
+    setWorkerToken('')
+    setInvitationToken('')
+    setOrganizationInviteToken('')
+    setAcceptInvitationToken('')
+    setAcceptOrganizationInviteToken('')
     setOrganizations([])
     setInvestigations([])
     setEvidence([])
