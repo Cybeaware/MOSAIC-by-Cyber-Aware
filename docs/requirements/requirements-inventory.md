@@ -183,3 +183,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il range 0–100 è una scelta implementativa proposta, non un valore normativo approvato dalla specifica. Le scadenze non costituiscono SLA né garantiscono completamento entro il termine.
 - Durante questa modifica è stata corretta una sintassi incompleta nelle CheckConstraint dei modelli Outbox/Inbox, allineandole ai vincoli già previsti dalla migrazione 0015.
 - Test unitari aggiunti per default, range e timestamp timezone-aware; esecuzione CI e migrazione PostgreSQL ancora da verificare.
+
+
+### Scadenze effettive della coda (2026-12-03)
+- La selezione dei job eleggibili ora applica realmente l'ordinamento: priorità decrescente, scadenza crescente con valori null in coda, creazione crescente e ID come spareggio deterministico. L'ordinamento non è applicato al solo recupero dei lease.
+- Prima del claim, il worker chiude i job ancora `queued` con `deadline_at <= now`, impostando `timed_out`, `completed_at` e cancellando `next_attempt_at`. Viene registrato un evento audit `worker.job.deadline_expired` con attore tecnico.
+- La stessa riconciliazione viene eseguita durante heartbeat e richiesta di claim. Il monitor processa fino a 500 job scaduti per invocazione; la coda residua viene elaborata alle invocazioni successive.
+- La scadenza viene applicata soltanto ai job ancora in coda. I job già assegnati o in esecuzione non vengono interrotti automaticamente da questa logica; i timeout runtime restano un controllo separato.
+- Test unitari aggiunti per transizione terminale e audit. Esecuzione CI e integrazione PostgreSQL non ancora verificate.
