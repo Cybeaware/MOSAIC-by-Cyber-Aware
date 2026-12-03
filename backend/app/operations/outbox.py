@@ -137,6 +137,7 @@ def claim_outbox_batch(
     dispatcher_id: str,
     batch_size: int = 50,
     now: datetime | None = None,
+    event_types: set[str] | None = None,
 ) -> list[OutboxEvent]:
     """Acquisisce eventi pronti o lease scadute con FOR UPDATE SKIP LOCKED."""
     if not dispatcher_id or len(dispatcher_id) > 120:
@@ -149,6 +150,7 @@ def claim_outbox_batch(
         select(OutboxEvent)
         .where(
             OutboxEvent.installation_id == installation_id,
+            *([OutboxEvent.event_type.in_(event_types)] if event_types is not None else []),
             or_(
                 (
                     (OutboxEvent.status == "pending")
