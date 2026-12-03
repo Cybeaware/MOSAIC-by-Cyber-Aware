@@ -101,6 +101,7 @@ export default function PostgresApp() {
   const [invitationRole, setInvitationRole] = useState('viewer')
   const [invitationExpiry, setInvitationExpiry] = useState(() => new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16))
   const [invitationToken, setInvitationToken] = useState('')
+  const [acceptInvitationToken, setAcceptInvitationToken] = useState('')
   const [searchText, setSearchText] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null)
   const [view, setView] = useState('Overview')
@@ -696,10 +697,11 @@ export default function PostgresApp() {
           {[
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
-            ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch]
+            ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
+            ['Collaboration', Users]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers() }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId) }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -881,6 +883,73 @@ export default function PostgresApp() {
               <div className="pg-panel-head"><div><h2>Formato del report</h2><p>Il pacchetto contiene report.json e manifest.json.</p></div><ShieldCheck size={18}/></div>
               <p className="pg-disclaimer">L'export mantiene la classificazione dell'indagine, include hash e provenienza disponibile e non declassifica i dati. In questa versione non incorpora i byte originali dei file. La disponibilità dipende dai permessi report.export.</p>
             </section>
+          </>}
+          {view === 'Collaboration' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">ACCESS GOVERNANCE / COLLABORATION</div><h1>Collaboration<span>.</span></h1><p>Partecipanti espliciti, inviti monouso, scadenze e trasferimento ownership.</p></div><div className="pg-counter"><Users size={18}/><b>{participants.length}</b><small>partecipanti</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Indagine
+                <select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)}>
+                  <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>
+              <button className="pg-secondary" onClick={() => void loadCollaboration(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button>
+            </div>
+            <div className="pg-graph-grid">
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Accetta un invito</h2><p>Incolla il token monouso ricevuto dall’Owner/Admin.</p></div><KeyRound size={18}/></div>
+                <form className="pg-stack-form" onSubmit={async event => {
+                  event.preventDefault()
+                  try {
+                    const result = await api<{ status: string; investigation_id: string }>('/api/v1/invitations/accept', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token: acceptInvitationToken })
+                    })
+                    setAcceptInvitationToken('')
+                    await loadWorkspace()
+                    setSelectedInvestigationId(result.investigation_id)
+                    setNotice('Invito accettato. Ora sei partecipante dell’indagine.')
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'Accettazione invito non riuscita.')
+                  }
+                }}>
+                  <label>Token invito<textarea rows={3} value={acceptInvitationToken} onChange={event => setAcceptInvitationToken(event.target.value)} placeholder="Incolla qui il token ricevuto…" required/></label>
+                  <button className="pg-primary compact" type="submit" disabled={!acceptInvitationToken.trim()}><CheckCircle2 size={15}/> Accetta invito</button>
+                </form>
+              </section>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Invita un partecipante</h2><p>Disponibile a Owner/Admin con MFA. Il destinatario deve già appartenere all’organizzazione.</p></div><Users size={18}/></div>
+                {['owner','admin'].includes(selectedInvestigation?.role || '') ? <form className="pg-stack-form" onSubmit={createInvitation}>
+                  <label>Email verificata dell’utente<input type="email" value={invitationEmail} onChange={event => setInvitationEmail(event.target.value)} placeholder="analista@azienda.it" required/></label>
+                  <label>Ruolo nell’indagine<select value={invitationRole} onChange={event => setInvitationRole(event.target.value)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin" disabled={selectedInvestigation?.role !== 'owner'}>Admin (solo Owner)</option></select></label>
+                  <label>Scadenza invito e accesso<input type="datetime-local" value={invitationExpiry} onChange={event => setInvitationExpiry(event.target.value)} required/></label>
+                  <button className="pg-primary compact" type="submit"><Plus size={15}/> Genera invito</button>
+                </form> : <div className="pg-empty"><ShieldCheck size={23}/><b>Permessi insufficienti</b><p>La gestione inviti richiede ruolo Owner/Admin e MFA.</p></div>}
+                {invitationToken && <div className="pg-worker-secret"><b>Token generato · mostrato una sola volta</b><textarea rows={3} readOnly value={invitationToken}/><button className="pg-secondary" onClick={() => void copyInvitationToken()}><Copy size={14}/> Copia token</button><button className="pg-secondary" onClick={() => setInvitationToken('')}>Nascondi token</button></div>}
+              </section>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Partecipanti</h2><p>Le autorizzazioni vengono applicate lato server a ogni richiesta.</p></div><span className="pg-status">{participants.length} record</span></div>
+              {participants.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessun partecipante</b><p>Seleziona un’indagine per visualizzare il suo perimetro di collaborazione.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th>AZIONI</th></tr></thead><tbody>
+                  {participants.map(item => <tr key={item.user_id}><td><b>{item.display_name}</b><small>{item.user_id}</small></td><td>{item.role_code}</td><td><span className="pg-status">{item.status}</span></td><td>{item.expires_at ? formatDate(item.expires_at) : 'Nessuna'}</td><td><div className="pg-collab-actions">
+                    {['owner','admin'].includes(selectedInvestigation?.role || '') && item.role_code !== 'owner' && item.status === 'active' && <>
+                      <button className="pg-secondary" onClick={() => void changeParticipantStatus(item.user_id,'suspended')}>Sospendi</button>
+                      <button className="pg-secondary" onClick={() => void changeParticipantStatus(item.user_id,'revoked')}>Revoca</button>
+                    </>}
+                    {['owner','admin'].includes(selectedInvestigation?.role || '') && item.status === 'suspended' && <button className="pg-secondary" onClick={() => void changeParticipantStatus(item.user_id,'active')}>Riattiva</button>}
+                    {selectedInvestigation?.role === 'owner' && item.role_code !== 'owner' && item.status === 'active' && <button className="pg-secondary" onClick={() => void transferOwnership(item.user_id)}>Trasferisci proprietà</button>}
+                  </div></td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Inviti emessi</h2><p>I token non vengono conservati in chiaro e non possono essere recuperati dopo la creazione.</p></div><span className="pg-status">{invitations.length} record</span></div>
+              {invitations.length === 0 ? <div className="pg-empty"><KeyRound size={24}/><b>Nessun invito consultabile</b><p>Solo Owner/Admin possono vedere gli inviti emessi.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th>AZIONE</th></tr></thead><tbody>
+                  {invitations.map(item => <tr key={item.id}><td><b>{item.invited_user_id.slice(0,12)}</b><small>{item.id}</small></td><td>{item.role_code}</td><td><span className="pg-status">{item.status}</span></td><td>{formatDate(item.expires_at)}</td><td>{item.status === 'pending' ? <button className="pg-secondary" onClick={() => void revokeInvitation(item.id)}>Revoca invito</button> : '—'}</td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <p className="pg-disclaimer">La proprietà può essere trasferita soltanto dall’Owner a un partecipante attivo. Gli Admin possono gestire i partecipanti ma non trasferire o cancellare definitivamente l’indagine. La creazione dell’invito non invia automaticamente un’email: il token deve essere consegnato tramite un canale sicuro.</p>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
         </div>
