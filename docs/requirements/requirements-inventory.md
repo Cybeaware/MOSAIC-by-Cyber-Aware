@@ -235,3 +235,10 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Sospensione/revoca di una membership organizzativa sospende/revoca anche le membership di team attive; la directory team filtra inoltre i membri la cui membership organizzativa è scaduta o non attiva.
 - La UI Organization Security comprende anche la modifica delle quote operative. CORS abilita il metodo HTTP PUT necessario per l'endpoint di amministrazione quote.
 - Il modello Outbox/Inbox/Dead Letter è stato ricostruito in forma coerente con le migrazioni 0014–0015 dopo che CI aveva individuato una duplicazione/sintassi corrotta nel file SQLAlchemy. La migrazione completa ha poi superato il run 47195827033; i test Outbox/Inbox erano inclusi nei 175 passati.
+
+
+### Esito CI completo — commit backend 4db29c9 / frontend 76702db (03/12/2026)
+- Backend workflow run `47196487538`: **success**. Migrazioni Alembic fino a `0019_organization_invitations`; **176 passed, 2 skipped**; provisioning ruolo runtime; verifica RLS con ruolo runtime; provisioning e verifica ruolo reconciler read-only; validazione Docker Compose; build immagine Docker backend. Tutti gli step richiesti dal workflow sono conclusi con successo.
+- Frontend workflow run `47196669142`: **success**. Installazione dipendenze, build React e build immagine Docker frontend concluse con successo sul branch corrente.
+- Il fallimento precedente del test worker è stato risolto aggiungendo il primo heartbeat esplicito al test d'integrazione prima del claim. Il nuovo test rispetta la policy: worker registrato non equivale a worker online/schedulabile.
+- Questi risultati verificano l'ambiente CI sintetico e le migrazioni fino alla 0019; non sono una certificazione di sicurezza, un test V-01…V-10 completo o una dichiarazione di produzione pronta.
