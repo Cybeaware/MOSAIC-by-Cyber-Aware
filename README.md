@@ -11,17 +11,17 @@ MOSAIC è una piattaforma modulare per organizzare indagini, acquisizioni autori
 
 | Area | Stato corrente |
 |---|---|
-| PostgreSQL | 12 schemi, migrazioni Alembic fino a `0015`, RLS FORCE e test cross-tenant |
+| PostgreSQL | 12 schemi, migrazioni Alembic fino a `0023`, RLS FORCE e test cross-tenant |
 | Identità | Login email/password Argon2id, sessioni hashate/revocabili, MFA TOTP e bootstrap Owner |
 | Autorizzazioni | RBAC + ABAC lato server, clearance per membership e controlli di classificazione |
-| Indagini e collaborazione | Creazione/gestione indagini, inviti monouso per account esistenti, partecipanti e trasferimento Owner |
-| Evidenze | Upload, SHA-256, verifica, download streaming, acquisizione e custody; record `evidence_files` immutabili con provider e VersionId registrati |
+| Indagini e collaborazione | Indagini, inviti monouso, team/unità, membership, grant team e condivisione esplicita cross-organizzazione nella stessa installazione |
+| Evidenze | Upload, SHA-256, verifica, download streaming, provenienza, custody append-only e annotazioni immutabili; riconciliazione storage read-only con digest e dimensione |
 | Knowledge graph | Entità, identificatori, attributi, osservazioni e relazioni con verifica |
-| Moduli e worker | Manifest versionati, job idempotenti, worker machine-token e fixture locale senza rete; Outbox/Inbox transazionali con idempotenza, lease, retry/backoff, Dead Letter e deduplicazione payload; dispatcher broker esterno non ancora implementato |
-| Ricerca e report | Ricerca per indagine, report JSON e pacchetto ZIP con manifest e hash |
+| Moduli e worker | Manifest versionati, job idempotenti, priorità/deadline, quote, worker machine-token, retry/backoff, Outbox/Inbox e DLQ; broker esterno e dispatcher sempre attivo ancora mancanti |
+| Ricerca e report | Ricerca per indagine, report JSON/ZIP e export PDF/DOCX alpha con hash e classificazione |
 | Audit | Catene hash per security/activity/custody, verificatore e checkpoint Merkle firmati Ed25519 |
 | Interfaccia | React workspace PostgreSQL con aree indagini, evidenze, graph, job, report, collaborazione, classificazione e audit |
-| Storage/DR/integrazioni | Filesystem locale oppure S3-compatible con versioning e SSE; Object Lock/WORM, KMS/HSM, TSA esterna, retention e DR restano da realizzare |
+| Storage/DR/integrazioni | Filesystem/S3 versionato, SSE, riconciliazione digest; retention/legal hold/deletion registry e manifest integrità backup manuale; purge fisico, backup automatici, restore/DR, Object Lock/WORM e KMS/HSM restano da realizzare |
 
 Le decisioni **APPROVATO**, **PROPOSTA**, **APERTO** e **DA VERIFICARE** conservano il significato definito nella specifica tecnica: una proposta non diventa automaticamente un requisito approvato.
 
@@ -163,6 +163,7 @@ Questo comando avvia il prototipo SQLite e non rappresenta lo stack PostgreSQL t
 - [Roadmap F0–F7](docs/roadmap/milestones.md)
 - [API PostgreSQL e modalità operative](backend/README-API.md)
 - [Fondazione PostgreSQL](backend/README-POSTGRES.md)
+- [Runbook backup PostgreSQL e restore controllato](docs/operations/backup-restore.md)
 
 ## Stato CI e repository
 
@@ -170,7 +171,7 @@ Le modifiche PostgreSQL e frontend sono organizzate in pull request draft concat
 
 ## Limiti prima della produzione
 
-Restano da realizzare o verificare, tra l'altro: Object Lock/WORM sul provider S3, KMS/HSM e rotazione chiavi, ancoraggio TSA/RFC3161 esterno, broker durevole e orchestrazione distribuita robusta, client Windows, export PDF/DOCX completi, integrazioni OIDC/SAML/SCIM, AI controllata, retention/deletion lifecycle, backup/restore/DR e tutte le prove V-01…V-10 previste dalla specifica.
+Restano da realizzare o verificare, tra l'altro: Object Lock/WORM sul provider S3, KMS/HSM e rotazione chiavi, ancoraggio TSA/RFC3161 esterno, broker durevole e orchestrazione distribuita robusta, client Windows, export PDF/DOCX completi e multilingua, integrazioni OIDC/SAML/SCIM, AI controllata, purge fisico retention/deletion, backup automatici, restore end-to-end/DR e tutte le prove V-01…V-10 previste dalla specifica. È disponibile un runbook manuale per dump PostgreSQL, manifest SHA-256 e restore isolato, ma non è un servizio di backup automatizzato né una prova di ripristino.
 
 Nessuna raccolta OSINT su fonti esterne deve essere attivata senza fonti e metodi autorizzati, licenze/condizioni d'uso verificate e relative policy approvate.
 
