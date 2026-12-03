@@ -16,7 +16,7 @@ CREATE ROLE mosaic_runtime
   NOBYPASSRLS;
 
 GRANT CONNECT ON DATABASE mosaic TO mosaic_runtime;
-GRANT USAGE ON SCHEMA identity, organizations, security, investigations, evidence TO mosaic_runtime;
+GRANT USAGE ON SCHEMA identity, organizations, security, investigations, evidence, graph TO mosaic_runtime;
 GRANT SELECT ON organizations.installations TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA identity TO mosaic_runtime;
 REVOKE UPDATE, DELETE ON identity.user_recovery_events FROM mosaic_runtime;
@@ -25,6 +25,8 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA security TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA investigations TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA evidence TO mosaic_runtime;
 REVOKE UPDATE, DELETE ON evidence.custody_events FROM mosaic_runtime;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA graph TO mosaic_runtime;
+REVOKE UPDATE, DELETE ON graph.entity_resolution_events FROM mosaic_runtime;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA identity
   GRANT SELECT, INSERT, UPDATE ON TABLES TO mosaic_runtime;
@@ -35,6 +37,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA security
 ALTER DEFAULT PRIVILEGES IN SCHEMA investigations
   GRANT SELECT, INSERT, UPDATE ON TABLES TO mosaic_runtime;
 ALTER DEFAULT PRIVILEGES IN SCHEMA evidence
+  GRANT SELECT, INSERT, UPDATE ON TABLES TO mosaic_runtime;
+ALTER DEFAULT PRIVILEGES IN SCHEMA graph
   GRANT SELECT, INSERT, UPDATE ON TABLES TO mosaic_runtime;
 
 ALTER ROLE mosaic_runtime SET row_security = on;
