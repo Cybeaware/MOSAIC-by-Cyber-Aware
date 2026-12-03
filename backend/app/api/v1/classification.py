@@ -21,6 +21,7 @@ from app.models import (
 from app.security.classification import (
     DeclassificationRequest as PolicyDeclassificationRequest,
     level_name,
+    most_restrictive,
     parse_level,
     validate_declassification,
 )
@@ -90,10 +91,9 @@ def _effective_level(db: Session, resource_type: str, resource) -> str:
         parent = db.get(Investigation, resource.investigation_id)
         if parent is None:
             raise HTTPException(status_code=404, detail="Indagine non trovata.")
-        return level_name(parse_level(max(
-            (resource.classification_level, parent.classification_level),
-            key=lambda value: parse_level(value),
-        )))
+        return level_name(
+            most_restrictive(resource.classification_level, parent.classification_level)
+        )
     return resource.classification_level
 
 
@@ -214,34 +214,39 @@ def raise_classification(
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    action = "classification.raise"
-    investigation, _ = _authorized_investigation(db, actor, investigation_id, action)
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "classification.raise")
+    # Serializza tutte le modifiche della classificazione nella stessa indagine.
+    investigation = db.scalar(
+        select(Investigation).where(
+            Investigation.id == investigation.id,
+            Investigation.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
     resource = _resolve_resource(
         db, actor, investigation, payload.resource_type, payload.resource_id
     )
-    current_level = parse_level(resource.classification_level)
+    current_effective = parse_level(
+        _effective_level(db, payload.resource_type, resource)
+    )
     target_level = parse_level(payload.new_level)
-    if target_level <= current_level:
+    if target_level <= current_effective:
         raise HTTPException(
             status_code=422,
-            detail="Questo endpoint consente solo di mantenere o aumentare la protezione; per ridurre il livello serve approvazione separata.",
+            detail="Questo endpoint consente solo di aumentare la protezione effettiva; per ridurre il livello serve approvazione separata.",
         )
+
     target_name = level_name(target_level)
+    previous_resource_level = resource.classification_level
     record = _record_for_resource(
         db,
         actor.installation_id,
         payload.resource_type,
         payload.resource_id,
-        resource.classification_level,
+        previous_resource_level,
         actor_id=actor.user_id,
         rationale=payload.reason,
     )
-    previous = resource.classification_level
     resource.classification_level = target_name
-    if payload.resource_type == "investigation":
-        # Gli oggetti figli non vengono declassificati; la policy di ereditarietà
-        # verrà applicata quando vengono creati nuovi derivati/copie.
-        pass
     record.classification_level = target_name
     record.policy_version = POLICY_VERSION
     record.revision += 1
@@ -252,17 +257,50 @@ def raise_classification(
         installation_id=actor.installation_id,
         resource_type=payload.resource_type,
         resource_id=payload.resource_id,
-        previous_level=previous,
+        previous_level=previous_resource_level,
         new_level=target_name,
         event_type="increased",
         source="human",
         actor_id=actor.user_id,
         reason=payload.reason,
     )
+
+    # Un reperto più riservato dell'indagine innalza anche il contenitore:
+    # graph, osservazioni e futuri derivati ereditano così il livello superiore.
+    if payload.resource_type == "evidence" and target_level > parse_level(investigation.classification_level):
+        previous_parent_level = investigation.classification_level
+        investigation.classification_level = target_name
+        parent_record = _record_for_resource(
+            db,
+            actor.installation_id,
+            "investigation",
+            investigation.id,
+            previous_parent_level,
+            actor_id=actor.user_id,
+            rationale="Innalzamento ereditato da un reperto più riservato.",
+        )
+        parent_record.classification_level = target_name
+        parent_record.policy_version = POLICY_VERSION
+        parent_record.revision += 1
+        parent_record.rationale = "Innalzamento ereditato da un reperto più riservato."
+        parent_record.assigned_by = str(actor.user_id)
+        _classification_event(
+            db,
+            installation_id=actor.installation_id,
+            resource_type="investigation",
+            resource_id=investigation.id,
+            previous_level=previous_parent_level,
+            new_level=target_name,
+            event_type="increased",
+            source="system",
+            actor_id=actor.user_id,
+            reason="Innalzamento ereditato da un reperto più riservato.",
+        )
+
     _activity(db, investigation, str(actor.user_id), "classification.increased", {
         "resource_type": payload.resource_type,
         "resource_id": str(payload.resource_id),
-        "previous_level": previous,
+        "previous_effective_level": level_name(current_effective),
         "new_level": target_name,
     })
     db.commit()
@@ -280,21 +318,47 @@ def request_declassification(
     investigation, _ = _authorized_investigation(
         db, actor, investigation_id, "classification.request_declassification"
     )
+    investigation = db.scalar(
+        select(Investigation).where(
+            Investigation.id == investigation.id,
+            Investigation.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
     resource = _resolve_resource(
         db, actor, investigation, payload.resource_type, payload.resource_id
     )
-    current = parse_level(resource.classification_level)
+    current = parse_level(_effective_level(db, payload.resource_type, resource))
     target = parse_level(payload.requested_level)
     if target >= current:
         raise HTTPException(status_code=422, detail="La richiesta deve ridurre il livello di classificazione.")
 
-    now = _now()
+    if payload.resource_type == "evidence":
+        parent_level = parse_level(investigation.classification_level)
+        if target < parent_level:
+            raise HTTPException(
+                status_code=422,
+                detail="Un reperto non può essere declassificato al di sotto della classificazione dell'indagine che lo contiene.",
+            )
+    else:
+        child_levels = db.scalars(
+            select(Evidence.classification_level).where(
+                Evidence.investigation_id == investigation.id,
+                Evidence.installation_id == actor.installation_id,
+            )
+        ).all()
+        highest_child = most_restrictive(*child_levels)
+        if highest_child > target:
+            raise HTTPException(
+                status_code=409,
+                detail="Prima di declassificare l'indagine occorre rivalutare separatamente i reperti con classificazione superiore.",
+            )
+
     record = _record_for_resource(
         db,
         actor.installation_id,
         payload.resource_type,
         payload.resource_id,
-        resource.classification_level,
+        level_name(current),
         actor_id=actor.user_id,
         rationale="Classificazione registrata prima della richiesta di declassificazione.",
     )
