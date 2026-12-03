@@ -8,21 +8,12 @@
 -- La password deve provenire da secret manager/ambiente, non dal repository.
 \set ON_ERROR_STOP on
 
-DO $
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mosaic_runtime') THEN
-    CREATE ROLE mosaic_runtime
-      LOGIN
-      NOSUPERUSER
-      NOCREATEDB
-      NOCREATEROLE
-      NOINHERIT
-      NOREPLICATION
-      NOBYPASSRLS;
-  END IF;
-END
-$;
-
+SELECT
+  'CREATE ROLE mosaic_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS'
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_roles WHERE rolname = 'mosaic_runtime'
+);
+\gexec
 ALTER ROLE mosaic_runtime
   WITH LOGIN
   PASSWORD :'mosaic_runtime_password'
