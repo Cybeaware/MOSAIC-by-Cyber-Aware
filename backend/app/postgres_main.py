@@ -19,6 +19,7 @@ from app.api.v1.reports import router as reports_router
 from app.api.v1.search import router as search_router
 from app.api.v1.collaboration import router as collaboration_router
 from app.api.v1.classification import router as classification_router
+from app.api.v1.audit import router as audit_router
 
 
 app = FastAPI(
@@ -53,6 +54,7 @@ app.include_router(reports_router)
 app.include_router(search_router)
 app.include_router(collaboration_router)
 app.include_router(classification_router)
+app.include_router(audit_router)
 
 
 @app.get("/api/health")
