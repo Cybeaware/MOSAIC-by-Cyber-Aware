@@ -462,6 +462,8 @@ def verify_evidence(
         "computed_hash": actual,
         "algorithm": evidence_file.hash_algorithm,
         "matches": matches,
+        "storage_backend": evidence_file.storage_backend,
+        "storage_version_id": evidence_file.storage_version_id,
     })
     db.commit()
     return {
@@ -491,7 +493,12 @@ def download_evidence(
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
     storage = _storage_or_503(evidence_file.storage_backend)
-    if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
+    try:
+        object_exists = storage.exists(evidence_file.storage_key, evidence_file.storage_version_id)
+    except Exception as exc:
+        logger.exception("Controllo esistenza storage fallito durante download evidenza %s", evidence.id)
+        raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
+    if not object_exists:
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
     append_resource_access_event(
         db,
@@ -506,6 +513,8 @@ def download_evidence(
             "size_bytes": evidence_file.size_bytes,
             "hash_algorithm": evidence_file.hash_algorithm,
             "content_hash": evidence_file.content_hash,
+            "storage_backend": evidence_file.storage_backend,
+            "storage_version_id": evidence_file.storage_version_id,
         },
     )
     from app.api.v1.investigations import _authorized_investigation, _activity
