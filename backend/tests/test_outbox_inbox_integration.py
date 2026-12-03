@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.db.session import SessionLocal
-from app.models import Installation
+from app.models import DeadLetterEvent, Installation, OutboxEvent
 from app.operations.outbox import (
     claim_outbox_batch,
     enqueue_event,
@@ -112,3 +112,46 @@ def test_outbox_lifecycle_and_inbox_deduplication():
             processed_at=now,
         )
         db.commit()
+
+        # La soglia di retry crea una copia nella DLQ e conserva il record Outbox.
+        dead_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.dead-letter",
+            aggregate_type="test",
+            aggregate_id=uuid4(),
+            payload={"synthetic": True, "dead_letter": True},
+            event_key=f"dead-letter-{uuid4()}",
+            available_at=now,
+        )
+        db.commit()
+        final_status = None
+        for attempt in range(12):
+            dispatch_time = now + timedelta(days=attempt + 1)
+            leased = claim_outbox_batch(
+                db,
+                installation_id=installation_id,
+                dispatcher_id="dead-letter-test",
+                batch_size=10,
+                now=dispatch_time,
+            )
+            selected = next((item for item in leased if item.id == dead_event.id), None)
+            assert selected is not None
+            final_status = retry_outbox_event(
+                db,
+                installation_id=installation_id,
+                event_id=dead_event.id,
+                lease_token=selected.lease_token,
+                error_code="synthetic_broker_failure",
+                now=dispatch_time,
+            )
+            db.commit()
+        assert final_status == "dead_letter"
+        stored_dead_letter = db.scalar(
+            select(DeadLetterEvent).where(
+                DeadLetterEvent.installation_id == installation_id,
+                DeadLetterEvent.outbox_event_id == dead_event.id,
+            )
+        )
+        assert stored_dead_letter is not None
+        assert stored_dead_letter.attempt_count == 12
