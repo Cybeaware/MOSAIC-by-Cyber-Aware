@@ -114,11 +114,11 @@ def _email_outbox_keyring() -> tuple[str, dict[str, bytes]]:
         raise EmailDeliveryError("Keyring cifratura Outbox email non valido.") from exc
 
 
-def encrypt_email_outbox_token(*, token: str, installation_id: str, invitation_id: str) -> dict[str, str]:
+def encrypt_email_outbox_token(*, token: str, installation_id: str, invitation_id: str, purpose: str = "organization-invitation") -> dict[str, str]:
     """Cifra il bearer token prima di inserirlo nel payload persistente Outbox."""
     active_id, keys = _email_outbox_keyring()
     nonce = os.urandom(12)
-    aad = f"{installation_id}:{invitation_id}:organization-invitation:v1".encode("utf-8")
+    aad = f"{installation_id}:{invitation_id}:{purpose}:v1".encode("utf-8")
     ciphertext = AESGCM(keys[active_id]).encrypt(nonce, token.encode("utf-8"), aad)
     return {
         "key_id": active_id,
@@ -128,7 +128,7 @@ def encrypt_email_outbox_token(*, token: str, installation_id: str, invitation_i
 
 
 def decrypt_email_outbox_token(
-    *, envelope: dict[str, str], installation_id: str, invitation_id: str
+    *, envelope: dict[str, str], installation_id: str, invitation_id: str, purpose: str = "organization-invitation"
 ) -> str:
     """Decifra solo nel processo dispatcher; chiavi sconosciute causano fail-closed."""
     _, keys = _email_outbox_keyring()
@@ -143,7 +143,7 @@ def decrypt_email_outbox_token(
         ciphertext = base64.urlsafe_b64decode(ciphertext_value + "=" * (-len(ciphertext_value) % 4))
         if len(nonce) != 12:
             raise ValueError("invalid nonce")
-        aad = f"{installation_id}:{invitation_id}:organization-invitation:v1".encode("utf-8")
+        aad = f"{installation_id}:{invitation_id}:{purpose}:v1".encode("utf-8")
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
         return plaintext.decode("utf-8")
     except (KeyError, ValueError, TypeError, UnicodeDecodeError, InvalidTag) as exc:
