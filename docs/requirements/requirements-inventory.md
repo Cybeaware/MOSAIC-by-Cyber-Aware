@@ -201,3 +201,28 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il claim worker blocca la riga organizzazione e non assegna job se il numero di job in stato assigned/running ha raggiunto la quota simultanea.
 - Le capacità CPU/RAM dei worker non sono state inserite in queste quote perché il modello corrente registra worker a livello installazione, non organizzazione. Il loro dimensionamento richiede una decisione architetturale distinta.
 - I test unitari/contrattuali sono stati aggiunti; migrazione PostgreSQL, concorrenza multi-worker e CI restano DA VERIFICARE. Le quote non costituiscono SLA.
+
+
+## Organizzazioni, inviti e team — ampliamento funzionale (2026-12-03)
+
+### Membership organizzative
+- Aggiunta API `PATCH /api/v1/organizations/{organization_id}/memberships/{user_id}` per aggiornare ruolo (Admin/Operator/Viewer), stato (active/suspended/revoked) e scadenza UTC.
+- Il ruolo Owner non è modificabile da questo endpoint; l'auto-modifica è negata; un Admin non può modificare una membership Admin né assegnare il ruolo Admin. Owner/Admin con MFA e motivazione obbligatoria. Ogni modifica è inserita nella Security Audit Chain.
+- La dipendenza di autenticazione rilegge le membership attive a ogni richiesta: sospensione/revoca/expiry escludono l'utente dalle richieste successive. Le sessioni globali dell'identità non vengono revocate automaticamente, poiché l'utente può appartenere ad altre organizzazioni.
+
+### Inviti organizzativi
+- Aggiunta tabella `organizations.organization_invitations`, token monouso salvato solo come hash, RLS ENABLE/FORCE, scoping per installazione e FK composite per organizzazione, identità e sponsor.
+- API create/list/revoke/accept. Creazione riservata a Owner/Admin con MFA; solo Owner può invitare con ruolo Admin. L'accettazione richiede la sessione dell'identità destinataria e attiva/riattiva la membership con ruolo e scadenza dell'invito.
+- Limitazione alpha esplicita: sono invitabili solo account già registrati con email verificata nella stessa installazione. Registrazione account, email delivery, inviti cross-installation/federati e onboarding SCIM non sono inclusi in questo slice.
+- Token mostrato una sola volta nell'API e nel client; la trasmissione al destinatario deve avvenire tramite canale sicuro esterno. Il backend non invia email.
+
+### Team e unità gerarchiche
+- Aggiunti `organizations.teams` e `organizations.team_memberships`, FK composite tenant/org/user, vincoli di ruolo/stato, indici e RLS ENABLE/FORCE.
+- API per elenco/creazione/aggiornamento/archiviazione team, elenco membri, aggiunta, sospensione e revoca delle membership di team. Un team figlio deve appartenere alla stessa organizzazione; un team con figli attivi non può essere archiviato. Archiviazione sospende le membership attive.
+- Aggiunta UI React "Teams & Units" per selezione organizzazione, creazione team e gestione membership. L'assegnazione richiede l'UUID dell'utente presente nell'organizzazione; il client carica la directory e propone i membri attivi.
+- La membership di team non concede da sola accesso a risorse investigative e non sostituisce la membership organizzativa; il controllo autorizzativo resta server-side. Ruoli team `lead/member` sono al momento metadati organizzativi e non attribuiscono permessi applicativi aggiuntivi.
+
+### Stato verifica
+- Aggiunti test di contratto per route, validazione slug, scadenze con timezone, ruoli e token. Il frontend è stato esteso con le schermate di team e membership/inviti.
+- La migrazione 0018 (team) e 0019 (inviti organizzativi), i vincoli FK/RLS, i test PostgreSQL, le transazioni concorrenti, il build TypeScript e i flussi end-to-end sono DA VERIFICARE fino alla conclusione della CI.
+- Nessuna email viene inviata; non dichiarare l'invito notificato. Nessuna approvazione commerciale o federazione cross-installation è implicita in queste API.
