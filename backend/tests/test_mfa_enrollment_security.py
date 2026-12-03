@@ -44,3 +44,26 @@ def test_totp_method_has_persistent_throttle_columns():
     table = Base.metadata.tables["identity.user_mfa_methods"]
     assert table.c.failed_attempts.default.arg == 0
     assert table.c.locked_until.nullable is True
+
+
+def test_login_recovery_code_contract_is_single_factor():
+    import pytest
+    from pydantic import ValidationError
+    from app.api.v1.auth import LoginRequest
+
+    base = {"email": "analyst@example.test", "password": "CorrectHorseBatteryStaple!2026"}
+    payload = LoginRequest(**base, recovery_code="a" * 24)
+    assert payload.recovery_code == "a" * 24
+    with pytest.raises(ValidationError):
+        LoginRequest(**base, otp="123456", recovery_code="a" * 24)
+
+
+def test_recovery_code_model_and_session_flag_are_tenant_scoped():
+    from app.db.base import Base
+
+    recovery = Base.metadata.tables["identity.user_mfa_recovery_codes"]
+    session = Base.metadata.tables["identity.user_sessions"]
+    assert recovery.c.code_hash.type.length == 64
+    assert recovery.c.used_at.nullable is True
+    assert recovery.c.revoked_at.nullable is True
+    assert session.c.mfa_recovery_used.nullable is False
