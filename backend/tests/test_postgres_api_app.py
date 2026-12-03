@@ -72,3 +72,33 @@ def test_email_action_tokens_are_hashed_and_installation_scoped():
     assert table.c.used_at.nullable is True
     assert table.c.revoked_at.nullable is True
     assert "identity_installation_id" in table.c
+
+
+def test_email_delivery_configuration_fails_closed_without_provider(monkeypatch):
+    import pytest
+    from app.security.email_delivery import EmailDeliveryError, validate_email_delivery_configuration
+
+    for name in (
+        "MOSAIC_EMAIL_SMTP_HOST",
+        "MOSAIC_EMAIL_SMTP_USERNAME",
+        "MOSAIC_EMAIL_SMTP_PASSWORD",
+        "MOSAIC_EMAIL_FROM",
+        "MOSAIC_PUBLIC_APP_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(EmailDeliveryError):
+        validate_email_delivery_configuration()
+
+
+def test_email_delivery_rejects_non_https_public_url_outside_localhost(monkeypatch):
+    import pytest
+    from app.security.email_delivery import EmailDeliveryError, validate_email_delivery_configuration
+
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_PORT", "587")
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_USERNAME", "mosaic")
+    monkeypatch.setenv("MOSAIC_EMAIL_SMTP_PASSWORD", "test-secret")
+    monkeypatch.setenv("MOSAIC_EMAIL_FROM", "noreply@example.test")
+    monkeypatch.setenv("MOSAIC_PUBLIC_APP_URL", "http://mosaic.example.test")
+    with pytest.raises(EmailDeliveryError):
+        validate_email_delivery_configuration()
