@@ -56,6 +56,10 @@ class Membership(UUIDPrimaryKey, TimestampMixin, Base):
             name="uq_memberships_org_user_installation",
         ),
         CheckConstraint("installation_id = identity_installation_id", name="membership_same_installation"),
+        CheckConstraint(
+            "clearance_level IN ('public', 'internal', 'confidential', 'highly_confidential')",
+            name="valid_membership_clearance",
+        ),
         {"schema": "organizations"},
     )
 
@@ -64,5 +68,6 @@ class Membership(UUIDPrimaryKey, TimestampMixin, Base):
     user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     identity_installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     role_code: Mapped[str] = mapped_column(String(40), nullable=False)
+    clearance_level: Mapped[str] = mapped_column(String(24), nullable=False, default="internal")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="invited")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
