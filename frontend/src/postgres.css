@@ -23,3 +23,7 @@
 .pg-search-results .pg-panel{margin-bottom:0}
 .pg-search-results .pg-module{margin-bottom:7px}
 @media(max-width:750px){.pg-search-results{grid-template-columns:1fr}.pg-search-form{align-items:stretch;flex-direction:column}.pg-search-form .pg-primary{align-self:flex-start}}
+
+.pg-collab-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:190px}
+.pg-collab-actions .pg-secondary{height:27px;padding:0 7px;font-size:8px}
+.pg-worker-secret textarea{overflow-wrap:anywhere;word-break:break-all}
