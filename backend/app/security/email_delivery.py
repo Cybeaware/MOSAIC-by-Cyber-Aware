@@ -5,6 +5,7 @@ Nessun fallback che esponga token nei log o nelle risposte API.
 from __future__ import annotations
 
 from email.message import EmailMessage
+from cryptography.exceptions import InvalidTag
 from datetime import datetime, timezone
 import base64
 import json
@@ -145,7 +146,7 @@ def decrypt_email_outbox_token(
         aad = f"{installation_id}:{invitation_id}:organization-invitation:v1".encode("utf-8")
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
         return plaintext.decode("utf-8")
-    except (KeyError, ValueError, TypeError) as exc:
+    except (KeyError, ValueError, TypeError, UnicodeDecodeError, InvalidTag) as exc:
         raise EmailDeliveryError("Payload Outbox email cifrato non valido.") from exc
 
 
