@@ -73,7 +73,7 @@ _ROLE_ACTIONS = {
     "operator": frozenset({
         "investigation.read", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
-        "graph.read", "graph.edit", "graph.verify", "report.generate",
+        "graph.read", "graph.edit", "report.generate",
         "classification.raise", "classification.request_declassification",
         "job.read", "job.cancel",
     }),
