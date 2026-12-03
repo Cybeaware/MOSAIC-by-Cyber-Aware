@@ -200,7 +200,17 @@ def effective_retention_policy(
     if data_category not in CATEGORIES:
         raise HTTPException(status_code=422, detail="Categoria retention non riconosciuta.")
     if investigation_id:
-        _validate_scope(db, actor, "investigation", investigation_id)
+        investigation = db.scalar(select(Investigation).where(
+            Investigation.id == investigation_id,
+            Investigation.installation_id == actor.installation_id,
+        ))
+        if investigation is None:
+            raise HTTPException(status_code=404, detail="Indagine non trovata nell'installazione.")
+        if organization_id and organization_id != investigation.organization_id:
+            raise HTTPException(status_code=422, detail="L'organizzazione non corrisponde all'indagine.")
+        # Le policy organizzative si applicano automaticamente quando il
+        # contesto è un'indagine, senza richiedere al client un secondo ID.
+        organization_id = investigation.organization_id
     if organization_id:
         _validate_scope(db, actor, "organization", organization_id)
     rows = db.scalars(select(RetentionPolicy).where(
