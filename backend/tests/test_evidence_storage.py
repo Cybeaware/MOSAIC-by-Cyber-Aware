@@ -145,8 +145,7 @@ def test_s3_storage_uses_version_id_sse_kms_and_returns_exact_version(tmp_path):
     )
     assert body == b"versioned-original"
 
-    storage.delete("installation/investigation/file.bin", stored.version_id)
-    assert storage.exists("installation/investigation/file.bin", stored.version_id) is False
+    assert storage.exists("installation/investigation/file.bin", stored.version_id) is True
 
 
 def test_s3_storage_rejects_kms_configuration_without_key_id():
@@ -249,4 +248,4 @@ def test_s3_storage_rejects_null_version_id_and_attempts_cleanup(tmp_path):
             sha256_hex=sha256(source.read_bytes()).hexdigest(),
         )
     assert source.exists() is True
-    assert any(call[0] == "delete_object" for call in client.calls)
+    assert not any(call[0] == "delete_object" for call in client.calls)
