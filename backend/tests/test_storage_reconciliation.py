@@ -213,3 +213,32 @@ def test_reconciliation_does_not_read_objects_missing_from_inventory():
     result = _verify_expected_contents(ChunkStorage({}), expected, [])
 
     assert result == []
+
+
+
+def test_read_only_filesystem_provider_does_not_create_missing_root(tmp_path):
+    missing_root = tmp_path / "not-created"
+    try:
+        FilesystemEvidenceStorage(missing_root, read_only=True)
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("Il provider read-only deve rifiutare una root assente.")
+    assert not missing_root.exists()
+
+
+def test_reconciliation_preserves_invalid_digest_status():
+    key = "installation-a/case-1/file.bin"
+    expected = [{
+        "evidence_file_id": "file-invalid",
+        "key": key,
+        "version_id": None,
+        "content_hash": "not-a-valid-digest",
+        "hash_algorithm": "sha256",
+        "size_bytes": 4,
+    }]
+    observed = [EvidenceObjectVersion(
+        key=key, version_id=None, size_bytes=4, last_modified=None,
+    )]
+    result = _verify_expected_contents(ChunkStorage({(key, None): [b"data"]}), expected, observed)
+    assert result[0]["status"] == "invalid_expected_digest"
