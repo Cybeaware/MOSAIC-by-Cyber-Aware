@@ -24,7 +24,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "evidence_files",
-        sa.Column("storage_version_id", sa.String(length=512), nullable=True),
+        sa.Column("storage_version_id", sa.String(length=1024), nullable=True),
         schema="evidence",
     )
     op.create_check_constraint(
