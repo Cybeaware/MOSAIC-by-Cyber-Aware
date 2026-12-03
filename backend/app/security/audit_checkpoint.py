@@ -49,7 +49,11 @@ def load_verification_public_key() -> Ed25519PublicKey:
 
 
 def public_key_base64url(private_key: Ed25519PrivateKey) -> str:
-    raw = private_key.public_key().public_bytes(
+    return public_key_value_base64url(private_key.public_key())
+
+
+def public_key_value_base64url(public_key: Ed25519PublicKey) -> str:
+    raw = public_key.public_bytes(
         encoding=serialization.Encoding.Raw,
         format=serialization.PublicFormat.Raw,
     )
