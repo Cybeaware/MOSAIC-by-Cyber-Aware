@@ -30,6 +30,7 @@ from app.models import (
     UserCredential,
     UserEmail,
     UserMfaMethod,
+    UserMfaRecoveryCode,
     UserSession,
 )
 from app.security.mfa import decrypt_totp_secret, verify_totp_once
@@ -259,18 +260,48 @@ def login(
     )
     # Owner/Admin senza MFA ricevono una sessione limitata: dependencies.py
     # consente solo il completamento dell'enrollment TOTP, non le API operative.
+    mfa_verified = False
+    mfa_recovery_used = False
+    if payload.otp and payload.recovery_code:
+        raise HTTPException(status_code=422, detail="Usa il codice TOTP oppure un codice di recupero, non entrambi.")
     if mfa_method is not None:
-        if not payload.otp:
-            _audit(db, installation_uuid, str(user.id), "auth.login", "denied", "Codice MFA richiesto.", occurred_at=now)
-            return JSONResponse(status_code=401, content={"detail": "Codice MFA richiesto."})
-        encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
-        aad = f"{installation_uuid}:{user.id}:totp".encode("utf-8")
-        secret = decrypt_totp_secret(mfa_method.encrypted_secret, encoded_key, aad)
-        counter = verify_totp_once(secret, payload.otp, mfa_method.last_used_counter, now=now)
-        if counter is None:
-            _record_failure(db, installation_uuid, bucket, credential, now)
-            return JSONResponse(status_code=401, content={"detail": "Email, password o codice MFA non corretti."})
-        mfa_method.last_used_counter = counter
+        if payload.recovery_code:
+            recovery_digest = sha256(payload.recovery_code.encode("utf-8")).hexdigest()
+            recovery = db.scalar(
+                select(UserMfaRecoveryCode).where(
+                    UserMfaRecoveryCode.user_id == user.id,
+                    UserMfaRecoveryCode.identity_installation_id == installation_uuid,
+                    UserMfaRecoveryCode.code_hash == recovery_digest,
+                    UserMfaRecoveryCode.used_at.is_(None),
+                    UserMfaRecoveryCode.revoked_at.is_(None),
+                ).with_for_update()
+            )
+            if recovery is None:
+                _record_failure(db, installation_uuid, bucket, credential, now)
+                return JSONResponse(status_code=401, content={"detail": "Email, password o codice MFA non corretti."})
+            recovery.used_at = now
+            mfa_verified = True
+            mfa_recovery_used = True
+            _audit(
+                db, installation_uuid, str(user.id), "auth.mfa_recovery_code_used",
+                "success", "Codice di recupero MFA monouso utilizzato.", occurred_at=now,
+            )
+        elif payload.otp:
+            encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
+            aad = f"{installation_uuid}:{user.id}:totp".encode("utf-8")
+            secret = decrypt_totp_secret(mfa_method.encrypted_secret, encoded_key, aad)
+            counter = verify_totp_once(secret, payload.otp, mfa_method.last_used_counter, now=now)
+            if counter is None:
+                _record_failure(db, installation_uuid, bucket, credential, now)
+                return JSONResponse(status_code=401, content={"detail": "Email, password o codice MFA non corretti."})
+            mfa_method.last_used_counter = counter
+            mfa_verified = True
+        else:
+            _audit(db, installation_uuid, str(user.id), "auth.login", "denied", "Codice MFA o codice di recupero richiesto.", occurred_at=now)
+            return JSONResponse(status_code=401, content={"detail": "Codice MFA o codice di recupero richiesto."})
+    elif payload.recovery_code:
+        _record_failure(db, installation_uuid, bucket, credential, now)
+        return JSONResponse(status_code=401, content={"detail": "Email, password o codice MFA non corretti."})
 
     credential.failed_attempts = 0
     credential.locked_until = None
@@ -294,7 +325,8 @@ def login(
         last_used_at=now,
         revoked_at=None,
         revoke_reason=None,
-        mfa_verified=bool(mfa_method is not None),
+        mfa_verified=mfa_verified,
+        mfa_recovery_used=mfa_recovery_used,
     )
     db.add(session)
     _audit(db, installation_uuid, str(user.id), "auth.login", "success", "Autenticazione completata.", occurred_at=now)
@@ -304,8 +336,9 @@ def login(
         "token_type": "bearer",
         "expires_at": expires_at,
         "mfa_verified": session.mfa_verified,
+        "mfa_recovery_used": session.mfa_recovery_used,
         "mfa_enrollment_required": bool(privileged and mfa_method is None),
-        "user": {"id": str(user.id), "display_name": user.display_name, "email": email_row.email, "mfa_verified": session.mfa_verified},
+        "user": {"id": str(user.id), "display_name": user.display_name, "email": email_row.email, "mfa_verified": session.mfa_verified, "mfa_recovery_used": session.mfa_recovery_used},
     }
 
 
@@ -383,6 +416,7 @@ def me(
         "id": str(actor.user_id),
         "display_name": user.display_name,
         "mfa_verified": actor.mfa_verified,
+        "mfa_recovery_used": actor.mfa_recovery_used,
         "memberships": [
             {
                 "organization_id": str(m.organization_id),
