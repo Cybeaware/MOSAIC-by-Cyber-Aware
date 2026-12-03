@@ -47,6 +47,7 @@ def upgrade() -> None:
             name="fk_investigations_owner_membership",
         ),
         sa.UniqueConstraint("id", "installation_id", name="uq_investigations_id_installation"),
+        sa.UniqueConstraint("id", "organization_id", "installation_id", name="uq_investigations_id_org_installation"),
         sa.CheckConstraint("status IN ('open', 'in_progress', 'closed', 'archived')", name="valid_status"),
         sa.CheckConstraint("autonomy_mode IN ('manual', 'assisted', 'automatic')", name="valid_autonomy_mode"),
         sa.CheckConstraint(
@@ -77,8 +78,12 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
-            ["investigation_id", "installation_id"],
-            ["investigations.investigations.id", "investigations.investigations.installation_id"],
+            ["investigation_id", "organization_id", "installation_id"],
+            [
+                "investigations.investigations.id",
+                "investigations.investigations.organization_id",
+                "investigations.investigations.installation_id",
+            ],
             ondelete="CASCADE",
             name="fk_investigation_participants_investigation_installation",
         ),
