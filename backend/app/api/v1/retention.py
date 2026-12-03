@@ -112,6 +112,19 @@ def _validate_scope(db: Session, actor: CurrentActor, scope_type: str, scope_id:
         raise HTTPException(status_code=404, detail="Scope non trovato nell'installazione.")
 
 
+def _resolve_effective_retention(rows: list[RetentionPolicy]) -> dict:
+    """Calcola il periodo più restrittivo senza confondere assenza e infinito."""
+    if not rows:
+        return {"retention_days": None, "indefinite": False, "has_policy": False}
+    if any(row.retention_days is None for row in rows):
+        return {"retention_days": None, "indefinite": True, "has_policy": True}
+    return {
+        "retention_days": max(row.retention_days for row in rows),
+        "indefinite": False,
+        "has_policy": True,
+    }
+
+
 def _serialize_policy(row: RetentionPolicy) -> dict:
     return {
         "id": str(row.id), "scope_type": row.scope_type,
@@ -202,13 +215,12 @@ def effective_retention_policy(
         or (row.scope_type == "investigation" and investigation_id == row.scope_id)
     ]
     # Una restrizione più forte prevale: NULL significa conservazione senza
-    # scadenza; altrimenti si applica il periodo più lungo.
-    indefinite = any(row.retention_days is None for row in applicable)
-    days = None if indefinite else max((row.retention_days for row in applicable), default=None)
+    # scadenza; altrimenti si applica il periodo più lungo. L'assenza di policy
+    # resta distinta da una policy esplicitamente illimitata.
+    resolved = _resolve_effective_retention(applicable)
     return {
         "data_category": data_category,
-        "retention_days": days,
-        "indefinite": indefinite,
+        **resolved,
         "applicable_policy_ids": [str(row.id) for row in applicable],
         "note": "La policy restituisce il periodo più restrittivo; non esegue cancellazioni.",
     }
