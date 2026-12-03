@@ -27,3 +27,9 @@
 .pg-collab-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:190px}
 .pg-collab-actions .pg-secondary{height:27px;padding:0 7px;font-size:8px}
 .pg-worker-secret textarea{overflow-wrap:anywhere;word-break:break-all}
+
+.pg-classification-level{display:flex;align-items:center;justify-content:space-between;padding:12px;border:1px solid #29334a;border-radius:7px;background:#141d2d;margin-bottom:14px}
+.pg-classification-level span{font-size:9px;color:#8591a8}
+.pg-classification-level b{font-size:11px;color:#d8d1ff;text-transform:uppercase;letter-spacing:.7px}
+.pg-classification-rules{margin:0;padding:0 0 0 17px;color:#aab5c7;font-size:9px;line-height:1.9}
+.pg-classification-rules li{padding-left:3px}
