@@ -80,4 +80,5 @@ __all__ = [
     "JobAttempt",
     "ModuleDefinition",
     "ModuleVersion",
+    "InvestigationInvitation",
 ]
