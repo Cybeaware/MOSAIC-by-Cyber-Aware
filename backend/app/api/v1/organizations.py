@@ -7,7 +7,7 @@ import json
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,20 @@ router = APIRouter(prefix="/api/v1/organizations", tags=["Organizations"])
 class ClearanceUpdate(BaseModel):
     clearance_level: str = Field(pattern="^(public|internal|confidential|highly_confidential)$")
     reason: str = Field(min_length=8, max_length=2000)
+
+
+class MembershipUpdate(BaseModel):
+    role_code: str | None = Field(default=None, pattern="^(admin|operator|viewer)$")
+    status: str | None = Field(default=None, pattern="^(active|suspended|revoked)$")
+    expires_at: datetime | None = None
+    reason: str = Field(min_length=8, max_length=2000)
+
+    @field_validator("expires_at")
+    @classmethod
+    def validate_expiry_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("La scadenza deve includere il fuso orario.")
+        return value
 
 
 def _now() -> datetime:
@@ -217,4 +231,70 @@ def update_membership_clearance(
         "user_id": str(user_id),
         "clearance_level": target.clearance_level,
         "updated_by": str(actor.user_id),
+    }
+
+
+@router.patch("/{organization_id}/memberships/{user_id}")
+def update_membership(
+    organization_id: UUID,
+    user_id: UUID,
+    payload: MembershipUpdate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    grantor = _organization_admin(actor, organization_id)
+    if user_id == actor.user_id:
+        raise HTTPException(status_code=403, detail="Non puoi modificare la tua stessa membership.")
+    target = db.scalar(
+        select(Membership).where(
+            Membership.organization_id == organization_id,
+            Membership.installation_id == actor.installation_id,
+            Membership.identity_installation_id == actor.installation_id,
+            Membership.user_id == user_id,
+        ).with_for_update()
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="Membership non trovata.")
+    if target.role_code.lower() == "owner":
+        raise HTTPException(status_code=403, detail="La membership Owner non può essere modificata da questo endpoint.")
+    changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Nessuna modifica indicata.")
+    if grantor.role_code.lower() != "owner" and changes.get("role_code") == "admin":
+        raise HTTPException(status_code=403, detail="Solo Owner può assegnare il ruolo Admin.")
+    if "expires_at" in changes and changes["expires_at"] is not None and changes["expires_at"] <= _now():
+        raise HTTPException(status_code=422, detail="La scadenza deve essere futura.")
+    previous = {
+        "role_code": target.role_code,
+        "status": target.status,
+        "expires_at": target.expires_at.isoformat() if target.expires_at else None,
+    }
+    for key, value in changes.items():
+        setattr(target, key, value)
+    _append_security_event(
+        db,
+        actor,
+        "organization.membership.updated",
+        target.id,
+        {
+            "organization_id": str(organization_id),
+            "target_user_id": str(user_id),
+            "previous": previous,
+            "new": {
+                "role_code": target.role_code,
+                "status": target.status,
+                "expires_at": target.expires_at.isoformat() if target.expires_at else None,
+            },
+        },
+        payload.reason,
+        resource_type="organization_membership",
+    )
+    db.commit()
+    db.refresh(target)
+    return {
+        "organization_id": str(organization_id),
+        "user_id": str(user_id),
+        "role_code": target.role_code,
+        "status": target.status,
+        "expires_at": target.expires_at,
     }
