@@ -43,3 +43,12 @@ Le route `/api/v1/auth/mfa/totp/status`, `/enroll` e `/verify` gestiscono la con
 Gli Owner/Admin senza MFA ricevono al primo login una sessione limitata alle sole route di enrollment TOTP. Le dipendenze API bloccano le altre funzioni finché MFA non è attiva. Questo evita il deadlock del primo accesso senza concedere una sessione operativa non protetta. Gli errori di verifica vengono persistiti; dopo 8 tentativi falliti il metodo pending viene bloccato per 15 minuti. La limitazione è per record MFA e non sostituisce rate limiting a livello IP/WAF.
 
 La gestione di perdita del dispositivo, recovery codes, disattivazione MFA e reset amministrativo controllato non è ancora implementata. Non disabilitare manualmente MFA né cancellare le righe per recuperare un account senza una procedura approvata e auditata.
+
+
+## Codici di recupero MFA
+
+Al completamento dell'enrollment TOTP vengono generati 10 codici di recupero casuali monouso. Nel database viene conservato soltanto SHA-256 del codice; il valore in chiaro viene restituito una sola volta e mostrato al client per il salvataggio offline. Ogni codice è consumabile una sola volta con lock transazionale. I codici precedenti vengono revocati quando viene attivato un nuovo fattore TOTP.
+
+Il login accetta in alternativa al TOTP un codice di recupero. Una sessione autenticata in questo modo è marcata `mfa_recovery_used` ed è limitata alle route TOTP di stato, enrollment e verifica: l'utente deve sostituire l'autenticatore prima di accedere alle funzioni operative. La nuova verifica genera un nuovo set di codici e revoca il precedente. I codici non sono recuperabili dall'API dopo la loro visualizzazione iniziale.
+
+La perdita simultanea dell'autenticatore e di tutti i codici di recupero richiede ancora una procedura amministrativa break-glass, che deve essere progettata e testata prima dell'uso in produzione.
