@@ -1,0 +1,162 @@
+"""Report read-only di riconciliazione tra EvidenceFile e storage provider.
+
+Il comando non cancella né modifica oggetti o record. Il listing S3 richiede
+permessi amministrativi separati (s3:ListBucketVersions); il ruolo API non
+deve ricevere tale permesso né permessi di delete.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+import json
+import os
+import sys
+from typing import Iterable
+from uuid import UUID
+
+from sqlalchemy import select, text
+
+from app.db.session import SessionLocal
+from app.models import EvidenceFile
+from app.storage.evidence import EvidenceObjectVersion, get_evidence_storage
+
+
+def compare_object_inventory(
+    expected: Iterable[tuple[str, str | None]],
+    observed: Iterable[EvidenceObjectVersion],
+) -> dict:
+    expected_set = set(expected)
+    observed_versions = [item for item in observed if not item.is_delete_marker]
+    observed_set = {(item.key, item.version_id) for item in observed_versions}
+    missing = expected_set - observed_set
+    orphaned = observed_set - expected_set
+    delete_markers = [item for item in observed if item.is_delete_marker]
+
+    by_pair = {(item.key, item.version_id): item for item in observed_versions}
+    return {
+        "expected_count": len(expected_set),
+        "observed_version_count": len(observed_versions),
+        "missing": [
+            {"key": key, "version_id": version_id}
+            for key, version_id in sorted(missing, key=lambda item: (item[0], item[1] or ""))
+        ],
+        "orphaned": [
+            {
+                "key": key,
+                "version_id": version_id,
+                "size_bytes": by_pair[(key, version_id)].size_bytes,
+                "last_modified": (
+                    by_pair[(key, version_id)].last_modified.isoformat()
+                    if by_pair[(key, version_id)].last_modified else None
+                ),
+            }
+            for key, version_id in sorted(orphaned, key=lambda item: (item[0], item[1] or ""))
+        ],
+        "delete_markers": [
+            {
+                "key": item.key,
+                "version_id": item.version_id,
+                "last_modified": item.last_modified.isoformat() if item.last_modified else None,
+            }
+            for item in delete_markers
+        ],
+    }
+
+
+def _expected_by_provider(installation_id: UUID) -> dict[str, set[tuple[str, str | None]]]:
+    result: dict[str, set[tuple[str, str | None]]] = {
+        "filesystem": set(),
+        "s3": set(),
+    }
+    with SessionLocal.begin() as db:
+        db.execute(
+            text("SELECT set_config('mosaic.installation_id', :scope, true)"),
+            {"scope": str(installation_id)},
+        )
+        rows = db.scalars(
+            select(EvidenceFile).where(
+                EvidenceFile.installation_id == installation_id
+            )
+        ).all()
+        for row in rows:
+            if row.storage_backend not in result:
+                raise RuntimeError(
+                    f"Provider non supportato nel record evidenza {row.id}: {row.storage_backend}"
+                )
+            result[row.storage_backend].add((row.storage_key, row.storage_version_id))
+    return result
+
+
+def reconcile_installation(installation_id: UUID) -> dict:
+    expected = _expected_by_provider(installation_id)
+    providers = []
+    overall_issues = False
+
+    for backend in ("filesystem", "s3"):
+        expected_items = expected[backend]
+        if backend == "s3" and not os.environ.get("MOSAIC_S3_BUCKET", "").strip():
+            if expected_items:
+                providers.append({
+                    "backend": "s3",
+                    "status": "skipped",
+                    "expected_count": len(expected_items),
+                    "reason": "MOSAIC_S3_BUCKET non configurato; i record S3 non possono essere verificati.",
+                })
+                overall_issues = True
+            continue
+
+        try:
+            storage = get_evidence_storage(backend)
+            observed = list(storage.iter_object_versions(prefix=f"{installation_id}/"))
+            diff = compare_object_inventory(expected_items, observed)
+            status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) else "review_required"
+            if status != "ok":
+                overall_issues = True
+            providers.append({
+                "backend": backend,
+                "status": status,
+                **diff,
+            })
+        except Exception as exc:
+            providers.append({
+                "backend": backend,
+                "status": "error",
+                "expected_count": len(expected_items),
+                "reason": str(exc),
+            })
+            overall_issues = True
+
+    return {
+        "installation_id": str(installation_id),
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "status": "review_required" if overall_issues else "ok",
+        "read_only": True,
+        "providers": providers,
+        "limitations": [
+            "Il report confronta gli oggetti/versioni visibili con i riferimenti EvidenceFile nell'installazione selezionata.",
+            "Un oggetto non referenziato è segnalato come orphaned; non viene eliminato automaticamente.",
+            "Il report non prova autenticità, completezza storica o conformità Object Lock/WORM.",
+            "Per S3 servono credenziali amministrative read-only con s3:ListBucketVersions oltre ai permessi di lettura.",
+        ],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Riconciliazione read-only storage MOSAIC per installazione.")
+    parser.add_argument(
+        "--installation-id",
+        default=os.environ.get("MOSAIC_AUDIT_INSTALLATION_ID", ""),
+        help="UUID installazione (oppure MOSAIC_AUDIT_INSTALLATION_ID).",
+    )
+    args = parser.parse_args()
+    try:
+        installation_id = UUID(args.installation_id)
+    except (ValueError, TypeError):
+        parser.error("--installation-id deve essere un UUID valido.")
+    result = reconcile_installation(installation_id)
+    print(json.dumps(result, sort_keys=True, ensure_ascii=False, indent=2))
+    return 0 if result["status"] == "ok" else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
