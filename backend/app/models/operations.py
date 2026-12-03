@@ -171,6 +171,8 @@ class OutboxEvent(UUIDPrimaryKey, Base):
             ondelete="RESTRICT",
             name="fk_outbox_events_installation",
         ),
+        UniqueConstraint("id", "installation_id", name="uq_outbox_id_installation"),
+        UniqueConstraint("installation_id", "event_key", name="uq_outbox_event_key"),
         CheckConstraint(
             "status IN ('pending', 'processing', 'published', 'dead_letter')",
             name="valid_outbox_status",
@@ -180,16 +182,22 @@ class OutboxEvent(UUIDPrimaryKey, Base):
     )
 
     installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(200), nullable=False)
     event_type: Mapped[str] = mapped_column(String(160), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(40), nullable=False, default="v1")
     aggregate_type: Mapped[str] = mapped_column(String(80), nullable=False)
     aggregate_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    lease_token: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class InboxMessage(UUIDPrimaryKey, Base):
@@ -206,12 +214,45 @@ class InboxMessage(UUIDPrimaryKey, Base):
             "installation_id", "consumer_name", "message_id",
             name="uq_inbox_consumer_message",
         ),
+        CheckConstraint(
+            "status IN ('received', 'processed', 'failed')",
+            name="valid_inbox_status",
+        ),
         {"schema": "operations"},
     )
 
     installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     consumer_name: Mapped[str] = mapped_column(String(120), nullable=False)
     message_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="received")
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class DeadLetterEvent(UUIDPrimaryKey, Base):
+    """Copia immutabile del messaggio che ha superato la soglia di retry."""
+    __tablename__ = "dead_letter_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["outbox_event_id", "installation_id"],
+            ["operations.outbox_events.id", "operations.outbox_events.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_dead_letter_outbox_scope",
+        ),
+        UniqueConstraint("installation_id", "outbox_event_id", name="uq_dead_letter_outbox"),
+        CheckConstraint("attempt_count >= 1", name="valid_dead_letter_attempt_count"),
+        {"schema": "operations"},
+    )
+
+    outbox_event_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(160), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    failed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    error_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_reference: Mapped[str | None] = mapped_column(String(160), nullable=True)
