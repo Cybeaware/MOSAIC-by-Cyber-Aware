@@ -7,7 +7,8 @@ import json
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from jsonschema import Draft202012Validator, SchemaError
+from jsonschema import SchemaError
+from app.modules.schema_validation import check_schema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,9 +28,10 @@ def _require_manager(actor: CurrentActor) -> None:
 
 def _validate_json_schema(schema: dict, label: str) -> None:
     try:
-        Draft202012Validator.check_schema(schema)
-    except SchemaError as exc:
-        raise HTTPException(status_code=422, detail=f"JSON Schema {label} non valido: {exc.message}") from exc
+        check_schema(schema, label)
+    except (SchemaError, ValueError) as exc:
+        message = getattr(exc, "message", str(exc))
+        raise HTTPException(status_code=422, detail=f"JSON Schema {label} non valido: {message}") from exc
 
 
 def _serialize(definition: ModuleDefinition, version: ModuleVersion | None = None) -> dict:
