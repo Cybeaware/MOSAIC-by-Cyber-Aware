@@ -420,7 +420,7 @@ export default function PostgresApp() {
       setUser(current => current ? { ...current, mfa_verified: true } : current)
       setView('Overview')
       setNotice('MFA TOTP attivata e verificata. La sessione corrente è ora protetta da MFA.')
-      await loadOrganizations()
+      await loadWorkspace()
     } catch (e) { setError(e instanceof Error ? e.message : 'Verifica TOTP non riuscita.') }
     finally { setBusy(false) }
   }
