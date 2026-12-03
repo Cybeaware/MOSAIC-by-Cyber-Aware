@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+import hashlib
 
-from app.security.storage_reconciliation import compare_object_inventory
+from app.security.storage_reconciliation import compare_object_inventory, verify_content_digest
 from app.storage.evidence import (
     EvidenceObjectVersion,
     FilesystemEvidenceStorage,
@@ -118,3 +119,27 @@ def test_s3_inventory_reads_all_version_pages_and_delete_markers():
         ("installation-a/case-1/file-b.bin", "v-b"),
     ]
     assert [item.is_delete_marker for item in result] == [False, True, False]
+
+
+def test_streaming_digest_verification_matches_without_joining_chunks():
+    payload = b"MOSAIC evidence bytes" * 1024
+    expected = hashlib.sha256(payload).hexdigest()
+    result = verify_content_digest(
+        (payload[index:index + 37] for index in range(0, len(payload), 37)),
+        expected,
+    )
+    assert result["status"] == "match"
+    assert result["size_bytes"] == len(payload)
+    assert result["actual_hash"] == expected
+
+
+def test_streaming_digest_verification_detects_tampering():
+    expected = hashlib.sha256(b"original").hexdigest()
+    result = verify_content_digest([b"modificato"], expected)
+    assert result["status"] == "mismatch"
+    assert result["actual_hash"] != expected
+
+
+def test_streaming_digest_verification_fails_closed_for_unsupported_or_invalid_hash():
+    assert verify_content_digest([b"data"], "00", "md5")["status"] == "unsupported_algorithm"
+    assert verify_content_digest([b"data"], "00", "sha256")["status"] == "invalid_expected_digest"
