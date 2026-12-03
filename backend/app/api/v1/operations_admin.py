@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -206,14 +206,27 @@ def replay_dead_letter(
     if invitation is None or invitation.expires_at <= now:
         raise HTTPException(status_code=409, detail="Invito non più pendente o scaduto; crearne uno nuovo.")
 
-    event.status = "pending"
-    event.attempt_count = 0
-    event.available_at = now
-    event.locked_at = None
-    event.locked_by = None
-    event.lease_token = None
-    event.published_at = None
-    event.last_error = None
+    replay_event = OutboxEvent(
+        id=uuid4(),
+        installation_id=actor.installation_id,
+        event_key=f"dlq-replay:{item.id}:{uuid4().hex}",
+        event_type=event.event_type,
+        schema_version=event.schema_version,
+        aggregate_type=event.aggregate_type,
+        aggregate_id=event.aggregate_id,
+        payload=dict(event.payload),
+        payload_hash=actual_hash,
+        status="pending",
+        attempt_count=0,
+        created_at=now,
+        available_at=now,
+        locked_at=None,
+        locked_by=None,
+        lease_token=None,
+        published_at=None,
+        last_error=None,
+    )
+    db.add(replay_event)
     item.resolved_at = now
     item.resolution_reference = reference
 
@@ -225,7 +238,8 @@ def replay_dead_letter(
         resource_type="dead_letter_event",
         resource_id=item.id,
         details={
-            "outbox_event_id": str(event.id),
+            "original_outbox_event_id": str(event.id),
+            "replay_outbox_event_id": str(replay_event.id),
             "resolution_reference": reference,
             "payload_hash": actual_hash,
             "attempt_count_before_replay": item.attempt_count,
@@ -235,7 +249,7 @@ def replay_dead_letter(
     db.commit()
     return {
         "id": str(item.id),
-        "outbox_event_id": str(event.id),
+        "outbox_event_id": str(replay_event.id),
         "status": "requeued",
         "resolved_at": now,
         "resolution_reference": reference,
