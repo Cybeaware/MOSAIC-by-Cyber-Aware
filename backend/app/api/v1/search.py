@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _authorized_investigation
-from app.models import Entity, Evidence, Observation, Relationship
+from app.models import Entity, Evidence, Observation, Relationship, Investigation
 from app.api.v1.evidence import _evidence_context
+from app.security.classification import level_name, most_restrictive
 
 
 router = APIRouter(prefix="/api/v1/investigations/{investigation_id}/search", tags=["Search"])
@@ -22,7 +23,7 @@ def search_investigation(
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    _authorized_investigation(db, actor, investigation_id, "investigation.read")
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "investigation.read")
     pattern = f"%{q.strip()}%"
     entities = db.scalars(
         select(Entity).where(
@@ -96,7 +97,9 @@ def search_investigation(
             ],
             "evidence": [
                 {"id": str(item.id), "title": item.title, "status": item.status,
-                 "classification_level": item.classification_level}
+                 "classification_level": level_name(most_restrictive(
+                     item.classification_level, investigation.classification_level
+                 ))}
                 for item in evidence
             ],
             "relationships": [
