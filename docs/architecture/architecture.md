@@ -140,3 +140,8 @@ Il frontend React attuale è un prototipo web. La specifica propone un client de
 Il repository attuale contiene FastAPI, SQLAlchemy, SQLite, filesystem locale e dashboard React. La gestione di indagini e reperti è parziale. Non sono presenti nel codice esaminato i domini di identità, policy, multi-tenancy, worker, graph, classificazione, audit forense e DR.
 
 La migrazione deve essere incrementale: prima fondamenta dati e sicurezza, poi nuove funzioni. Non collegare dati del prototipo a un ambiente multiutente prima di aver definito e verificato migrazione, ownership e controlli di accesso.
+
+
+## Immutabilità forense (implementazione alpha)
+
+I record in `evidence.evidence_files` sono immutabili a livello PostgreSQL: la migrazione `0012_evidence_files_immutable` applica un trigger che rifiuta UPDATE/DELETE. Originali, copie normalizzate e derivati sono registrati come righe/versioni distinte con lineage. La catena di custodia è già append-only a livello database. Questa protezione non sostituisce storage WORM, object-lock, cifratura, KMS o backup immutabili, ancora da implementare e validare prima della produzione.
