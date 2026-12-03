@@ -38,9 +38,7 @@ def test_annotation_content_must_be_nonempty_and_bounded():
     except ValidationError:
         pass
     else:
-        # Lo spazio viene normalizzato lato endpoint, quindi lo schema accetta
-        # input whitespace-only ma il servizio deve rifiutarlo.
-        pass
+        raise AssertionError("Annotazione vuota accettata.")
     try:
         EvidenceAnnotationCreate(annotation_type="fact", content="x" * 12001)
     except ValidationError:
