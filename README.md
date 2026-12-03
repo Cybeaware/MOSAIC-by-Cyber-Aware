@@ -163,7 +163,7 @@ Questo comando avvia il prototipo SQLite e non rappresenta lo stack PostgreSQL t
 - [Roadmap F0–F7](docs/roadmap/milestones.md)
 - [API PostgreSQL e modalità operative](backend/README-API.md)
 - [Fondazione PostgreSQL](backend/README-POSTGRES.md)
-- [Runbook backup PostgreSQL e restore controllato](docs/operations/backup-restore.md)
+- [Runbook backup PostgreSQL e restore controllato](docs/operations/backup-restore.md) (include gate post-restore per deletion registry/legal hold)
 
 ## Stato CI e repository
 
