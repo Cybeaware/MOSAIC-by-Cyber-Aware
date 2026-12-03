@@ -27,8 +27,20 @@ def upgrade() -> None:
         sa.Column("storage_version_id", sa.String(length=512), nullable=True),
         schema="evidence",
     )
+    op.create_check_constraint(
+        "valid_storage_backend",
+        "evidence_files",
+        "storage_backend IN ('filesystem', 's3')",
+        schema="evidence",
+    )
 
 
 def downgrade() -> None:
+    op.drop_constraint(
+        "valid_storage_backend",
+        "evidence_files",
+        schema="evidence",
+        type_="check",
+    )
     op.drop_column("evidence_files", "storage_version_id", schema="evidence")
     op.drop_column("evidence_files", "storage_backend", schema="evidence")
