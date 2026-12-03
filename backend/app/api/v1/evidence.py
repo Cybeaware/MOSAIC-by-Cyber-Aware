@@ -8,12 +8,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import logging
 import os
 from pathlib import Path
-from uuid import uuid4
+from urllib.parse import quote
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,6 +29,7 @@ from app.models import (
 )
 from app.security.classification import level_name, most_restrictive
 from app.security.security_audit import append_resource_access_event
+from app.storage.evidence import get_evidence_storage
 from app.security.authorization import (
     PolicyDecision,
     Principal,
@@ -44,11 +47,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _storage_root() -> Path:
-    configured = os.environ.get("MOSAIC_EVIDENCE_STORAGE_DIR", "").strip()
-    root = Path(configured) if configured else Path(__file__).resolve().parents[2] / "storage" / "evidence-v1"
+logger = logging.getLogger(__name__)
+
+
+def _staging_path(file_id: UUID) -> Path:
+    configured = os.environ.get("MOSAIC_EVIDENCE_STAGING_DIR", "").strip()
+    root = Path(configured) if configured else Path(os.environ.get("TMPDIR", "/tmp")) / "mosaic-evidence-staging"
     root.mkdir(parents=True, exist_ok=True)
-    return root.resolve()
+    return root / f"{file_id}.uploading"
 
 
 def _custody_event(
@@ -170,14 +176,6 @@ def _evidence_context(db: Session, actor: CurrentActor, evidence_id: str, action
     return evidence
 
 
-def _file_path(storage_key: str) -> Path:
-    root = _storage_root()
-    candidate = (root / storage_key).resolve()
-    if root not in candidate.parents:
-        raise HTTPException(status_code=500, detail="Percorso storage non valido.")
-    return candidate
-
-
 @router.post("/api/v1/investigations/{investigation_id}/evidence", status_code=201)
 async def upload_evidence(
     investigation_id: str,
@@ -193,14 +191,17 @@ async def upload_evidence(
     if not original_name or len(original_name) > 255:
         raise HTTPException(status_code=400, detail="Nome file non valido.")
 
+    if any(ord(character) < 32 or ord(character) == 127 for character in original_name):
+        raise HTTPException(status_code=400, detail="Il nome file contiene caratteri di controllo.")
+
     evidence_id = uuid4()
     acquisition_id = uuid4()
     file_id = uuid4()
     now = _now()
     storage_key = f"{actor.installation_id}/{investigation.id}/{file_id}.bin"
-    final_path = _file_path(storage_key)
-    final_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = final_path.with_suffix(".uploading")
+    temporary_path = _staging_path(file_id)
+    storage = get_evidence_storage()
+    stored_object = None
     digest = sha256()
     size = 0
 
@@ -214,7 +215,13 @@ async def upload_evidence(
                 destination.write(chunk)
             destination.flush()
             os.fsync(destination.fileno())
-        os.replace(temporary_path, final_path)
+
+        stored_object = storage.store_file(
+            temporary_path,
+            storage_key,
+            content_type=file.content_type,
+            sha256_hex=digest.hexdigest(),
+        )
 
         record = Evidence(
             id=evidence_id,
@@ -248,6 +255,7 @@ async def upload_evidence(
             file_role="original",
             version=1,
             storage_key=storage_key,
+            storage_version_id=stored_object.version_id,
             original_filename=original_name,
             media_type=file.content_type,
             size_bytes=size,
@@ -265,9 +273,17 @@ async def upload_evidence(
         db.commit()
     except Exception:
         temporary_path.unlink(missing_ok=True)
-        final_path.unlink(missing_ok=True)
+        if stored_object is not None:
+            try:
+                storage.delete(storage_key, stored_object.version_id)
+            except Exception:
+                logger.exception(
+                    "Cleanup storage fallito per evidence file %s",
+                    file_id,
+                )
         raise
     finally:
+        temporary_path.unlink(missing_ok=True)
         await file.close()
 
     return {
@@ -369,14 +385,21 @@ def verify_evidence(
     )
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
-    path = _file_path(evidence_file.storage_key)
-    if not path.is_file():
+    storage = get_evidence_storage()
+    if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
 
     digest = sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(CHUNK_BYTES), b""):
+    try:
+        for chunk in storage.iter_chunks(
+            evidence_file.storage_key,
+            evidence_file.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ):
             digest.update(chunk)
+    except Exception as exc:
+        logger.exception("Lettura storage fallita durante verifica evidenza %s", evidence.id)
+        raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
     actual = digest.hexdigest()
     matches = actual == evidence_file.content_hash
     now = _now()
@@ -439,8 +462,8 @@ def download_evidence(
     )
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
-    path = _file_path(evidence_file.storage_key)
-    if not path.is_file():
+    storage = get_evidence_storage()
+    if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
     append_resource_access_event(
         db,
@@ -469,9 +492,16 @@ def download_evidence(
         {"evidence_id": str(evidence.id), "evidence_file_id": str(evidence_file.id)},
     )
     db.commit()
-    return FileResponse(
-        path=path,
+    encoded_filename = quote(evidence_file.original_filename, safe="")
+    return StreamingResponse(
+        storage.iter_chunks(
+            evidence_file.storage_key,
+            evidence_file.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ),
         media_type=evidence_file.media_type or "application/octet-stream",
-        filename=evidence_file.original_filename,
-        headers={"X-Content-SHA256": evidence_file.content_hash},
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
+            "X-Content-SHA256": evidence_file.content_hash,
+        },
     )
