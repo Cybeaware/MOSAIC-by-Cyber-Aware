@@ -31,6 +31,7 @@ from app.models import (
     UserEmail,
     UserMfaMethod,
     UserMfaRecoveryCode,
+    UserRecoveryEvent,
     UserSession,
 )
 from app.security.mfa import decrypt_totp_secret, verify_totp_once
@@ -285,6 +286,14 @@ def login(
                 _record_failure(db, installation_uuid, bucket, credential, now)
                 return JSONResponse(status_code=401, content={"detail": "Email, password o codice MFA non corretti."})
             recovery.used_at = now
+            db.add(UserRecoveryEvent(
+                user_id=user.id,
+                identity_installation_id=installation_uuid,
+                event_type="mfa_recovery_code_used",
+                occurred_at=now,
+                actor_reference=str(user.id),
+                details="Codice monouso utilizzato per autenticazione e sostituzione del fattore MFA.",
+            ))
             mfa_verified = True
             mfa_recovery_used = True
             _audit(
