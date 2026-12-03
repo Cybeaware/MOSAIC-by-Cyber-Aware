@@ -146,6 +146,11 @@ export default function PostgresApp() {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [totpSecret, setTotpSecret] = useState('')
+  const [totpUri, setTotpUri] = useState('')
+  const [totpCode, setTotpCode] = useState('')
+  const [totpConfigured, setTotpConfigured] = useState(false)
+  const [totpRequired, setTotpRequired] = useState(false)
   const [otp, setOtp] = useState('')
   const [token, setToken] = useState('')
   const [user, setUser] = useState<User | null>(null)
@@ -360,6 +365,7 @@ export default function PostgresApp() {
       if (!response.ok) throw new Error(payload.detail || 'Accesso non riuscito.')
       setToken(payload.access_token)
       setUser(payload.user)
+      if (payload.mfa_enrollment_required) { setView('Account Security'); setTotpRequired(true) }
       setPassword('')
       setOtp('')
       setNotice('Accesso effettuato. La sessione resta in memoria nel browser e termina quando esci o ricarichi la pagina.')
@@ -387,6 +393,37 @@ export default function PostgresApp() {
     setNotice('Sessione terminata.')
   }
 
+  async function loadTotpStatus() {
+    try {
+      const status = await api<{ configured: boolean; pending: boolean; required: boolean; session_mfa_verified: boolean }>('/api/v1/auth/mfa/totp/status')
+      setTotpConfigured(status.configured)
+      setTotpRequired(status.required)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Impossibile leggere lo stato MFA.') }
+  }
+
+  async function startTotpEnrollment() {
+    setBusy(true); setError(''); setTotpSecret(''); setTotpUri('')
+    try {
+      const result = await api<{ status: string; secret: string; otpauth_uri: string }>('/api/v1/auth/mfa/totp/enroll', { method: 'POST' })
+      setTotpSecret(result.secret); setTotpUri(result.otpauth_uri)
+      setNotice('Configurazione avviata. Aggiungi il segreto alla tua app di autenticazione e conferma con il codice generato.')
+      await loadTotpStatus()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Avvio configurazione MFA non riuscito.') }
+    finally { setBusy(false) }
+  }
+
+  async function verifyTotpEnrollment(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError('')
+    try {
+      await api('/api/v1/auth/mfa/totp/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: totpCode }) })
+      setTotpConfigured(true); setTotpSecret(''); setTotpUri(''); setTotpCode('')
+      setUser(current => current ? { ...current, mfa_verified: true } : current)
+      setView('Overview')
+      setNotice('MFA TOTP attivata e verificata. La sessione corrente è ora protetta da MFA.')
+      await loadOrganizations()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Verifica TOTP non riuscita.') }
+    finally { setBusy(false) }
+  }
   async function changePassword(event: FormEvent) {
     event.preventDefault()
     setError('')
@@ -1610,7 +1647,7 @@ export default function PostgresApp() {
             ['Audit Integrity', Activity], ['Retention & Legal Hold', ShieldCheck], ['Account Security', LockKeyhole]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null); if (label === 'Retention & Legal Hold') void loadRetentionWorkspace() }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null); if (label === 'Retention & Legal Hold') void loadRetentionWorkspace(); if (label === 'Account Security') void loadTotpStatus() }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -1635,6 +1672,20 @@ export default function PostgresApp() {
 
           {view === 'Account Security' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">IDENTITY / CREDENTIALS</div><h1>Sicurezza account<span>.</span></h1><p>Aggiorna la password e revoca le sessioni già aperte.</p></div></section>
+            <section className="pg-panel" style={{ maxWidth: 620, marginBottom: 18 }}>
+              <div className="pg-panel-head"><div><h2>Autenticazione a più fattori (TOTP)</h2><p>{totpConfigured ? 'MFA configurata e attiva.' : totpRequired ? 'Obbligatoria per il ruolo Owner/Admin: completa la configurazione prima di accedere alle funzioni operative.' : 'Aggiungi un secondo fattore per proteggere il tuo account.'}</p></div><Fingerprint size={19}/></div>
+              {totpConfigured ? <div className="pg-alert success"><CheckCircle2 size={16}/> MFA TOTP attiva per questo account.</div> : <>
+                {!totpSecret ? <button className="pg-primary compact" type="button" disabled={busy} onClick={() => void startTotpEnrollment()}><Fingerprint size={15}/> Configura MFA TOTP</button> : <>
+                  <p className="pg-disclaimer">Inserisci questo segreto nell'app di autenticazione. Viene mostrato una sola volta: conservalo in modo sicuro e non condividerlo.</p>
+                  <label>Segreto TOTP</label><code className="pg-secret-value">{totpSecret}</code>
+                  <label>URI per app compatibili</label><code className="pg-secret-value">{totpUri}</code>
+                  <form className="pg-stack-form" onSubmit={verifyTotpEnrollment}>
+                    <label>Codice a 6 cifre<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={totpCode} onChange={event => setTotpCode(event.target.value.replace(/\\D/g, '').slice(0, 6))}/></label>
+                    <button className="pg-primary compact" type="submit" disabled={busy || totpCode.length !== 6}><CheckCircle2 size={15}/> Verifica e attiva MFA</button>
+                  </form>
+                </>}
+              </>}
+            </section>
             <section className="pg-panel" style={{ maxWidth: 620 }}>
               <div className="pg-panel-head"><div><h2>Cambia password</h2><p>È richiesta la password attuale. Se MFA è attiva, serve una sessione verificata con MFA.</p></div><LockKeyhole size={19}/></div>
               <form className="pg-stack-form" onSubmit={changePassword}>
