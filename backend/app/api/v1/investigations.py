@@ -341,24 +341,83 @@ def list_investigations(
         )
         .order_by(Investigation.updated_at.desc())
     ).all()
-    for item, role in team_rows:
-        if item.id not in visible_by_id:
-            visible_by_id[item.id] = _serialize(item, role)
-    visible = []
-    for item in [row[0] for row in rows] + [row[0] for row in team_rows]:
-        payload = visible_by_id.get(item.id)
-        membership = memberships.get(item.organization_id)
-        if payload is None or membership is None:
+    candidates = []
+    seen_ids = set()
+    for item, role in list(rows) + list(team_rows):
+        if item.id in seen_ids:
             continue
-        if membership.status != "active" or (membership.expires_at is not None and membership.expires_at <= now):
+        seen_ids.add(item.id)
+        candidates.append((item, memberships.get(item.organization_id), role))
+
+    # Condivisioni cross-organizzazione esplicite: il destinatario deve avere
+    # una membership attiva nell'organizzazione destinataria della condivisione.
+    shared_rows = db.execute(
+        select(
+            Investigation,
+            InvestigationOrganizationShare.role_code,
+            Membership.clearance_level,
+            Membership.organization_id,
+        )
+        .join(
+            InvestigationOrganizationShare,
+            (InvestigationOrganizationShare.investigation_id == Investigation.id)
+            & (InvestigationOrganizationShare.source_organization_id == Investigation.organization_id)
+            & (InvestigationOrganizationShare.installation_id == Investigation.installation_id),
+        )
+        .join(
+            Membership,
+            (Membership.organization_id == InvestigationOrganizationShare.destination_organization_id)
+            & (Membership.installation_id == InvestigationOrganizationShare.installation_id)
+            & (Membership.identity_installation_id == InvestigationOrganizationShare.installation_id)
+            & (Membership.user_id == actor.user_id),
+        )
+        .join(
+            Organization,
+            (Organization.id == Membership.organization_id)
+            & (Organization.installation_id == Membership.installation_id),
+        )
+        .where(
+            Investigation.installation_id == actor.installation_id,
+            Investigation.deleted_at.is_(None),
+            InvestigationOrganizationShare.status == "active",
+            (InvestigationOrganizationShare.expires_at.is_(None))
+            | (InvestigationOrganizationShare.expires_at > now),
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+            Organization.status == "active",
+            ~exists().where(
+                InvestigationParticipant.investigation_id == Investigation.id,
+                InvestigationParticipant.user_id == actor.user_id,
+            ),
+        )
+        .order_by(Investigation.updated_at.desc())
+    ).all()
+    for item, role, clearance, destination_org_id in shared_rows:
+        if item.id in seen_ids:
+            continue
+        seen_ids.add(item.id)
+        membership = memberships.get(destination_org_id)
+        if membership is None:
+            membership = SimpleNamespace(
+                organization_id=destination_org_id,
+                status="active",
+                expires_at=None,
+                clearance_level=clearance,
+            )
+        candidates.append((item, membership, role))
+
+    visible = []
+    for item, membership, role in candidates:
+        if membership is None or membership.status != "active":
+            continue
+        if membership.expires_at is not None and membership.expires_at <= now:
             continue
         try:
             if parse_level(membership.clearance_level) < parse_level(item.classification_level):
                 continue
         except ValueError:
             continue
-        if payload not in visible:
-            visible.append(payload)
+        visible.append(_serialize(item, role))
     return visible
 
 
