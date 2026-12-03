@@ -50,7 +50,7 @@ La perdita simultanea dell'autenticatore e di tutti i codici di recupero richied
 
 ## Registrazione, verifica email e recupero password
 
-La registrazione è disponibile su `POST /api/v1/auth/register`. Richiede l'ID installazione, nome visualizzato, email e password conforme alla policy. Crea un'identità `pending`, una credenziale Argon2id e un token di verifica monouso. **Non assegna automaticamente membership o accesso a indagini**: dopo la verifica email, l'utente deve ricevere e accettare un invito organizzativo valido.
+La registrazione è disponibile su `POST /api/v1/auth/register` solo quando `MOSAIC_REGISTRATION_ENABLED=true` (default: `false`). Richiede l'ID installazione, nome visualizzato, email e password conforme alla policy. Crea un'identità `pending`, una credenziale Argon2id e un token di verifica monouso. **Non assegna automaticamente membership o accesso a indagini**: dopo la verifica email, l'utente deve ricevere e accettare un invito organizzativo valido.
 
 La verifica usa `POST /api/v1/auth/verify-email`. Il token è generato con entropia crittografica, memorizzato soltanto come SHA-256, ha validità di 30 minuti ed è consumato con lock transazionale. Il login continua a rifiutare gli account non verificati. `POST /api/v1/auth/resend-verification` sostituisce e revoca i precedenti token pendenti.
 
@@ -68,7 +68,7 @@ Il backend supporta SMTP con STARTTLS e verifica TLS del certificato. Configurar
 
 Non viene fornito un provider preconfigurato né un fallback che restituisca i token via API. Se le variabili non sono configurate, le operazioni che richiedono email falliscono con HTTP 503 prima di creare nuovi token. Gli errori transitori di consegna non vengono esposti all'utente né registrano destinatario/token nei log; è possibile richiedere un nuovo invio. La consegna è sincrona nel processo API: per carichi elevati va spostata su outbox/worker con retry e osservabilità dedicati.
 
-Gli endpoint pubblici applicano rate limiting persistente per installazione, indirizzo/subject e IP. Le risposte di registrazione, reinvio e richiesta reset non confermano se un indirizzo è registrato. Le operazioni sono tenant-scoped con RLS FORCE.
+Gli endpoint pubblici applicano rate limiting persistente per installazione, indirizzo/subject e IP. La registrazione è opt-in e resta disabilitata per impostazione predefinita. Le risposte di registrazione, reinvio e richiesta reset non confermano se un indirizzo è registrato. Le operazioni sono tenant-scoped con RLS FORCE.
 
 ### Limiti e verifiche richieste
 
