@@ -251,3 +251,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Un partecipante individuale esplicitamente sospeso/revocato non riottiene accesso tramite un grant team: il diniego individuale prevale. I grant di team non trasferiscono ownership né permettono gestione partecipanti.
 - La lista indagini include anche quelle accessibili tramite team, sempre filtrate per organizzazione, stato, scadenze e clearance. La UI Teams & Units include gestione dei grant e revoche.
 - Limite attuale: il grant assegna un ruolo comune a tutti i membri attivi del team; non esiste ancora un override per singolo membro o una sincronizzazione di notifiche. Le verifiche end-to-end con database PostgreSQL sono in CI e non sono ancora state osservate sul commit finale di questa implementazione.
+
+
+### Condivisione tra organizzazioni — 03/12/2026
+- Aggiunta migrazione `0021_investigation_org_shares` e modello `investigations.investigation_organization_shares`: grant esplicito da organizzazione proprietaria a organizzazione destinataria, con FK composite, RLS ENABLE/FORCE, stato revocabile, ruolo e scadenza.
+- Owner/Admin dell'indagine possono concedere o revocare accesso a un'organizzazione attiva della stessa installazione. Ruoli ammessi: `viewer` e `operator`; nessuna ownership o amministrazione viene trasferita.
+- Gli utenti destinatari accedono solo se hanno membership attiva e non scaduta nell'organizzazione destinataria e clearance sufficiente per la classificazione dell'indagine. Il controllo viene ripetuto a ogni richiesta.
+- Le indagini condivise sono incluse nel workspace dell'utente destinatario; le revoche individuali esplicite restano prevalenti. Ogni grant/revoca è registrato nella catena attività dell'indagine.
+- Limite attuale: condivisione cross-organization limitata alla stessa installazione. La federazione tra installazioni resta separata e non implementata da questo incremento.
