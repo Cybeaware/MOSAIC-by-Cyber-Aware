@@ -347,7 +347,12 @@ def _recover_stale_jobs(
                 | Worker.status.in_({"revoked", "offline", "quarantined"})
             ),
         )
-        .order_by(Job.created_at.asc())
+        .order_by(
+            Job.priority.desc(),
+            Job.deadline_at.asc().nullslast(),
+            Job.created_at.asc(),
+            Job.id.asc(),
+        )
         .limit(100)
         .with_for_update(of=Job, skip_locked=True)
     ).all()
