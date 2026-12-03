@@ -257,6 +257,10 @@ def update_membership(
     if target.role_code.lower() == "owner":
         raise HTTPException(status_code=403, detail="La membership Owner non può essere modificata da questo endpoint.")
     changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
+    if target.status == "invited" and changes.get("status") == "active":
+        raise HTTPException(status_code=409, detail="Una membership invitata deve essere attivata accettando l'invito.")
+    if target.status == "revoked" and changes.get("status") == "active":
+        raise HTTPException(status_code=409, detail="Una membership revocata richiede un nuovo invito organizzativo.")
     if not changes:
         raise HTTPException(status_code=422, detail="Nessuna modifica indicata.")
     if grantor.role_code.lower() != "owner" and target.role_code.lower() == "admin":
