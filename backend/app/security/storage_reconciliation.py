@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 
 from app.db.session import SessionLocal
 from app.models import EvidenceFile
-from app.storage.evidence import EvidenceObjectVersion, get_evidence_storage
+from app.storage.evidence import EvidenceObjectVersion, create_evidence_storage
 
 
 logger = logging.getLogger(__name__)
@@ -145,7 +145,12 @@ def _verify_expected_contents(storage, expected_records: list[dict], observed_ve
                 record["hash_algorithm"],
             )
             size_matches = result.get("size_bytes") == record["size_bytes"]
-            status = result["status"] if size_matches else "size_mismatch"
+            if result["status"] in {"unsupported_algorithm", "invalid_expected_digest"}:
+                status = result["status"]
+            elif not size_matches:
+                status = "size_mismatch"
+            else:
+                status = result["status"]
             checks.append({
                 "evidence_file_id": record["evidence_file_id"],
                 "key": record["key"],
@@ -192,7 +197,7 @@ def reconcile_installation(installation_id: UUID) -> dict:
             continue
 
         try:
-            storage = get_evidence_storage(backend)
+            storage = create_evidence_storage(backend, read_only=True)
             observed = list(storage.iter_object_versions(prefix=f"{installation_id}/"))
             diff = compare_object_inventory(expected_items, observed)
             content_checks = _verify_expected_contents(storage, records, observed)
