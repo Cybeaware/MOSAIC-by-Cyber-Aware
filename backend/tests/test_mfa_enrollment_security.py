@@ -51,7 +51,7 @@ def test_login_recovery_code_contract_is_single_factor():
     from pydantic import ValidationError
     from app.api.v1.auth import LoginRequest
 
-    base = {"email": "analyst@example.test", "password": "CorrectHorseBatteryStaple!2026"}
+    base = {"email": "analyst@mosaic-platform.com", "password": "CorrectHorseBatteryStaple!2026"}
     payload = LoginRequest(**base, recovery_code="a" * 24)
     assert payload.recovery_code == "a" * 24
     with pytest.raises(ValidationError):
