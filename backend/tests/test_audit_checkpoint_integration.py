@@ -232,6 +232,14 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
         invalid_signature = verify_audit_checkpoint(UUID(second_created["id"]), actor, db)
         assert invalid_signature["is_valid"] is False
         assert invalid_signature["signature_valid"] is False
+
+        monkeypatch.setenv(
+            "MOSAIC_AUDIT_VERIFY_KEY",
+            base64.urlsafe_b64encode(public_raw).decode("ascii").rstrip("="),
+        )
+        with pytest.raises(HTTPException) as no_new_events:
+            create_audit_checkpoint(actor, db)
+        assert no_new_events.value.status_code == 409
         with pytest.raises(HTTPException) as no_new_events:
             create_audit_checkpoint(actor, db)
         assert no_new_events.value.status_code == 409
