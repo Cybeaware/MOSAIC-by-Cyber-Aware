@@ -291,6 +291,12 @@ def claim_next_job(
             continue
         if not required_capabilities.issubset(available_capabilities):
             continue
+        if worker.worker.capacity_cpu < int(manifest.get("minimum_cpu", 1)):
+            continue
+        if worker.worker.capacity_memory_mb < int(manifest.get("minimum_memory_mb", 256)):
+            continue
+        if job.timeout_seconds > 60:
+            continue
         if job_level > worker_clearance or job_level > module_clearance:
             continue
         if manifest.get("network_policy") != "none":
