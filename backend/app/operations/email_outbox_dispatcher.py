@@ -18,12 +18,12 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 
 from app.db.session import tenant_session
-from app.models import Organization, OrganizationInvitation, User, UserEmail
+from app.models import EmailActionToken, Organization, OrganizationInvitation, User, UserEmail
 from app.operations.outbox import claim_outbox_batch, mark_outbox_published, retry_outbox_event
-from app.security.email_delivery import decrypt_email_outbox_token, send_organization_invitation_email
+from app.security.email_delivery import decrypt_email_outbox_token, send_account_action_email, send_organization_invitation_email
 
 logger = logging.getLogger("mosaic.email_outbox_dispatcher")
-EVENT_TYPE = "organization.invitation.email_requested"
+EVENT_TYPES = {"organization.invitation.email_requested", "account.action.email_requested"}
 CONSUMER_ID = f"email-outbox:{uuid4()}"
 
 
@@ -32,18 +32,19 @@ def _now() -> datetime:
 
 
 def dispatch_once(installation_id: UUID, *, batch_size: int = 20) -> dict[str, int]:
-    """Invia un batch: claim/lettura e ACK/retry avvengono in transazioni distinte."""
+    """Invia email invito/account da Outbox; claim e ACK/retry sono transazioni distinte."""
     if not 1 <= batch_size <= 100:
         raise ValueError("batch_size deve essere compreso tra 1 e 100.")
 
     with tenant_session(installation_id) as db:
         rows = claim_outbox_batch(
             db, installation_id=installation_id, dispatcher_id=CONSUMER_ID,
-            batch_size=batch_size, event_types={EVENT_TYPE},
+            batch_size=batch_size, event_types=EVENT_TYPES,
         )
         events = [
             {"id": row.id, "lease_token": row.lease_token,
-             "payload": dict(row.payload), "aggregate_id": row.aggregate_id}
+             "event_type": row.event_type, "payload": dict(row.payload),
+             "aggregate_id": row.aggregate_id}
             for row in rows
         ]
 
@@ -51,59 +52,122 @@ def dispatch_once(installation_id: UUID, *, batch_size: int = 20) -> dict[str, i
     for event in events:
         try:
             payload = event["payload"]
-            invitation_id = UUID(str(payload["invitation_id"]))
-            invited_user_id = UUID(str(payload["invited_user_id"]))
-            if invitation_id != event["aggregate_id"]:
-                raise ValueError("INVITATION_AGGREGATE_MISMATCH")
+            recipient = display_name = token = None
+            if event["event_type"] == "organization.invitation.email_requested":
+                invitation_id = UUID(str(payload["invitation_id"]))
+                invited_user_id = UUID(str(payload["invited_user_id"]))
+                if invitation_id != event["aggregate_id"]:
+                    raise ValueError("INVITATION_AGGREGATE_MISMATCH")
 
-            with tenant_session(installation_id) as db:
-                invitation = db.scalar(select(OrganizationInvitation).where(
-                    OrganizationInvitation.id == invitation_id,
-                    OrganizationInvitation.installation_id == installation_id,
-                    OrganizationInvitation.invited_user_id == invited_user_id,
-                ))
-                if invitation is None or invitation.status != "pending" or invitation.expires_at <= _now():
-                    acknowledged = mark_outbox_published(
-                        db, installation_id=installation_id, event_id=event["id"],
-                        lease_token=event["lease_token"],
-                    )
-                    if acknowledged:
-                        skipped += 1
-                    continue
+                with tenant_session(installation_id) as db:
+                    invitation = db.scalar(select(OrganizationInvitation).where(
+                        OrganizationInvitation.id == invitation_id,
+                        OrganizationInvitation.installation_id == installation_id,
+                        OrganizationInvitation.invited_user_id == invited_user_id,
+                    ))
+                    if invitation is None or invitation.status != "pending" or invitation.expires_at <= _now():
+                        acknowledged = mark_outbox_published(
+                            db, installation_id=installation_id, event_id=event["id"],
+                            lease_token=event["lease_token"],
+                        )
+                        if acknowledged:
+                            skipped += 1
+                        continue
+                    user = db.scalar(select(User).where(
+                        User.id == invited_user_id,
+                        User.identity_installation_id == installation_id,
+                        User.status == "active",
+                    ))
+                    email_row = db.scalar(select(UserEmail).where(
+                        UserEmail.user_id == invited_user_id,
+                        UserEmail.identity_installation_id == installation_id,
+                        UserEmail.verified_at.is_not(None),
+                    ))
+                    organization = db.scalar(select(Organization).where(
+                        Organization.id == invitation.organization_id,
+                        Organization.installation_id == installation_id,
+                        Organization.status == "active",
+                    ))
+                    if user is None or email_row is None or organization is None:
+                        raise ValueError("INVITATION_RECIPIENT_OR_ORGANIZATION_UNAVAILABLE")
+                    recipient = email_row.normalized_email
+                    display_name = user.display_name
+                    organization_name = organization.name
+                    role_code = invitation.role_code
+                    expires_at = invitation.expires_at
 
-                user = db.scalar(select(User).where(
-                    User.id == invited_user_id,
-                    User.identity_installation_id == installation_id,
-                    User.status == "active",
-                ))
-                email_row = db.scalar(select(UserEmail).where(
-                    UserEmail.user_id == invited_user_id,
-                    UserEmail.identity_installation_id == installation_id,
-                    UserEmail.verified_at.is_not(None),
-                ))
-                organization = db.scalar(select(Organization).where(
-                    Organization.id == invitation.organization_id,
-                    Organization.installation_id == installation_id,
-                    Organization.status == "active",
-                ))
-                if user is None or email_row is None or organization is None:
-                    raise ValueError("INVITATION_RECIPIENT_OR_ORGANIZATION_UNAVAILABLE")
-                recipient = email_row.normalized_email
-                display_name = user.display_name
-                organization_name = organization.name
-                role_code = invitation.role_code
-                expires_at = invitation.expires_at
+                token = decrypt_email_outbox_token(
+                    envelope=payload["encrypted_token"],
+                    installation_id=str(installation_id),
+                    invitation_id=str(invitation_id),
+                )
+                send_organization_invitation_email(
+                    recipient=recipient, display_name=display_name,
+                    organization_name=organization_name, role_code=role_code,
+                    token=token, installation_id=str(installation_id), expires_at=expires_at,
+                )
 
-            token = decrypt_email_outbox_token(
-                envelope=payload["encrypted_token"],
-                installation_id=str(installation_id),
-                invitation_id=str(invitation_id),
-            )
-            send_organization_invitation_email(
-                recipient=recipient, display_name=display_name,
-                organization_name=organization_name, role_code=role_code,
-                token=token, installation_id=str(installation_id), expires_at=expires_at,
-            )
+            elif event["event_type"] == "account.action.email_requested":
+                action_token_id = UUID(str(payload["action_token_id"]))
+                user_id = UUID(str(payload["user_id"]))
+                purpose = str(payload["purpose"])
+                if action_token_id != event["aggregate_id"] or purpose not in {"email_verification", "password_reset"}:
+                    raise ValueError("ACCOUNT_ACTION_AGGREGATE_OR_PURPOSE_INVALID")
+
+                with tenant_session(installation_id) as db:
+                    action_token = db.scalar(select(EmailActionToken).where(
+                        EmailActionToken.id == action_token_id,
+                        EmailActionToken.identity_installation_id == installation_id,
+                        EmailActionToken.user_id == user_id,
+                        EmailActionToken.purpose == purpose,
+                    ))
+                    if (
+                        action_token is None or action_token.used_at is not None
+                        or action_token.revoked_at is not None or action_token.expires_at <= _now()
+                    ):
+                        acknowledged = mark_outbox_published(
+                            db, installation_id=installation_id, event_id=event["id"],
+                            lease_token=event["lease_token"],
+                        )
+                        if acknowledged:
+                            skipped += 1
+                        continue
+                    user = db.scalar(select(User).where(
+                        User.id == user_id,
+                        User.identity_installation_id == installation_id,
+                    ))
+                    email_row = db.scalar(select(UserEmail).where(
+                        UserEmail.user_id == user_id,
+                        UserEmail.identity_installation_id == installation_id,
+                    ))
+                    expected_status = "pending" if purpose == "email_verification" else "active"
+                    if user is None or email_row is None or user.status != expected_status:
+                        raise ValueError("ACCOUNT_ACTION_RECIPIENT_UNAVAILABLE")
+                    if purpose == "email_verification" and email_row.verified_at is not None:
+                        acknowledged = mark_outbox_published(
+                            db, installation_id=installation_id, event_id=event["id"],
+                            lease_token=event["lease_token"],
+                        )
+                        if acknowledged:
+                            skipped += 1
+                        continue
+                    if purpose == "password_reset" and email_row.verified_at is None:
+                        raise ValueError("PASSWORD_RESET_EMAIL_NOT_VERIFIED")
+                    recipient = email_row.email
+                    display_name = user.display_name
+
+                token = decrypt_email_outbox_token(
+                    envelope=payload["encrypted_token"],
+                    installation_id=str(installation_id),
+                    invitation_id=str(action_token_id),
+                    purpose="account-action",
+                )
+                send_account_action_email(
+                    recipient=recipient, display_name=display_name,
+                    token=token, installation_id=str(installation_id), purpose=purpose,
+                )
+            else:
+                raise ValueError("UNSUPPORTED_EMAIL_EVENT_TYPE")
 
             with tenant_session(installation_id) as db:
                 acknowledged = mark_outbox_published(
@@ -113,7 +177,6 @@ def dispatch_once(installation_id: UUID, *, batch_size: int = 20) -> dict[str, i
             if acknowledged:
                 sent += 1
             else:
-                # In caso di lease perso, la riconsegna è preferibile alla perdita.
                 retried += 1
 
         except Exception as exc:
@@ -159,7 +222,7 @@ def run_loop(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="MOSAIC organization invitation email outbox dispatcher")
+    parser = argparse.ArgumentParser(description="MOSAIC durable email outbox dispatcher")
     parser.add_argument("--installation-id", required=True, type=UUID)
     parser.add_argument("--loop", action="store_true")
     parser.add_argument("--interval-seconds", type=int, default=15)
