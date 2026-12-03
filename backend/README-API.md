@@ -333,3 +333,14 @@ Il report JSON:
 - restituisce solo metadati/digest, mai i byte del file.
 
 Codice di uscita: `0` se lo stato è `ok`, `2` se è richiesta revisione o il provider non è verificabile. Conservare il report in un archivio amministrativo protetto, associandolo all'Installation ID e al timestamp. Non considerare un digest corrispondente come prova di autenticità della fonte, veridicità o completezza storica. Il comando non esegue backup, restore, cancellazioni o verifica Object Lock/WORM.
+
+
+### Keyring Ed25519 per i checkpoint audit
+Configurazione opzionale:
+- \`MOSAIC_AUDIT_SIGNING_KEYRING\`: JSON con \`key_id: chiave privata Ed25519 Base64 URL-safe\` (32 byte).
+- \`MOSAIC_AUDIT_VERIFY_KEYRING\`: JSON con \`key_id: chiave pubblica Ed25519 Base64 URL-safe\` (32 byte).
+- \`MOSAIC_AUDIT_ACTIVE_KEY_ID\`: ID della coppia attiva per le nuove firme.
+
+Ogni nuovo checkpoint registra \`signing_key_id\`; la verifica seleziona la chiave pubblica associata a ciascun checkpoint, così le firme precedenti restano verificabili dopo il cambio della chiave attiva. Le chiavi pubbliche storiche devono essere conservate finché esistono checkpoint firmati con i relativi ID. L'assenza di una chiave storica produce verifica negativa/fail-closed. I checkpoint precedenti alla migrazione mantengono \`signing_key_id = NULL\` e usano la configurazione legacy \`MOSAIC_AUDIT_KEY_ID\` (default) e \`MOSAIC_AUDIT_VERIFY_KEY\` / chiave pubblica derivata dalla privata legacy.
+
+Il keyring configurato tramite environment/secret manager è un meccanismo applicativo, non un'integrazione KMS/HSM. Distribuzione sicura, generazione, backup, revoca, recovery, approvazione a doppio controllo e audit del provider restano da integrare e verificare. Non rimuovere una chiave pubblica storica se è ancora necessaria a checkpoint conservati.
