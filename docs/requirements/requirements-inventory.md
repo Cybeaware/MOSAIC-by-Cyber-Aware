@@ -71,3 +71,12 @@ Queste funzioni non equivalgono a immutabilità forense, autenticità della font
 ## Regola di completamento
 
 Ogni requisito dovrà avere: ID tracciabile, criterio di accettazione, componente proprietario, dipendenze, test, evidenza del risultato e stato aggiornato. Nessun test viene marcato superato senza output riproducibile.
+
+## Revisione di sicurezza incrementale — 03/12/2026
+
+Durante la revisione del flusso di autenticazione e del knowledge graph sono state applicate due correzioni:
+
+- La risposta di login include ora `user.mfa_verified`, oltre al campo top-level, perché il client React conserva l'oggetto `user` come stato di sessione.
+- L'azione `graph.verify` è concessa esclusivamente al ruolo Owner. Admin e Operator possono continuare a operare sulle altre capacità esplicitamente previste, ma non confermare una relazione come verificata.
+
+È stato aggiunto un test unitario che verifica la matrice Owner/Admin/Operator per `graph.verify`. **Esito del nuovo test: IN ATTESA DI ESECUZIONE CI**; non viene conteggiato nei 95 test precedentemente riportati come superati.
