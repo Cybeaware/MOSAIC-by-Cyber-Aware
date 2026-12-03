@@ -16,7 +16,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
@@ -50,6 +50,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
     otp: str | None = Field(default=None, pattern=r"^\d{6}$")
     recovery_code: str | None = Field(default=None, min_length=20, max_length=64)
+
+    @model_validator(mode="after")
+    def require_single_mfa_factor(self):
+        if self.otp and self.recovery_code:
+            raise ValueError("Usa il codice TOTP oppure un codice di recupero, non entrambi.")
+        return self
 
 
 
@@ -263,8 +269,6 @@ def login(
     # consente solo il completamento dell'enrollment TOTP, non le API operative.
     mfa_verified = False
     mfa_recovery_used = False
-    if payload.otp and payload.recovery_code:
-        raise HTTPException(status_code=422, detail="Usa il codice TOTP oppure un codice di recupero, non entrambi.")
     if mfa_method is not None:
         if payload.recovery_code:
             recovery_digest = sha256(payload.recovery_code.encode("utf-8")).hexdigest()
