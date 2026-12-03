@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import uuid4, UUID
 
@@ -158,6 +158,80 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
         assert verified["checkpoint_hash_valid"] is True
         assert verified["signature_valid"] is True
 
+        # Inserisce un secondo evento linked e crea un secondo checkpoint.
+        second_event_id = uuid4()
+        second_time = now + timedelta(seconds=1)
+        second_body = {
+            "event_id": str(second_event_id),
+            "installation_id": str(installation_id),
+            "actor_type": "user",
+            "actor_reference": str(owner_user_id),
+            "action": "test.checkpoint.second",
+            "result": "success",
+            "reason": "Second synthetic integration event",
+            "source": "api",
+            "occurred_at": second_time.isoformat(),
+            "previous_hash": event_hash,
+        }
+        second_hash = sha256(
+            json.dumps(
+                second_body,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        db.add(SecurityAuditEvent(
+            id=second_event_id,
+            installation_id=installation_id,
+            actor_type="user",
+            actor_reference=str(owner_user_id),
+            action="test.checkpoint.second",
+            result="success",
+            reason="Second synthetic integration event",
+            source="api",
+            resource_type=None,
+            resource_id=None,
+            correlation_id=None,
+            policy_version=None,
+            occurred_at=second_time,
+            previous_hash=event_hash,
+            event_hash=second_hash,
+            details={},
+        ))
+        db.commit()
+
+        # Avanza solo l'orologio applicativo per simulare la soglia temporale
+        # senza modificare il checkpoint append-only né attendere cinque minuti.
+        import app.api.v1.audit as audit_api
+        class FutureDateTime:
+            @classmethod
+            def now(cls, tz=None):
+                return now + timedelta(minutes=6)
+        monkeypatch.setattr(audit_api, "datetime", FutureDateTime)
+
+        second_created = create_audit_checkpoint(actor, db)
+        assert second_created["sequence_number"] == 2
+        assert second_created["event_count"] == 1
+        second_verified = verify_audit_checkpoint(UUID(second_created["id"]), actor, db)
+        assert second_verified["is_valid"] is True
+        assert second_verified["previous_checkpoint_valid"] is True
+        assert second_verified["coverage_valid"] is True
+        assert second_verified["merkle_root_valid"] is True
+        assert second_verified["signature_valid"] is True
+
+        # Una chiave pubblica diversa non può validare la firma di nessun
+        # checkpoint della sequenza.
+        wrong_key = Ed25519PrivateKey.generate().public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        monkeypatch.setenv(
+            "MOSAIC_AUDIT_VERIFY_KEY",
+            base64.urlsafe_b64encode(wrong_key).decode("ascii").rstrip("="),
+        )
+        invalid_signature = verify_audit_checkpoint(UUID(second_created["id"]), actor, db)
+        assert invalid_signature["is_valid"] is False
+        assert invalid_signature["signature_valid"] is False
         with pytest.raises(HTTPException) as no_new_events:
             create_audit_checkpoint(actor, db)
         assert no_new_events.value.status_code == 409
