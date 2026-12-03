@@ -214,6 +214,26 @@ Conservare `MOSAIC_AUDIT_SIGNING_KEY` solo in un secret manager/KMS e distribuir
 Creazione e consultazione installation-wide richiedono Owner attivo con MFA. Il checkpoint viene registrato append-only. L'alpha non invia timestamp a una TSA, non scrive prove su un servizio esterno e restituisce `external_anchor_status=not_anchored`: non interpretare una firma interna come attestazione temporale indipendente.
 
 
+### Scheduler autonomo checkpoint audit
+
+Oltre al comando one-shot, è disponibile la modalità daemon:
+
+```bash
+MOSAIC_AUDIT_INSTALLATION_ID="<installation-uuid>" \
+python -m app.security.audit_checkpoint_scheduler --loop --interval-seconds 60
+```
+
+L'intervallo ammesso è 10–3600 secondi (default 60). Ogni ciclo richiama il servizio che applica le soglie checkpoint (5 minuti o 10.000 nuovi eventi); se non è dovuto, non crea un checkpoint vuoto. Il processo gestisce SIGINT/SIGTERM e riprova dopo errori temporanei, senza scrivere dettagli potenzialmente sensibili nei log.
+
+Con Docker Compose è disponibile il servizio opzionale `audit-checkpoint-scheduler` nel profilo `operations`:
+
+```bash
+docker compose --profile operations up -d audit-checkpoint-scheduler
+docker compose logs -f audit-checkpoint-scheduler
+```
+
+Il container usa il ruolo `mosaic_runtime` non-owner/NOBYPASSRLS, una sola installation ID e la chiave di firma dal secret manager. Non usa il ruolo amministrativo delle migrazioni. Per più installazioni serve un servizio separato per ciascun ID. La disponibilità del daemon e la rotazione/gestione della chiave restano responsabilità del deployment.
+
 ### Pianificazione periodica checkpoint
 
 Il comando one-shot `python -m app.security.audit_checkpoint_scheduler` controlla una singola installazione. Impostare:
