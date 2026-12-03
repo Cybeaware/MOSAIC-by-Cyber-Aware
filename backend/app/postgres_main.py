@@ -14,6 +14,7 @@ from app.api.v1.graph import router as graph_router
 from app.api.v1.modules import router as modules_router
 from app.api.v1.workers import router as workers_router
 from app.api.v1.jobs import router as jobs_router
+from app.api.internal_worker import router as worker_internal_router
 
 
 app = FastAPI(
