@@ -52,3 +52,33 @@ Al completamento dell'enrollment TOTP vengono generati 10 codici di recupero cas
 Il login accetta in alternativa al TOTP un codice di recupero. Una sessione autenticata in questo modo è marcata `mfa_recovery_used` ed è limitata alle route TOTP di stato, enrollment e verifica: l'utente deve sostituire l'autenticatore prima di accedere alle funzioni operative. La nuova verifica genera un nuovo set di codici e revoca il precedente. I codici non sono recuperabili dall'API dopo la loro visualizzazione iniziale.
 
 La perdita simultanea dell'autenticatore e di tutti i codici di recupero richiede ancora una procedura amministrativa break-glass, che deve essere progettata e testata prima dell'uso in produzione.
+
+
+## Registrazione, verifica email e recupero password
+
+La registrazione è disponibile su `POST /api/v1/auth/register`. Richiede l'ID installazione, nome visualizzato, email e password conforme alla policy. Crea un'identità `pending`, una credenziale Argon2id e un token di verifica monouso. **Non assegna automaticamente membership o accesso a indagini**: dopo la verifica email, l'utente deve ricevere e accettare un invito organizzativo valido.
+
+La verifica usa `POST /api/v1/auth/verify-email`. Il token è generato con entropia crittografica, memorizzato soltanto come SHA-256, ha validità di 30 minuti ed è consumato con lock transazionale. Il login continua a rifiutare gli account non verificati. `POST /api/v1/auth/resend-verification` sostituisce e revoca i precedenti token pendenti.
+
+Il recupero password usa `POST /api/v1/auth/password/forgot` e `POST /api/v1/auth/password/reset`. La risposta pubblica di richiesta è uniforme per account esistenti e inesistenti. Il token è monouso, scade dopo 30 minuti e viene salvato solo come digest. Il reset applica la policy password, aggiorna Argon2id, consuma il token, revoca gli altri token di reset e revoca tutte le sessioni attive. L'eventuale MFA rimane attiva e sarà richiesta al login successivo.
+
+### Provider SMTP
+
+Il backend supporta SMTP con STARTTLS e verifica TLS del certificato. Configurare tramite secret manager:
+- `MOSAIC_EMAIL_SMTP_HOST`
+- `MOSAIC_EMAIL_SMTP_PORT` (default 587)
+- `MOSAIC_EMAIL_SMTP_USERNAME`
+- `MOSAIC_EMAIL_SMTP_PASSWORD`
+- `MOSAIC_EMAIL_FROM`
+- `MOSAIC_PUBLIC_APP_URL` (HTTPS obbligatorio fuori da localhost)
+
+Non viene fornito un provider preconfigurato né un fallback che restituisca i token via API. Se le variabili non sono configurate, le operazioni che richiedono email falliscono con HTTP 503 prima di creare nuovi token. Gli errori transitori di consegna non vengono esposti all'utente né registrano destinatario/token nei log; è possibile richiedere un nuovo invio. La consegna è sincrona nel processo API: per carichi elevati va spostata su outbox/worker con retry e osservabilità dedicati.
+
+Gli endpoint pubblici applicano rate limiting persistente per installazione, indirizzo/subject e IP. Le risposte di registrazione, reinvio e richiesta reset non confermano se un indirizzo è registrato. Le operazioni sono tenant-scoped con RLS FORCE.
+
+### Limiti e verifiche richieste
+
+- Il provider SMTP deve essere configurato e collaudato dal deployment owner: nessuna credenziale reale è inclusa nel repository.
+- Il link email contiene un token nella query string della pagina frontend; il client lo rimuove dalla barra indirizzi subito dopo averlo letto. Il reverse proxy e i sistemi di analytics non devono registrare query string sensibili.
+- Non è ancora implementata una verifica DNS del dominio mittente (SPF/DKIM/DMARC) né un provider API dedicato.
+- Le suite CI verificano schema, contratti, migrazioni e build, ma occorrono test end-to-end con SMTP sandbox per deliverability, link, rate limiting, concorrenza, riuso/scadenza token e revoca sessioni.
