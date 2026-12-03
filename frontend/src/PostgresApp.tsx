@@ -818,10 +818,10 @@ export default function PostgresApp() {
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
-            ['Collaboration', Users]
+            ['Collaboration', Users], ['Classification', ShieldCheck]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId) }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId) }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -1070,6 +1070,80 @@ export default function PostgresApp() {
                 </tbody></table></div>}
             </section>
             <p className="pg-disclaimer">La proprietà può essere trasferita soltanto dall’Owner a un partecipante attivo. Gli Admin possono gestire i partecipanti ma non trasferire o cancellare definitivamente l’indagine. La creazione dell’invito non invia automaticamente un’email: il token deve essere consegnato tramite un canale sicuro.</p>
+          </>}
+          {view === 'Classification' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">DATA GOVERNANCE / CLASSIFICATION</div><h1>Classification<span>.</span></h1><p>Le livelli di protezione possono aumentare automaticamente, ma non diminuire senza approvazione separata.</p></div><div className="pg-counter"><ShieldCheck size={18}/><b>{classification?.policy_version ? '1' : '0'}</b><small>policy deterministica</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Indagine
+                <select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)}>
+                  <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>
+              <button className="pg-secondary" onClick={() => void loadClassification(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button>
+            </div>
+            {classification && <>
+              <div className="pg-graph-grid">
+                <section className="pg-panel">
+                  <div className="pg-panel-head"><div><h2>Classificazione dell'indagine</h2><p>Il livello dell'indagine viene ereditato dai reperti e dai dati derivati.</p></div><ShieldCheck size={18}/></div>
+                  <div className="pg-classification-level"><span>Livello attuale</span><b>{classification.investigation.classification_level}</b></div>
+                  <form className="pg-stack-form" onSubmit={event => { event.preventDefault(); void raiseClassification('investigation', classification.investigation.id) }}>
+                    <label>Innalza a<select value={classificationTarget} onChange={event => setClassificationTarget(event.target.value)}>
+                      <option value="internal">Interno</option><option value="confidential">Riservato</option><option value="highly_confidential">Altamente riservato</option>
+                    </select></label>
+                    <button className="pg-primary compact" type="submit"><ShieldCheck size={15}/> Innalza classificazione</button>
+                  </form>
+                </section>
+                <section className="pg-panel">
+                  <div className="pg-panel-head"><div><h2>Classificazione reperti</h2><p>Un reperto non può essere meno protetto dell'indagine che lo contiene.</p></div><Archive size={18}/></div>
+                  {classification.evidence.length === 0 ? <div className="pg-empty"><Archive size={23}/><b>Nessun reperto</b><p>Non ci sono reperti nell'indagine selezionata.</p></div> : <form className="pg-stack-form" onSubmit={event => { event.preventDefault(); void raiseClassification('evidence', classificationEvidenceId) }}>
+                    <label>Reperto<select value={classificationEvidenceId} onChange={event => setClassificationEvidenceId(event.target.value)}>{classification.evidence.map(item => <option key={item.id} value={item.id}>{item.title} · {item.classification_level}</option>)}</select></label>
+                    <label>Nuovo livello<select value={classificationTarget} onChange={event => setClassificationTarget(event.target.value)}><option value="internal">Interno</option><option value="confidential">Riservato</option><option value="highly_confidential">Altamente riservato</option></select></label>
+                    <button className="pg-primary compact" type="submit" disabled={!classificationEvidenceId}><ShieldCheck size={15}/> Innalza reperto e indagine</button>
+                  </form>}
+                </section>
+              </div>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Reperti e livelli effettivi</h2><p>Il valore mostrato include l'ereditarietà dall'indagine.</p></div><span className="pg-status">{classification.evidence.length} record</span></div>
+                {classification.evidence.length === 0 ? <p className="pg-muted">Nessun reperto da classificare.</p> : <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>REPERTO</th><th>LIVELLO EFFETTIVO</th><th>ID RISORSA</th></tr></thead><tbody>{classification.evidence.map(item => <tr key={item.id}><td><b>{item.title}</b></td><td><span className="pg-status">{item.classification_level}</span></td><td><code>{item.id}</code></td></tr>)}</tbody></table></div>}
+              </section>
+              <div className="pg-graph-grid">
+                <section className="pg-panel">
+                  <div className="pg-panel-head"><div><h2>Richiedi declassificazione</h2><p>Richiesta motivata; non modifica subito il livello di protezione.</p></div><KeyRound size={18}/></div>
+                  <form className="pg-stack-form" onSubmit={createDeclassificationRequest}>
+                    <label>Risorsa<select value={declassificationResourceType} onChange={event => {
+                      setDeclassificationResourceType(event.target.value)
+                      setDeclassificationResourceId(event.target.value === 'investigation' ? classification.investigation.id : (classification.evidence[0]?.id || ''))
+                    }}><option value="investigation">Intera indagine</option><option value="evidence">Singolo reperto</option></select></label>
+                    {declassificationResourceType === 'evidence' && <label>Reperto<select value={declassificationResourceId} onChange={event => setDeclassificationResourceId(event.target.value)}>{classification.evidence.map(item => <option key={item.id} value={item.id}>{item.title} · {item.classification_level}</option>)}</select></label>}
+                    <label>Livello richiesto<select value={declassificationTarget} onChange={event => setDeclassificationTarget(event.target.value)}><option value="public">Pubblico</option><option value="internal">Interno</option><option value="confidential">Riservato</option></select></label>
+                    <label>Motivazione<textarea rows={3} minLength={10} maxLength={4000} value={declassificationReason} onChange={event => setDeclassificationReason(event.target.value)} placeholder="Spiega la base documentale e il motivo della richiesta…"/></label>
+                    <button className="pg-primary compact" type="submit" disabled={!declassificationResourceId || declassificationReason.trim().length < 10}><Plus size={15}/> Invia richiesta</button>
+                  </form>
+                </section>
+                <section className="pg-panel">
+                  <div className="pg-panel-head"><div><h2>Valutazione indipendente</h2><p>Solo Owner/Admin con MFA possono approvare o respingere. Il richiedente non può auto-approvare.</p></div><ShieldCheck size={18}/></div>
+                  <form className="pg-stack-form" onSubmit={event => event.preventDefault()}>
+                    <label>Riferimento approvazione<input value={approvalReference} onChange={event => setApprovalReference(event.target.value)} placeholder="APPROVAL-..." maxLength={160}/></label>
+                    <label>Motivazione decisione<textarea rows={3} value={decisionReason} onChange={event => setDecisionReason(event.target.value)} maxLength={2000} placeholder="Motiva approvazione o rifiuto…"/></label>
+                  </form>
+                </section>
+              </div>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Richieste di declassificazione</h2><p>Le richieste approvate sono applicate solo dopo la verifica della separazione dei compiti.</p></div><span className="pg-status">{declassificationRequests.length} richieste</span></div>
+                {declassificationRequests.length === 0 ? <div className="pg-empty"><KeyRound size={23}/><b>Nessuna richiesta</b><p>Non sono presenti richieste visibili per questa indagine.</p></div> : <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>RISORSA</th><th>DA → A</th><th>RICHIEDENTE</th><th>STATO</th><th>DECISIONE</th></tr></thead><tbody>{declassificationRequests.map(item => <tr key={item.request_id}><td><b>{item.resource_type}</b><small>{item.resource_id.slice(0,12)}</small></td><td>{item.current_level} → {item.requested_level}</td><td><code>{item.requester_id.slice(0,12)}</code></td><td><span className="pg-status">{item.status}</span></td><td>{item.status === 'pending' && ['owner','admin'].includes(selectedInvestigation?.role || '') && item.requester_id !== user.id ? <div className="pg-collab-actions"><button className="pg-secondary" disabled={!approvalReference.trim() || decisionReason.trim().length < 5} onClick={() => void decideDeclassification(item.request_id,'approve')}>Approva</button><button className="pg-secondary" disabled={!approvalReference.trim() || decisionReason.trim().length < 5} onClick={() => void decideDeclassification(item.request_id,'reject')}>Respingi</button></div> : item.approval_reference || '—'}</td></tr>)}</tbody></table></div>}
+              </section>
+            </>}
+            <section className="pg-panel pg-worker-instructions">
+              <div className="pg-panel-head"><div><h2>Regole applicate</h2><p>Motore deterministico · policy {classification?.policy_version || '—'}</p></div><ShieldCheck size={18}/></div>
+              <ul className="pg-classification-rules">
+                <li>Default Interno; in caso di incertezza si applica Riservato.</li>
+                <li>Una fonte pubblica non rende automaticamente pubblico il dato.</li>
+                <li>Innalzamenti consentiti; riduzioni solo tramite approvazione separata e motivata.</li>
+                <li>Le proposte AI non possono concedere permessi o declassificare.</li>
+                <li>Un reperto eredita la classificazione dell'indagine; un reperto più riservato innalza l'indagine.</li>
+              </ul>
+              <p className="pg-disclaimer">Questa è la prima implementazione alpha del flusso. Il motore è deterministico e non usa output AI per decidere livelli o autorizzazioni.</p>
+            </section>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
         </div>
