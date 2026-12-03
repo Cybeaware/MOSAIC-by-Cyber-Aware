@@ -302,7 +302,7 @@ def login(
         "token_type": "bearer",
         "expires_at": expires_at,
         "mfa_verified": session.mfa_verified,
-        "user": {"id": str(user.id), "display_name": user.display_name, "email": email_row.email},
+        "user": {"id": str(user.id), "display_name": user.display_name, "email": email_row.email, "mfa_verified": session.mfa_verified},
     }
 
 
