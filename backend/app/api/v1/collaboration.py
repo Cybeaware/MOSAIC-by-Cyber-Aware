@@ -411,19 +411,33 @@ def transfer_ownership(
         raise HTTPException(status_code=409, detail="Ownership non coerente; trasferimento bloccato.")
     if payload.new_owner_user_id == actor.user_id:
         raise HTTPException(status_code=409, detail="L'utente indicato è già proprietario.")
+    now = _now()
     target = db.scalar(
-        select(InvestigationParticipant).where(
+        select(InvestigationParticipant)
+        .join(
+            Membership,
+            (Membership.organization_id == InvestigationParticipant.organization_id)
+            & (Membership.user_id == InvestigationParticipant.user_id)
+            & (Membership.installation_id == InvestigationParticipant.installation_id)
+            & (Membership.identity_installation_id == InvestigationParticipant.identity_installation_id),
+        )
+        .where(
             InvestigationParticipant.investigation_id == investigation.id,
             InvestigationParticipant.user_id == payload.new_owner_user_id,
             InvestigationParticipant.status == "active",
             InvestigationParticipant.role_code.in_({"admin", "operator", "viewer"}),
             (InvestigationParticipant.expires_at.is_(None))
-            | (InvestigationParticipant.expires_at > _now()),
-        ).with_for_update()
+            | (InvestigationParticipant.expires_at > now),
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+        ).with_for_update(of=InvestigationParticipant)
     )
     if target is None:
         raise HTTPException(status_code=404, detail="Il nuovo proprietario deve essere un partecipante attivo.")
     current_owner.role_code = "admin"
+    # Il vincolo parziale uq_investigation_single_active_owner è immediato.
+    # Demotion + flush devono precedere la promozione del nuovo proprietario.
+    db.flush()
     target.role_code = "owner"
     investigation.owner_user_id = target.user_id
     investigation.version += 1
