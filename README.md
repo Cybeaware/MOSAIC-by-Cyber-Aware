@@ -166,6 +166,7 @@ Questo comando avvia il prototipo SQLite e non rappresenta lo stack PostgreSQL t
 - Reconciler autonomo opzionale per worker/job offline, eseguibile come daemon tenant-scoped tramite Docker Compose profilo `operations`.
 - Scheduler autonomo opzionale dei checkpoint audit Ed25519/Merkle, con daemon tenant-scoped e servizio Compose nel profilo `operations`.
 - [Runbook backup PostgreSQL e restore controllato](docs/operations/backup-restore.md) (include gate post-restore per deletion registry/legal hold)
+- [Runbook gestione e rotazione chiavi crittografiche](docs/operations/key-management.md) (keyring MFA/Audit, diagnostica e gap KMS/HSM)
 
 ## Stato CI e repository
 
@@ -173,7 +174,7 @@ Le modifiche PostgreSQL e frontend sono organizzate in pull request draft concat
 
 ## Limiti prima della produzione
 
-Restano da realizzare o verificare, tra l'altro: Object Lock/WORM sul provider S3, KMS/HSM e rotazione chiavi, ancoraggio TSA/RFC3161 esterno, broker durevole e orchestrazione distribuita robusta, client Windows, export PDF/DOCX completi e multilingua, integrazioni OIDC/SAML/SCIM, AI controllata, purge fisico retention/deletion, backup automatici, restore end-to-end/DR e tutte le prove V-01…V-10 previste dalla specifica. È disponibile un runbook manuale per dump PostgreSQL, manifest SHA-256 e restore isolato, ma non è un servizio di backup automatizzato né una prova di ripristino.
+Restano da realizzare o verificare, tra l'altro: Object Lock/WORM sul provider S3, integrazione KMS/HSM gestita, rotazione orchestrata/recovery delle chiavi, ancoraggio TSA/RFC3161 esterno, broker durevole e orchestrazione distribuita robusta, client Windows, export PDF/DOCX completi e multilingua, integrazioni OIDC/SAML/SCIM, AI controllata, purge fisico retention/deletion, backup automatici, restore end-to-end/DR e tutte le prove V-01…V-10 previste dalla specifica. È disponibile un runbook manuale per dump PostgreSQL, manifest SHA-256 e restore isolato, ma non è un servizio di backup automatizzato né una prova di ripristino.
 
 Nessuna raccolta OSINT su fonti esterne deve essere attivata senza fonti e metodi autorizzati, licenze/condizioni d'uso verificate e relative policy approvate.
 
