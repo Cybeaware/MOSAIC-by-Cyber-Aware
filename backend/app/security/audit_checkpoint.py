@@ -174,13 +174,13 @@ def merkle_root(event_hashes: Iterable[str]) -> str:
             raise ValueError("Formato event_hash non valido.") from exc
         if len(digest) != 32:
             raise ValueError("Gli event_hash devono essere SHA-256.")
-        level.append(sha256(b"\\x00" + digest).digest())
+        level.append(sha256(b"\x00" + digest).digest())
     while len(level) > 1:
         if len(level) % 2:
             level.append(level[-1])
         next_level = []
         for index in range(0, len(level), 2):
-            next_level.append(sha256(b"\\x01" + level[index] + level[index + 1]).digest())
+            next_level.append(sha256(b"\x01" + level[index] + level[index + 1]).digest())
         level = next_level
     return level[0].hex()
 
