@@ -120,3 +120,36 @@ def test_restore_gate_blocks_unexpected_restored_registry_entries():
     report = build_restore_gate_report(INSTALLATION, restored, [], snapshot())
 
     assert any(item["type"] == "restored_deletion_entry_not_in_external_snapshot" for item in report["blockers"])
+
+
+def test_restore_gate_blocks_if_external_active_hold_was_released_in_restored_db():
+    hold_id = str(uuid4())
+    scope_id = str(uuid4())
+    external = snapshot(holds=[{
+        "id": hold_id, "scope_type": "resource", "scope_id": scope_id,
+    }])
+    restored_holds = [{
+        "id": hold_id, "scope_type": "resource", "scope_id": scope_id,
+        "status": "released",
+    }]
+
+    report = build_restore_gate_report(INSTALLATION, [], restored_holds, external)
+
+    assert any(item["type"] == "active_legal_hold_missing_after_restore" for item in report["blockers"])
+
+
+def test_restore_gate_blocks_if_legal_hold_scope_changed():
+    hold_id = str(uuid4())
+    external_scope = str(uuid4())
+    restored_scope = str(uuid4())
+    external = snapshot(holds=[{
+        "id": hold_id, "scope_type": "resource", "scope_id": external_scope,
+    }])
+    restored_holds = [{
+        "id": hold_id, "scope_type": "resource", "scope_id": restored_scope,
+        "status": "active",
+    }]
+
+    report = build_restore_gate_report(INSTALLATION, [], restored_holds, external)
+
+    assert any(item["type"] == "legal_hold_identity_divergence" for item in report["blockers"])
