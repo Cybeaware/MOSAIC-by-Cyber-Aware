@@ -265,6 +265,28 @@ La creazione di un job inserisce il record `operations.jobs`, l'attività invest
 Questa milestone consegna persistenza, deduplicazione, lease, retry e Dead Letter, non un trasporto broker. Non è ancora implementato un dispatcher che pubblichi verso NATS, RabbitMQ, SQS o altro provider, né una garanzia end-to-end di consegna. La scelta del broker resta APERTA e il job worker alpha continua a interrogare il database direttamente. La migrazione `0015_outbox_delivery_hardening` non ricrea le tabelle già introdotte da `0014`: aggiunge vincoli per event_key, schema_version, hash e lease identificabili, e riporta a pending i lease legacy che non avevano token/owner recuperabili. Un dispatcher futuro dovrà inviare fuori dalla transazione DB, attendere ACK del broker e solo dopo marcare pubblicato con il lease token.
 
 
+### Reconciler autonomo per worker e job
+
+Oltre all'esecuzione one-shot, il reconciler supporta una modalità daemon per una sola installazione:
+
+```bash
+python -m app.operations.worker_reconciler \
+  --installation-id "<installation-uuid>" \
+  --loop \
+  --interval-seconds 30
+```
+
+L'intervallo ammesso è 5–300 secondi (default 30). Il processo gestisce SIGINT/SIGTERM, termina in modo controllato e riprova al ciclo successivo dopo un errore temporaneo, registrando solo la classe dell'errore. Ogni ciclo apre una transazione tenant-scoped e richiama la riconciliazione di worker/job; non enumera altre installazioni.
+
+Con Docker Compose è disponibile il servizio opzionale `worker-reconciler` nel profilo `operations`:
+
+```bash
+docker compose --profile operations up -d worker-reconciler
+docker compose logs -f worker-reconciler
+```
+
+Impostare `MOSAIC_AUDIT_INSTALLATION_ID` all'UUID effettivo e, facoltativamente, `MOSAIC_WORKER_RECONCILE_INTERVAL_SECONDS`. Il container usa il ruolo `mosaic_runtime` non-owner/NOBYPASSRLS, necessario perché la riconciliazione aggiorna stati worker/job e registra eventi audit. Non usare il ruolo amministrativo delle migrazioni. Per più installazioni, avviare un servizio separato per ciascun ID con configurazione isolata.
+
 ### Monitor automatico dei worker e recupero lease
 
 Ogni heartbeat ricevuto dal worker attivo avvia anche una riconciliazione limitata alla propria installazione:
