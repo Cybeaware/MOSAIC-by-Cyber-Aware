@@ -23,6 +23,10 @@ type TeamItem = {
 type TeamMemberItem = {
   user_id: string; role_code: string; status: string; expires_at?: string | null
 }
+type OrganizationInvitationItem = {
+  id: string; invited_user_id: string; role_code: string; status: string
+  created_at: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null
+}
 type Investigation = {
   id: string; organization_id: string; title: string; description: string
   status: string; autonomy_mode: string; classification_level: string
@@ -143,6 +147,15 @@ export default function PostgresApp() {
   const [teamParentId, setTeamParentId] = useState('')
   const [teamMemberUserId, setTeamMemberUserId] = useState('')
   const [teamMemberRole, setTeamMemberRole] = useState('member')
+  const [organizationInvitations, setOrganizationInvitations] = useState<OrganizationInvitationItem[]>([])
+  const [organizationInviteEmail, setOrganizationInviteEmail] = useState('')
+  const [organizationInviteRole, setOrganizationInviteRole] = useState('viewer')
+  const [organizationInviteExpiry, setOrganizationInviteExpiry] = useState(() => new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16))
+  const [organizationInviteToken, setOrganizationInviteToken] = useState('')
+  const [acceptOrganizationInviteToken, setAcceptOrganizationInviteToken] = useState('')
+  const [membershipRole, setMembershipRole] = useState('operator')
+  const [membershipStatus, setMembershipStatus] = useState('active')
+  const [membershipReason, setMembershipReason] = useState('')
   const [targetMemberUserId, setTargetMemberUserId] = useState('')
   const [targetClearance, setTargetClearance] = useState('internal')
   const [clearanceReason, setClearanceReason] = useState('')
@@ -642,6 +655,98 @@ export default function PostgresApp() {
     }
   }, [api, token, user])
 
+  const loadOrganizationInvitations = useCallback(async (id: string) => {
+    if (!id || !token) {
+      setOrganizationInvitations([])
+      return
+    }
+    try {
+      const items = await api<OrganizationInvitationItem[]>(`/api/v1/organizations/${id}/invitations`)
+      setOrganizationInvitations(items)
+    } catch (e) {
+      setOrganizationInvitations([])
+      setError(e instanceof Error ? e.message : 'Inviti organizzativi non disponibili.')
+    }
+  }, [api, token])
+
+  async function createOrganizationInvitation(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedOrganizationId) return
+    try {
+      const result = await api<{ token: string }>(`/api/v1/organizations/${selectedOrganizationId}/invitations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: organizationInviteEmail,
+          role_code: organizationInviteRole,
+          expires_at: new Date(organizationInviteExpiry).toISOString()
+        })
+      })
+      setOrganizationInviteToken(result.token)
+      setOrganizationInviteEmail('')
+      await loadOrganizationInvitations(selectedOrganizationId)
+      setNotice('Invito organizzativo creato. Il token è visibile una sola volta.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione invito non riuscita.')
+    }
+  }
+
+  async function revokeOrganizationInvitation(invitationId: string) {
+    if (!selectedOrganizationId) return
+    try {
+      await api(`/api/v1/organizations/${selectedOrganizationId}/invitations/${invitationId}/revoke`, { method: 'POST' })
+      await loadOrganizationInvitations(selectedOrganizationId)
+      setNotice('Invito organizzativo revocato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Revoca invito non riuscita.')
+    }
+  }
+
+  async function acceptOrganizationInvitation(event: FormEvent) {
+    event.preventDefault()
+    try {
+      const result = await api<{ organization_id: string; role_code: string }>(
+        '/api/v1/organizations/invitations/accept',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: acceptOrganizationInviteToken })
+        }
+      )
+      setAcceptOrganizationInviteToken('')
+      await loadWorkspace()
+      setSelectedOrganizationId(result.organization_id)
+      setNotice(`Invito accettato. Ora sei membro con ruolo ${result.role_code}.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Accettazione invito non riuscita.')
+    }
+  }
+
+  async function updateOrganizationMembership(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedOrganizationId || !targetMemberUserId) return
+    try {
+      await api(
+        `/api/v1/organizations/${selectedOrganizationId}/memberships/${targetMemberUserId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            role_code: membershipRole,
+            status: membershipStatus,
+            reason: membershipReason
+          })
+        }
+      )
+      setMembershipReason('')
+      await loadOrganizationMembers(selectedOrganizationId)
+      await loadWorkspace()
+      setNotice('Membership aggiornata. La revoca o sospensione è applicata alle richieste successive.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aggiornamento membership non riuscito.')
+    }
+  }
+
   const loadTeams = useCallback(async (organizationId: string) => {
     if (!organizationId || !token) {
       setTeams([])
@@ -819,10 +924,22 @@ export default function PostgresApp() {
   }, [view, selectedOrganizationId, token, loadOrganizationMembers])
 
   useEffect(() => {
+    if (view === 'Organization Security' && selectedOrganizationId && token) {
+      void loadOrganizationInvitations(selectedOrganizationId)
+    }
+  }, [view, selectedOrganizationId, token, loadOrganizationInvitations])
+
+  useEffect(() => {
     if (view === 'Teams & Units' && selectedOrganizationId && token) {
       void loadTeams(selectedOrganizationId)
     }
   }, [view, selectedOrganizationId, token, loadTeams])
+
+  useEffect(() => {
+    if (view === 'Teams & Units' && selectedOrganizationId && token) {
+      void loadOrganizationMembers(selectedOrganizationId)
+    }
+  }, [view, selectedOrganizationId, token, loadOrganizationMembers])
 
   useEffect(() => {
     if (view === 'Teams & Units' && selectedOrganizationId && selectedTeamId && token) {
@@ -1485,6 +1602,36 @@ export default function PostgresApp() {
                 <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !targetMemberUserId || clearanceReason.trim().length < 8}><ShieldCheck size={15}/> Aggiorna clearance</button>
               </form>
             </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Ruolo, sospensione e scadenza membership</h2><p>Owner/Admin con MFA. Il ruolo Owner non è modificabile da questo endpoint.</p></div><Users size={18}/></div>
+              <form className="pg-stack-form" onSubmit={updateOrganizationMembership}>
+                <label>Membro<select required value={targetMemberUserId} onChange={event=>setTargetMemberUserId(event.target.value)}><option value="">Seleziona membro</option>{organizationMembers.filter(item=>item.user_id!==user.id).map(item=><option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code} · {item.status}</option>)}</select></label>
+                <label>Ruolo<select value={membershipRole} onChange={event=>setMembershipRole(event.target.value)}><option value="admin">Admin</option><option value="operator">Operator</option><option value="viewer">Viewer</option></select></label>
+                <label>Stato<select value={membershipStatus} onChange={event=>setMembershipStatus(event.target.value)}><option value="active">Attiva</option><option value="suspended">Sospesa</option><option value="revoked">Revocata</option></select></label>
+                <label>Motivazione audit<textarea required minLength={8} maxLength={2000} value={membershipReason} onChange={event=>setMembershipReason(event.target.value)} placeholder="Motivazione della modifica…"/></label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !targetMemberUserId || membershipReason.trim().length<8}>Aggiorna membership</button>
+              </form>
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Invita un membro nell'organizzazione</h2><p>Alpha: l'utente deve avere già un account verificato nella stessa installazione. Il token è monouso.</p></div><Plus size={18}/></div>
+              <form className="pg-stack-form" onSubmit={createOrganizationInvitation}>
+                <label>Email verificata<input type="email" required value={organizationInviteEmail} onChange={event=>setOrganizationInviteEmail(event.target.value)} placeholder="utente@azienda.it"/></label>
+                <label>Ruolo<select value={organizationInviteRole} onChange={event=>setOrganizationInviteRole(event.target.value)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin">Admin (solo Owner)</option></select></label>
+                <label>Scadenza<input type="datetime-local" required value={organizationInviteExpiry} onChange={event=>setOrganizationInviteExpiry(event.target.value)}/></label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !organizationInviteEmail.trim()}>Crea invito</button>
+              </form>
+              {organizationInviteToken && <div className="pg-worker-secret"><b>Token mostrato una sola volta</b><textarea readOnly rows={3} value={organizationInviteToken}/><button className="pg-secondary" onClick={()=>void navigator.clipboard.writeText(organizationInviteToken)}>Copia token</button></div>}
+              {organizationInvitations.length>0 && <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th></th></tr></thead><tbody>
+                {organizationInvitations.map(item=><tr key={item.id}><td>{item.invited_user_id.slice(0,12)}</td><td>{item.role_code}</td><td>{item.status}</td><td>{formatDate(item.expires_at)}</td><td>{item.status==='pending'&&<button className="pg-secondary" onClick={()=>void revokeOrganizationInvitation(item.id)}>Revoca</button>}</td></tr>)}
+              </tbody></table></div>}
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Accetta un invito organizzativo</h2><p>Il token deve essere stato emesso per l'account attualmente autenticato.</p></div><CheckCircle2 size={18}/></div>
+              <form className="pg-stack-form" onSubmit={acceptOrganizationInvitation}>
+                <label>Token invito<textarea required minLength={30} value={acceptOrganizationInviteToken} onChange={event=>setAcceptOrganizationInviteToken(event.target.value)} placeholder="Incolla il token ricevuto"/></label>
+                <button className="pg-primary compact" type="submit" disabled={acceptOrganizationInviteToken.trim().length<30}>Accetta invito</button>
+              </form>
+            </section>
             <section className="pg-panel pg-worker-instructions">
               <div className="pg-panel-head"><div><h2>Regole di accesso</h2><p>RBAC + ABAC · deny-by-default · least privilege</p></div><ShieldCheck size={18}/></div>
               <ul className="pg-classification-rules">
@@ -1530,7 +1677,7 @@ export default function PostgresApp() {
                 <label className="pg-select-label">Team<select value={selectedTeamId} onChange={event=>setSelectedTeamId(event.target.value)}><option value="">Seleziona team</option>{teams.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
               </div>
               <form className="pg-stack-form" onSubmit={addTeamMember}>
-                <label>ID utente organizzativo<input required value={teamMemberUserId} onChange={event=>setTeamMemberUserId(event.target.value)} placeholder="UUID dell'utente già membro"/></label>
+                <label>Membro organizzazione<select required value={teamMemberUserId} onChange={event=>setTeamMemberUserId(event.target.value)}><option value="">Seleziona membro attivo</option>{organizationMembers.filter(item=>item.status==='active').map(item=><option key={item.user_id} value={item.user_id}>{item.user_id.slice(0,12)} · {item.role_code}</option>)}</select></label>
                 <label>Ruolo nel team<select value={teamMemberRole} onChange={event=>setTeamMemberRole(event.target.value)}><option value="member">Membro</option><option value="lead">Responsabile</option></select></label>
                 <button className="pg-primary compact" type="submit" disabled={!selectedTeamId || !teamMemberUserId.trim()}><Plus size={15}/> Aggiungi membro</button>
               </form>
