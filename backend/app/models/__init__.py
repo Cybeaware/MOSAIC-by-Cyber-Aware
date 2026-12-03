@@ -89,4 +89,8 @@ __all__ = [
     "ModuleVersion",
     "InvestigationInvitation",
     "DeclassificationRequest",
+    "Team",
+    "TeamMembership",
 ]
+
+from app.models.teams import Team, TeamMembership
