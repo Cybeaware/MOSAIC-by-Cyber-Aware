@@ -175,6 +175,12 @@ def test_legacy_checkpoint_verification_does_not_follow_active_keyring(monkeypat
         json.dumps({"new-key": public_encoded(active)}),
     )
     monkeypatch.setenv("MOSAIC_AUDIT_SIGNING_KEYRING", "{}")
-    assert load_legacy_verification_public_key().public_numbers() == legacy.public_key().public_numbers()
+    assert load_legacy_verification_public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    ) == legacy.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
     with pytest.raises(RuntimeError, match="storica .* non disponibile"):
         load_verification_public_key("default")
