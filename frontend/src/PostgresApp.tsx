@@ -16,6 +16,13 @@ type OrganizationMember = {
   user_id: string; role_code: string; clearance_level: string
   expires_at?: string | null; status: string
 }
+type TeamItem = {
+  id: string; name: string; slug: string; description: string
+  parent_team_id?: string | null; status: string
+}
+type TeamMemberItem = {
+  user_id: string; role_code: string; status: string; expires_at?: string | null
+}
 type Investigation = {
   id: string; organization_id: string; title: string; description: string
   status: string; autonomy_mode: string; classification_level: string
@@ -128,6 +135,14 @@ export default function PostgresApp() {
   const [organizations, setOrganizations] = useState<Organization[]>([])
   const [selectedOrganizationId, setSelectedOrganizationId] = useState('')
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([])
+  const [teams, setTeams] = useState<TeamItem[]>([])
+  const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([])
+  const [selectedTeamId, setSelectedTeamId] = useState('')
+  const [teamName, setTeamName] = useState('')
+  const [teamDescription, setTeamDescription] = useState('')
+  const [teamParentId, setTeamParentId] = useState('')
+  const [teamMemberUserId, setTeamMemberUserId] = useState('')
+  const [teamMemberRole, setTeamMemberRole] = useState('member')
   const [targetMemberUserId, setTargetMemberUserId] = useState('')
   const [targetClearance, setTargetClearance] = useState('internal')
   const [clearanceReason, setClearanceReason] = useState('')
@@ -627,6 +642,93 @@ export default function PostgresApp() {
     }
   }, [api, token, user])
 
+  const loadTeams = useCallback(async (organizationId: string) => {
+    if (!organizationId || !token) {
+      setTeams([])
+      setTeamMembers([])
+      setSelectedTeamId('')
+      return
+    }
+    try {
+      const items = await api<TeamItem[]>(`/api/v1/organizations/${organizationId}/teams`)
+      setTeams(items)
+      setSelectedTeamId(current => items.some(item => item.id === current) ? current : (items[0]?.id || ''))
+    } catch (e) {
+      setTeams([])
+      setTeamMembers([])
+      setError(e instanceof Error ? e.message : 'Impossibile caricare i team.')
+    }
+  }, [api, token])
+
+  const loadTeamMembers = useCallback(async (organizationId: string, teamId: string) => {
+    if (!organizationId || !teamId || !token) {
+      setTeamMembers([])
+      return
+    }
+    try {
+      const items = await api<TeamMemberItem[]>(`/api/v1/organizations/${organizationId}/teams/${teamId}/members`)
+      setTeamMembers(items)
+    } catch (e) {
+      setTeamMembers([])
+      setError(e instanceof Error ? e.message : 'Impossibile caricare i membri del team.')
+    }
+  }, [api, token])
+
+  async function createTeam(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedOrganizationId) return
+    try {
+      await api<TeamItem>(`/api/v1/organizations/${selectedOrganizationId}/teams`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: teamName,
+          description: teamDescription,
+          parent_team_id: teamParentId || null
+        })
+      })
+      setTeamName('')
+      setTeamDescription('')
+      setTeamParentId('')
+      await loadTeams(selectedOrganizationId)
+      setNotice('Team creato. La struttura organizzativa è stata aggiornata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione team non riuscita.')
+    }
+  }
+
+  async function addTeamMember(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedOrganizationId || !selectedTeamId || !teamMemberUserId) return
+    try {
+      await api(`/api/v1/organizations/${selectedOrganizationId}/teams/${selectedTeamId}/members`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: teamMemberUserId, role_code: teamMemberRole })
+      })
+      setTeamMemberUserId('')
+      await loadTeamMembers(selectedOrganizationId, selectedTeamId)
+      setNotice('Membro aggiunto al team.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aggiunta membro non riuscita.')
+    }
+  }
+
+  async function revokeTeamMember(userId: string) {
+    if (!selectedOrganizationId || !selectedTeamId) return
+    try {
+      await api(`/api/v1/organizations/${selectedOrganizationId}/teams/${selectedTeamId}/members/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'revoked', reason: 'Revoca membership team da console amministrativa' })
+      })
+      await loadTeamMembers(selectedOrganizationId, selectedTeamId)
+      setNotice('Appartenenza al team revocata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Revoca non riuscita.')
+    }
+  }
+
   async function verifyAuditIntegrity() {
     setAuditBusy(true)
     setAuditReport(null)
@@ -715,6 +817,18 @@ export default function PostgresApp() {
       void loadOrganizationMembers(selectedOrganizationId)
     }
   }, [view, selectedOrganizationId, token, loadOrganizationMembers])
+
+  useEffect(() => {
+    if (view === 'Teams & Units' && selectedOrganizationId && token) {
+      void loadTeams(selectedOrganizationId)
+    }
+  }, [view, selectedOrganizationId, token, loadTeams])
+
+  useEffect(() => {
+    if (view === 'Teams & Units' && selectedOrganizationId && selectedTeamId && token) {
+      void loadTeamMembers(selectedOrganizationId, selectedTeamId)
+    }
+  }, [view, selectedOrganizationId, selectedTeamId, token, loadTeamMembers])
 
   async function grantMembershipClearance(event: FormEvent) {
     event.preventDefault()
@@ -1006,11 +1120,11 @@ export default function PostgresApp() {
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
-            ['Collaboration', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound],
+            ['Collaboration', Users], ['Teams & Units', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound],
             ['Audit Integrity', Activity]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null) }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null) }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -1381,6 +1495,51 @@ export default function PostgresApp() {
                 <li>Le modifiche sono registrate nel security audit append-only e valgono alle richieste successive.</li>
               </ul>
             </section>
+          </>}
+          {view === 'Teams & Units' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">ORGANIZATION / TEAM GOVERNANCE</div><h1>Teams & Units<span>.</span></h1><p>Struttura gerarchica, appartenenze e ruoli interni dell'organizzazione.</p></div><div className="pg-counter"><Users size={18}/><b>{teams.length}</b><small>team attivi</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Organizzazione
+                <select value={selectedOrganizationId} onChange={event => setSelectedOrganizationId(event.target.value)}>
+                  <option value="">Seleziona</option>{organizations.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role || 'membro'}</option>)}
+                </select>
+              </label>
+              <button className="pg-secondary" onClick={() => void loadTeams(selectedOrganizationId)}><RefreshCw size={14}/> Aggiorna</button>
+            </div>
+            <div className="pg-search-results">
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Unità e team</h2><p>Le unità figlie restano nello stesso perimetro organizzativo.</p></div><Users size={18}/></div>
+                {teams.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessun team configurato</b><p>Crea il primo team per organizzare i membri.</p></div> :
+                  <div className="pg-module-list">{teams.map(item => <button key={item.id} className="pg-module" onClick={() => setSelectedTeamId(item.id)} style={{textAlign:'left',width:'100%',borderColor:selectedTeamId===item.id?'#8776ed':undefined}}>
+                    <div><b>{item.name}</b><small>{item.slug} · {item.parent_team_id ? 'Unità figlia' : 'Unità principale'}</small><p>{item.description || 'Nessuna descrizione'}</p></div><span className="pg-status">{selectedTeamId===item.id?'Selezionato':'Apri'}</span>
+                  </button>)}</div>}
+              </section>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Crea team</h2><p>Richiede ruolo Owner/Admin con MFA verificata.</p></div><Plus size={18}/></div>
+                <form className="pg-stack-form" onSubmit={createTeam}>
+                  <label>Nome<input required minLength={2} maxLength={160} value={teamName} onChange={event=>setTeamName(event.target.value)} placeholder="Es. Threat Intelligence"/></label>
+                  <label>Descrizione<textarea maxLength={2000} value={teamDescription} onChange={event=>setTeamDescription(event.target.value)}/></label>
+                  <label>Team padre<select value={teamParentId} onChange={event=>setTeamParentId(event.target.value)}><option value="">Nessuno (unità principale)</option>{teams.filter(item=>item.status==='active').map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                  <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !teamName.trim()}><Plus size={15}/> Crea team</button>
+                </form>
+              </section>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Membri del team selezionato</h2><p>Si possono aggiungere solo membri già attivi nell'organizzazione.</p></div><Users size={18}/></div>
+              <div className="pg-toolbar">
+                <label className="pg-select-label">Team<select value={selectedTeamId} onChange={event=>setSelectedTeamId(event.target.value)}><option value="">Seleziona team</option>{teams.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+              </div>
+              <form className="pg-stack-form" onSubmit={addTeamMember}>
+                <label>ID utente organizzativo<input required value={teamMemberUserId} onChange={event=>setTeamMemberUserId(event.target.value)} placeholder="UUID dell'utente già membro"/></label>
+                <label>Ruolo nel team<select value={teamMemberRole} onChange={event=>setTeamMemberRole(event.target.value)}><option value="member">Membro</option><option value="lead">Responsabile</option></select></label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedTeamId || !teamMemberUserId.trim()}><Plus size={15}/> Aggiungi membro</button>
+              </form>
+              {teamMembers.length===0 ? <div className="pg-empty"><Users size={22}/><p>Nessun membro attivo nel team selezionato.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>SCADENZA</th><th>AZIONE</th></tr></thead><tbody>
+                  {teamMembers.map(item=><tr key={item.user_id}><td><b>{item.user_id.slice(0,12)}</b><small>{item.user_id}</small></td><td>{item.role_code}</td><td>{item.expires_at?formatDate(item.expires_at):'Nessuna'}</td><td><button className="pg-secondary" onClick={()=>void revokeTeamMember(item.user_id)}>Revoca</button></td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <p className="pg-disclaimer">Le membership di team non sostituiscono le membership organizzative: la revoca dell'accesso all'organizzazione prevale sempre. I controlli di autorizzazione restano applicati dal backend.</p>
           </>}
           {view === 'Audit Integrity' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">FORENSIC CONTROLS / CHAIN VERIFICATION</div><h1>Audit Integrity<span>.</span></h1><p>Ricalcolo SHA-256 e verifica dei collegamenti delle catene append-only registrate.</p></div><div className="pg-counter"><ShieldCheck size={18}/><b>{auditReport ? (auditReport.is_valid ? 'OK' : 'CHECK') : '—'}</b><small>stato ultima verifica</small></div></section>
