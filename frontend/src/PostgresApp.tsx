@@ -11,7 +11,11 @@ const API = import.meta.env.VITE_MOSAIC_API_URL || 'http://127.0.0.1:8000'
 const DEFAULT_INSTALLATION = import.meta.env.VITE_MOSAIC_INSTALLATION_ID || ''
 
 type User = { id: string; display_name: string; email?: string; mfa_verified: boolean }
-type Organization = { id: string; name: string; slug: string }
+type Organization = { id: string; name: string; slug: string; role?: string; clearance_level?: string }
+type OrganizationMember = {
+  user_id: string; role_code: string; clearance_level: string
+  expires_at?: string | null; status: string
+}
 type Investigation = {
   id: string; organization_id: string; title: string; description: string
   status: string; autonomy_mode: string; classification_level: string
@@ -93,6 +97,11 @@ export default function PostgresApp() {
   const [token, setToken] = useState('')
   const [user, setUser] = useState<User | null>(null)
   const [organizations, setOrganizations] = useState<Organization[]>([])
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState('')
+  const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([])
+  const [targetMemberUserId, setTargetMemberUserId] = useState('')
+  const [targetClearance, setTargetClearance] = useState('internal')
+  const [clearanceReason, setClearanceReason] = useState('')
   const [investigations, setInvestigations] = useState<Investigation[]>([])
   const [selectedInvestigationId, setSelectedInvestigationId] = useState('')
   const [evidence, setEvidence] = useState<EvidenceItem[]>([])
@@ -188,6 +197,7 @@ export default function PostgresApp() {
       ])
       setUser(profile)
       setOrganizations(orgs)
+      setSelectedOrganizationId(current => orgs.some(item => item.id === current) ? current : (orgs[0]?.id || ''))
       setInvestigations(items)
       setModules(moduleItems)
       setSelectedModuleKey(current => current || moduleItems[0]?.module_key || '')
