@@ -16,6 +16,7 @@ from app.api.internal_worker import (
     JobOutput,
     claim_next_job,
     complete_job,
+    heartbeat,
     start_job,
 )
 from app.api.v1.jobs import JobCreate, create_job
@@ -301,6 +302,8 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             worker=worker,
         )
 
+        # Un worker registrato non è schedulabile finché non invia il primo heartbeat.
+        heartbeat(current_worker, db)
         claimed = claim_next_job(current_worker, db)
         assert claimed["job"]["id"] == first["id"]
         assert claimed["job"]["module_key"] == MANIFEST["module_key"]
