@@ -16,3 +16,9 @@ def test_api_openapi_lists_initial_authenticated_routes():
     assert "/api/v1/investigations" in paths
     assert "/api/v1/investigations/{investigation_id}/evidence" in paths
     assert "/api/v1/evidence/{evidence_id}/verify" in paths
+
+
+def test_api_openapi_lists_authenticated_password_change_route():
+    schema = app.openapi()
+    operation = schema["paths"]["/api/v1/auth/change-password"]["post"]
+    assert operation["responses"]["200"]
