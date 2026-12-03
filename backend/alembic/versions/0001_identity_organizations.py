@@ -13,8 +13,23 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("CREATE SCHEMA IF NOT EXISTS organizations")
-    op.execute("CREATE SCHEMA IF NOT EXISTS identity")
+    # I dodici schemi logici sono definiti dalla specifica approvata.
+    # In questa prima migrazione solo identity e organizations hanno tabelle.
+    for schema in (
+        "identity",
+        "organizations",
+        "investigations",
+        "osint",
+        "evidence",
+        "graph",
+        "security",
+        "classification",
+        "audit",
+        "reporting",
+        "commercial",
+        "operations",
+    ):
+        op.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
 
     op.create_table(
         "installations",
@@ -131,5 +146,9 @@ def downgrade() -> None:
         ("organizations", "installations"),
     ):
         op.drop_table(table, schema=schema)
-    op.execute("DROP SCHEMA IF EXISTS identity")
-    op.execute("DROP SCHEMA IF EXISTS organizations")
+    for schema in (
+        "operations", "commercial", "reporting", "audit", "classification",
+        "security", "graph", "evidence", "osint", "investigations",
+        "identity", "organizations",
+    ):
+        op.execute(f'DROP SCHEMA IF EXISTS "{schema}"')
