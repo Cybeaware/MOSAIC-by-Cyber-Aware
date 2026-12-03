@@ -3,6 +3,9 @@ from datetime import datetime, timezone
 import pyotp
 import pytest
 
+from base64 import urlsafe_b64encode
+import os
+
 from app.security.mfa import (
     decrypt_totp_secret,
     encrypt_totp_secret,
@@ -38,13 +41,14 @@ def test_session_token_is_opaque_and_only_digest_is_stored():
 
 
 def test_totp_secret_is_encrypted_and_recoverable():
-    # Genera una chiave Fernet valida indipendente dall'ambiente.
-    from cryptography.fernet import Fernet
-    key = Fernet.generate_key().decode("ascii")
+    key = urlsafe_b64encode(os.urandom(32)).decode("ascii")
     secret = generate_totp_secret()
-    encrypted = encrypt_totp_secret(secret, key)
+    aad = b"installation:user"
+    encrypted = encrypt_totp_secret(secret, key, aad)
     assert secret.encode("ascii") not in encrypted
-    assert decrypt_totp_secret(encrypted, key) == secret
+    assert decrypt_totp_secret(encrypted, key, aad) == secret
+    with pytest.raises(RuntimeError):
+        decrypt_totp_secret(encrypted, key, b"another-user")
 
 
 def test_totp_verification_rejects_replayed_counter():
