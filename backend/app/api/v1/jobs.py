@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException
 from jsonschema import ValidationError as JsonSchemaValidationError
 from app.modules.schema_validation import validate_payload
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -32,6 +32,13 @@ class JobCreate(BaseModel):
     input_parameters: dict = Field(default_factory=dict)
     priority: int = Field(default=0, ge=0, le=100)
     deadline_at: datetime | None = None
+
+    @field_validator("deadline_at")
+    @classmethod
+    def deadline_must_be_timezone_aware(cls, value: datetime | None):
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("deadline_at deve includere il fuso orario.")
+        return value
 
 
 def _now() -> datetime:
