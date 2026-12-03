@@ -17,6 +17,7 @@ from app.security.audit_checkpoint import (
     canonical_checkpoint_hash,
     checkpoint_payload,
     load_signing_private_key,
+    active_signing_key_id,
     load_verification_public_key,
     merkle_root,
     ordered_event_chain,
@@ -108,11 +109,15 @@ def verify_checkpoint_sequence(
             created_at=current.created_at,
         )
         checkpoint_hash_valid = canonical_checkpoint_hash(body) == current.checkpoint_hash
-        signature_valid = verify_checkpoint_signature(
-            current.checkpoint_hash,
-            current.signature,
-            public_key,
-        )
+        try:
+            historical_public_key = load_verification_public_key(current.signing_key_id)
+            signature_valid = verify_checkpoint_signature(
+                current.checkpoint_hash,
+                current.signature,
+                historical_public_key,
+            )
+        except RuntimeError:
+            signature_valid = False
         current_valid = all((
             coverage_valid,
             merkle_valid,
@@ -160,8 +165,9 @@ def create_checkpoint_if_due(
     """Crea un checkpoint se dovuto; restituisce None se non ci sono nuovi eventi o soglia non raggiunta."""
     lock_installation_audit_chain(db, installation_id)
 
-    private_key = load_signing_private_key()
-    verification_key = load_verification_public_key()
+    signing_key_id = active_signing_key_id()
+    private_key = load_signing_private_key(signing_key_id)
+    verification_key = load_verification_public_key(signing_key_id)
     if public_key_value_base64url(private_key.public_key()) != public_key_value_base64url(verification_key):
         raise RuntimeError("La chiave privata di firma e la chiave pubblica di verifica non corrispondono.")
 
@@ -233,6 +239,7 @@ def create_checkpoint_if_due(
         previous_checkpoint_hash=previous_checkpoint_hash,
         checkpoint_hash=checkpoint_hash,
         signature=signature,
+        signing_key_id=signing_key_id,
         status="created",
         created_at=timestamp,
     )
