@@ -181,7 +181,7 @@ def _checkpoint_json(item: AuditCheckpoint) -> dict:
         "previous_checkpoint_hash": item.previous_checkpoint_hash,
         "checkpoint_hash": item.checkpoint_hash,
         "signature_base64url": base64.urlsafe_b64encode(item.signature).decode("ascii").rstrip("="),
-        "signing_key_id": item.signing_key_id,\n        "signing_key_id": item.signing_key_id,
+        "signing_key_id": item.signing_key_id,
         "status": item.status,
         "created_at": item.created_at,
     }
