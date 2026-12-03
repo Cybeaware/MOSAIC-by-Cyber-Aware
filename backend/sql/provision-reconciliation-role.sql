@@ -27,6 +27,10 @@ ALTER ROLE mosaic_reconciler
 GRANT CONNECT ON DATABASE :"mosaic_database" TO mosaic_reconciler;
 GRANT USAGE ON SCHEMA evidence TO mosaic_reconciler;
 GRANT SELECT ON ALL TABLES IN SCHEMA evidence TO mosaic_reconciler;
+ALTER DEFAULT PRIVILEGES IN SCHEMA evidence GRANT SELECT ON TABLES TO mosaic_reconciler;
 
 -- Ripetere questo script dopo le migrazioni per concedere SELECT sulle nuove
 -- tabelle evidence. Nessun permesso INSERT/UPDATE/DELETE/TRUNCATE/REFERENCES.
+
+-- I privilegi sono volutamente di sola lettura: nessun INSERT/UPDATE/DELETE.
+-- Ripetere dopo ogni migrazione che aggiunge tabelle allo schema evidence.
