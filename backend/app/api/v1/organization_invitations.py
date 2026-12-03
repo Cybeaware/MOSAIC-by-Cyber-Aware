@@ -13,6 +13,12 @@ from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.organizations import _append_security_event, _organization_admin
 from app.models import Membership, Organization, OrganizationInvitation, User, UserEmail
 from app.security.tokens import create_session_token, hash_session_token
+from app.operations.outbox import enqueue_event
+from app.security.email_delivery import (
+    EmailDeliveryError,
+    encrypt_email_outbox_token,
+    validate_email_delivery_configuration,
+)
 
 
 router = APIRouter(tags=["Organization invitations"])
@@ -123,6 +129,11 @@ def create_organization_invitation(
     if pending is not None:
         raise HTTPException(status_code=409, detail="Esiste già un invito pendente per questo utente.")
 
+    try:
+        validate_email_delivery_configuration()
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail="Servizio email non configurato per gli inviti.") from exc
+
     raw_token = create_session_token()
     invitation = OrganizationInvitation(
         id=uuid4(),
@@ -140,11 +151,31 @@ def create_organization_invitation(
         revoked_at=None,
     )
     db.add(invitation)
+    db.add(invitation)
+    encrypted_token = encrypt_email_outbox_token(
+        token=raw_token,
+        installation_id=str(actor.installation_id),
+        invitation_id=str(invitation.id),
+    )
+    enqueue_event(
+        db,
+        installation_id=actor.installation_id,
+        event_type="organization.invitation.email_requested",
+        aggregate_type="organization_invitation",
+        aggregate_id=invitation.id,
+        event_key=f"organization-invitation-email:{invitation.id}",
+        payload={
+            "invitation_id": str(invitation.id),
+            "invited_user_id": str(invited_user.id),
+            "encrypted_token": encrypted_token,
+        },
+    )
     _append_security_event(
         db, actor, "organization.invitation.created", invitation.id,
         {"organization_id": str(organization_id), "invited_user_id": str(invited_user.id),
-         "role_code": payload.role_code, "expires_at": payload.expires_at.isoformat()},
-        "Invito organizzativo creato", resource_type="organization_invitation",
+         "role_code": payload.role_code, "expires_at": payload.expires_at.isoformat(),
+         "delivery": "queued"},
+        "Invito organizzativo creato e email accodata", resource_type="organization_invitation",
     )
     db.commit()
     return {
@@ -153,8 +184,7 @@ def create_organization_invitation(
         "invited_user_id": str(invited_user.id),
         "role_code": invitation.role_code,
         "expires_at": invitation.expires_at,
-        "token": raw_token,
-        "warning": "Token monouso mostrato una sola volta. Trasmettilo al destinatario tramite un canale sicuro.",
+        "delivery_status": "queued",
     }
 
 
