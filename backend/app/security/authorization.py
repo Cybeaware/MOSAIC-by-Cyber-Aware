@@ -49,6 +49,7 @@ class PolicyResult:
 
 
 # Capability matrix is deliberately explicit. Unknown roles/actions never inherit.
+# graph.verify is intentionally present only in the Owner capability set.
 _ROLE_ACTIONS = {
     "owner": frozenset({
         "investigation.read", "investigation.update", "investigation.close",
