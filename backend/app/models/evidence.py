@@ -35,6 +35,10 @@ class Evidence(UUIDPrimaryKey, TimestampMixin, Base):
             name="fk_evidence_investigation_scope",
         ),
         UniqueConstraint("id", "installation_id", name="uq_evidence_id_installation"),
+        UniqueConstraint(
+            "id", "investigation_id", "installation_id",
+            name="uq_evidence_id_investigation_installation",
+        ),
         CheckConstraint(
             "status IN ('acquired', 'to_verify', 'verified', 'disputed', 'untrusted', 'archived')",
             name="valid_evidence_status",
