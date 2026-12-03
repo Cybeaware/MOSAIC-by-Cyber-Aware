@@ -193,7 +193,7 @@ def test_reconciliation_flags_tampered_content_and_size_mismatch():
         key=key, version_id="v2", size_bytes=9, last_modified=None,
     )]
 
-    result = _verify_expected_contents(ChunkStorage({(key, "v2"): [b"tampered"]}), expected, observed)
+    result = _verify_expected_contents(ChunkStorage({(key, "v2"): [b"tampered!"]}), expected, observed)
 
     assert result[0]["status"] == "size_mismatch"
     assert result[0]["actual_hash"] != expected[0]["content_hash"]
