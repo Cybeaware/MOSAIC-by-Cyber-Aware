@@ -16,6 +16,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +26,7 @@ from app.models import (
     CustodyEvent,
     Evidence,
     EvidenceAcquisition,
+    EvidenceAnnotation,
     EvidenceFile,
     EvidenceValidation,
 )
@@ -528,6 +530,101 @@ def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
             return False
         previous_hash = event.event_hash
     return True
+
+
+class EvidenceAnnotationCreate(BaseModel):
+    annotation_type: str = Field(pattern=r"^(fact|interpretation|opinion)$")
+    content: str = Field(min_length=1, max_length=12000)
+
+
+@router.get("/api/v1/evidence/{evidence_id}/annotations")
+def list_evidence_annotations(
+    evidence_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.read")
+    rows = db.scalars(
+        select(EvidenceAnnotation)
+        .where(
+            EvidenceAnnotation.evidence_id == evidence.id,
+            EvidenceAnnotation.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceAnnotation.created_at, EvidenceAnnotation.id)
+    ).all()
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.annotations.read",
+        resource_type="evidence",
+        resource_id=evidence.id,
+        details={"annotation_count": len(rows)},
+    )
+    db.commit()
+    return [
+        {
+            "id": str(row.id),
+            "annotation_type": row.annotation_type,
+            "content": row.content,
+            "actor_reference": row.actor_reference,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/api/v1/evidence/{evidence_id}/annotations", status_code=201)
+def create_evidence_annotation(
+    evidence_id: str,
+    payload: EvidenceAnnotationCreate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.annotate")
+    annotation = EvidenceAnnotation(
+        id=uuid4(),
+        evidence_id=evidence.id,
+        installation_id=actor.installation_id,
+        actor_reference=str(actor.user_id),
+        annotation_type=payload.annotation_type,
+        content=payload.content.strip(),
+    )
+    if not annotation.content:
+        raise HTTPException(status_code=422, detail="L'annotazione non può essere vuota.")
+    db.add(annotation)
+    _custody_event(
+        db,
+        evidence,
+        str(actor.user_id),
+        "annotation.added",
+        {
+            "annotation_id": str(annotation.id),
+            "annotation_type": annotation.annotation_type,
+            "content_sha256": sha256(annotation.content.encode("utf-8")).hexdigest(),
+        },
+    )
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.annotation.create",
+        resource_type="evidence",
+        resource_id=evidence.id,
+        details={
+            "annotation_id": str(annotation.id),
+            "annotation_type": annotation.annotation_type,
+        },
+    )
+    db.commit()
+    db.refresh(annotation)
+    return {
+        "id": str(annotation.id),
+        "annotation_type": annotation.annotation_type,
+        "content": annotation.content,
+        "actor_reference": annotation.actor_reference,
+        "created_at": annotation.created_at,
+    }
 
 
 @router.get("/api/v1/evidence/{evidence_id}/provenance")
