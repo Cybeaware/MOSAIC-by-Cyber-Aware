@@ -33,7 +33,7 @@ from app.models import (
     UserSession,
 )
 from app.security.mfa import decrypt_totp_secret, verify_totp_once
-from app.security.passwords import verify_password
+from app.security.passwords import dummy_password_hash, verify_password
 from app.security.tokens import create_session_token, hash_session_token
 from app.security.audit_chain import lock_installation_audit_chain
 
@@ -191,7 +191,11 @@ def login(
 
     pair = db.execute(
         select(UserEmail, User)
-        .join(User, User.id == UserEmail.user_id)
+        .join(
+            User,
+            (User.id == UserEmail.user_id)
+            & (User.identity_installation_id == UserEmail.identity_installation_id),
+        )
         .where(
             UserEmail.identity_installation_id == installation_uuid,
             UserEmail.normalized_email == normalized_email,
@@ -207,6 +211,10 @@ def login(
         if user else None
     )
 
+    # Esegui sempre una verifica Argon2id, anche quando l'email non esiste
+    # o non dispone di credenziale, così il tempo di risposta non rivela l'account.
+    password_hash = credential.password_hash if credential is not None else dummy_password_hash()
+    password_matches = verify_password(payload.password, password_hash)
     valid = bool(
         user
         and email_row
@@ -214,7 +222,7 @@ def login(
         and user.status == "active"
         and credential
         and (credential.locked_until is None or credential.locked_until <= now)
-        and verify_password(payload.password, credential.password_hash)
+        and password_matches
     )
     if not valid:
         _record_failure(db, installation_uuid, bucket, credential, now)
