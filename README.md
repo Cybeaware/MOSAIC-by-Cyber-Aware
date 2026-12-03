@@ -95,7 +95,17 @@ Il bootstrap deve essere eseguito una sola volta su un database vuoto. Non ricre
 
 La schermata di login PostgreSQL richiede l'Installation ID stampato dal bootstrap, l'email, la password e il codice TOTP.
 
-### 5. Arresto
+### 5. Riconciliazione storage (solo report, non cancella)
+
+Imposta in `.env` `MOSAIC_AUDIT_INSTALLATION_ID` con l'UUID effettivo dell'installazione e, per S3, usa credenziali read-only separate con permesso di listing versioni.
+
+```powershell
+docker compose --profile operations run --rm storage-reconcile
+```
+
+Il report confronta i file registrati con oggetti/versioni del filesystem e S3; segnala mancanti, orfani e delete marker. Non modifica il database o lo storage. Il ruolo `mosaic_reconciler` ha solo SELECT sullo schema `evidence` e RLS; il ruolo API non ha permessi di cancellazione S3.
+
+### 6. Arresto
 
 ```powershell
 docker compose down
