@@ -55,19 +55,19 @@ _ROLE_ACTIONS = {
         "investigation.delete_permanent", "investigation.transfer_owner",
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
-        "graph.read", "graph.edit", "graph.merge", "report.generate", "report.export",
+        "graph.read", "graph.edit", "graph.merge", "graph.verify", "report.generate", "report.export",
         "classification.request_declassification",
     }),
     "admin": frozenset({
         "investigation.read", "investigation.update", "investigation.close",
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
-        "graph.read", "graph.edit", "report.generate", "report.export",
+        "graph.read", "graph.edit", "graph.verify", "report.generate", "report.export",
     }),
     "operator": frozenset({
         "investigation.read", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
-        "graph.read", "graph.edit", "report.generate",
+        "graph.read", "graph.edit", "graph.verify", "report.generate",
     }),
     "viewer": frozenset({
         "investigation.read", "evidence.read", "graph.read", "report.read",
