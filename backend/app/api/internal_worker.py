@@ -47,6 +47,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _retry_delay_seconds(attempt_number: int) -> int:
+    """Backoff esponenziale limitato per i retry dei job."""
+    if attempt_number < 1:
+        raise ValueError("attempt_number deve essere almeno 1")
+    return min(2 ** attempt_number, 300)
+
+
 def get_current_worker(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
@@ -430,7 +437,7 @@ def fail_job(
     else:
         # Backoff esponenziale: evita cicli di retry aggressivi quando un modulo
         # fallisce ripetutamente. Il tentativo resta tracciato in JobAttempt.
-        retry_delay_seconds = min(2 ** attempt.attempt_number, 300)
+        retry_delay_seconds = _retry_delay_seconds(attempt.attempt_number)
         job.status = "queued"
         job.assigned_worker_id = None
         job.next_attempt_at = now + timedelta(seconds=retry_delay_seconds)
