@@ -134,3 +134,25 @@ def test_organization_invitation_email_uses_fragment_and_role_label(monkeypatch)
     assert "2030-01-01 00:00 UTC" in body
     assert "\\n" not in body
     assert "\n" in body
+
+
+def test_account_action_email_token_uses_separate_aad_domain(monkeypatch):
+    _configure_keyring(monkeypatch, {"email-2026-01": b"A" * 32}, "email-2026-01")
+    envelope = encrypt_email_outbox_token(
+        token="account-action-secret",
+        installation_id="installation",
+        invitation_id="email-action-id",
+        purpose="account-action",
+    )
+    assert decrypt_email_outbox_token(
+        envelope=envelope,
+        installation_id="installation",
+        invitation_id="email-action-id",
+        purpose="account-action",
+    ) == "account-action-secret"
+    with pytest.raises(EmailDeliveryError):
+        decrypt_email_outbox_token(
+            envelope=envelope,
+            installation_id="installation",
+            invitation_id="email-action-id",
+        )
