@@ -264,6 +264,12 @@ def test_outbox_claim_can_be_scoped_to_specific_event_types():
             aggregate_type="organization_invitation", aggregate_id=uuid4(),
             payload={"synthetic": True}, event_key=f"email-filter-{uuid4()}", available_at=now,
         )
+        account_action = enqueue_event(
+            db, installation_id=installation_id,
+            event_type="account.action.email_requested",
+            aggregate_type="email_action_token", aggregate_id=uuid4(),
+            payload={"synthetic": True}, event_key=f"account-email-filter-{uuid4()}", available_at=now,
+        )
         enqueue_event(
             db, installation_id=installation_id,
             event_type="unrelated.event",
@@ -274,7 +280,7 @@ def test_outbox_claim_can_be_scoped_to_specific_event_types():
         claimed = claim_outbox_batch(
             db, installation_id=installation_id, dispatcher_id="email-filter-test",
             batch_size=10, now=now,
-            event_types={"organization.invitation.email_requested"},
+            event_types={"organization.invitation.email_requested", "account.action.email_requested"},
         )
-        assert [row.id for row in claimed] == [wanted.id]
+        assert {row.id for row in claimed} == {wanted.id, account_action.id}
         db.rollback()
