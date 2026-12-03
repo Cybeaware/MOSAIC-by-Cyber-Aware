@@ -11,10 +11,10 @@ def test_login_requires_email_and_password():
 
 
 def test_login_accepts_optional_six_digit_totp_only():
-    payload = LoginRequest(email="analyst@example.test", password="StrongPassphrase123")
+    payload = LoginRequest(email="analyst@mosaic-platform.com", password="StrongPassphrase123")
     assert payload.otp is None
     with pytest.raises(ValidationError):
-        LoginRequest(email="analyst@example.test", password="StrongPassphrase123", otp="12345")
+        LoginRequest(email="analyst@mosaic-platform.com", password="StrongPassphrase123", otp="12345")
 
 
 def test_user_sessions_persist_mfa_verification_state():
