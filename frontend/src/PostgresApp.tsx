@@ -10,7 +10,7 @@ import './postgres.css'
 const API = import.meta.env.VITE_MOSAIC_API_URL || 'http://127.0.0.1:8000'
 const DEFAULT_INSTALLATION = import.meta.env.VITE_MOSAIC_INSTALLATION_ID || ''
 
-type User = { id: string; display_name: string; email?: string; mfa_verified: boolean }
+type User = { id: string; display_name: string; email?: string; mfa_verified: boolean; mfa_recovery_used?: boolean }
 type Organization = { id: string; name: string; slug: string; role?: string; clearance_level?: string }
 type OrganizationMember = {
   user_id: string; role_code: string; clearance_level: string
@@ -152,7 +152,10 @@ export default function PostgresApp() {
   const [totpConfigured, setTotpConfigured] = useState(false)
   const [totpRequired, setTotpRequired] = useState(false)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
+  const [mfaRecoveryUsed, setMfaRecoveryUsed] = useState(false)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
   const [otp, setOtp] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
   const [token, setToken] = useState('')
   const [user, setUser] = useState<User | null>(null)
   const [organizations, setOrganizations] = useState<Organization[]>([])
@@ -360,7 +363,7 @@ export default function PostgresApp() {
           'Content-Type': 'application/json',
           'X-MOSAIC-Installation-ID': installationId.trim()
         },
-        body: JSON.stringify({ email, password, otp: otp.trim() || undefined })
+        body: JSON.stringify({ email, password, otp: otp.trim() || undefined, recovery_code: recoveryCode.trim() || undefined })
       })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.detail || 'Accesso non riuscito.')
@@ -370,6 +373,11 @@ export default function PostgresApp() {
       if (payload.mfa_enrollment_required) { setView('Account Security'); setTotpRequired(true) }
       setPassword('')
       setOtp('')
+      setRecoveryCode('')
+      setMfaRecoveryUsed(Boolean(payload.mfa_recovery_used))
+      setMfaEnrollmentRequired(Boolean(payload.mfa_enrollment_required || payload.mfa_recovery_used))
+      if (payload.mfa_recovery_used) { setView('Account Security'); setTotpConfigured(false); setTotpRequired(true) }
+      if (payload.mfa_enrollment_required) { setView('Account Security'); setTotpRequired(true) }
       setNotice('Accesso effettuato. La sessione resta in memoria nel browser e termina quando esci o ricarichi la pagina.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Errore durante l’accesso.')
@@ -397,14 +405,15 @@ export default function PostgresApp() {
 
   async function loadTotpStatus() {
     try {
-      const status = await api<{ configured: boolean; pending: boolean; required: boolean; session_mfa_verified: boolean }>('/api/v1/auth/mfa/totp/status')
+      const status = await api<{ configured: boolean; pending: boolean; required: boolean; session_mfa_verified: boolean; recovery_reenrollment_required: boolean }>('/api/v1/auth/mfa/totp/status')
       setTotpConfigured(status.configured)
       setTotpRequired(status.required)
+      setMfaRecoveryUsed(status.recovery_reenrollment_required)
     } catch (e) { setError(e instanceof Error ? e.message : 'Impossibile leggere lo stato MFA.') }
   }
 
   async function startTotpEnrollment() {
-    setBusy(true); setError(''); setTotpSecret(''); setTotpUri('')
+    setBusy(true); setError(''); setTotpSecret(''); setTotpUri(''); setTotpConfigured(false)
     try {
       const result = await api<{ status: string; secret: string; otpauth_uri: string }>('/api/v1/auth/mfa/totp/enroll', { method: 'POST' })
       setTotpSecret(result.secret); setTotpUri(result.otpauth_uri)
@@ -417,12 +426,13 @@ export default function PostgresApp() {
   async function verifyTotpEnrollment(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
-      await api('/api/v1/auth/mfa/totp/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: totpCode }) })
+      const result = await api<{ status: string; mfa_verified: boolean; recovery_codes: string[] }>('/api/v1/auth/mfa/totp/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: totpCode }) })
       setTotpConfigured(true); setTotpSecret(''); setTotpUri(''); setTotpCode('')
-      setUser(current => current ? { ...current, mfa_verified: true } : current)
+      setRecoveryCodes(result.recovery_codes)
+      setMfaRecoveryUsed(false)
+      setUser(current => current ? { ...current, mfa_verified: true, mfa_recovery_used: false } : current)
       setMfaEnrollmentRequired(false)
-      setView('Overview')
-      setNotice('MFA TOTP attivata e verificata. La sessione corrente è ora protetta da MFA.')
+      setNotice('MFA attivata. Salva ora i codici di recupero: non saranno mostrati di nuovo.')
       await loadWorkspace()
     } catch (e) { setError(e instanceof Error ? e.message : 'Verifica TOTP non riuscita.') }
     finally { setBusy(false) }
