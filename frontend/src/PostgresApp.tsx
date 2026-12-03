@@ -67,6 +67,18 @@ type ClassificationSnapshot = {
   evidence: Array<{ id: string; title: string; classification_level: string }>
   policy_version: string
 }
+type IntegrityReport = {
+  chain_type: string
+  scope: Record<string, string>
+  event_count: number
+  verified_count: number
+  is_valid: boolean
+  first_event_id?: string | null
+  last_event_id?: string | null
+  terminal_hash?: string | null
+  findings: Array<{ code: string; event_id?: string | null; description: string }>
+  limitations: string[]
+}
 type SearchResults = {
   query: string; investigation_id: string; limit_per_category: number
   results: {
@@ -134,6 +146,10 @@ export default function PostgresApp() {
   const [decisionReason, setDecisionReason] = useState('')
   const [searchText, setSearchText] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null)
+  const [auditType, setAuditType] = useState('investigation')
+  const [auditEvidenceId, setAuditEvidenceId] = useState('')
+  const [auditReport, setAuditReport] = useState<IntegrityReport | null>(null)
+  const [auditBusy, setAuditBusy] = useState(false)
   const [view, setView] = useState('Overview')
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(false)
@@ -590,6 +606,30 @@ export default function PostgresApp() {
     }
   }, [api, token, user])
 
+  async function verifyAuditIntegrity() {
+    setAuditBusy(true)
+    setAuditReport(null)
+    try {
+      let endpoint = '/api/v1/audit/security/integrity'
+      if (auditType === 'investigation') {
+        if (!selectedInvestigationId) throw new Error('Seleziona un’indagine.')
+        endpoint = `/api/v1/investigations/${selectedInvestigationId}/audit/integrity`
+      } else if (auditType === 'custody') {
+        if (!selectedInvestigationId || !auditEvidenceId) throw new Error('Seleziona un’indagine e un reperto.')
+        endpoint = `/api/v1/investigations/${selectedInvestigationId}/evidence/${auditEvidenceId}/custody/integrity`
+      }
+      const result = await api<IntegrityReport>(endpoint)
+      setAuditReport(result)
+      setNotice(result.is_valid
+        ? 'Catena verificata: gli hash e i collegamenti presenti nel database risultano coerenti.'
+        : 'Anomalie rilevate nella catena. Consulta i dettagli e conserva il risultato della verifica.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Verifica integrità non riuscita.')
+    } finally {
+      setAuditBusy(false)
+    }
+  }
+
   useEffect(() => {
     if (view === 'Organization Security' && selectedOrganizationId && token) {
       void loadOrganizationMembers(selectedOrganizationId)
@@ -886,10 +926,11 @@ export default function PostgresApp() {
             ['Overview', LayoutDashboard], ['Investigations', FolderKanban],
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
-            ['Collaboration', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound]
+            ['Collaboration', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound],
+            ['Audit Integrity', Activity]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId) }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null) }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -1260,6 +1301,63 @@ export default function PostgresApp() {
                 <li>Le modifiche sono registrate nel security audit append-only e valgono alle richieste successive.</li>
               </ul>
             </section>
+          </>}
+          {view === 'Audit Integrity' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">FORENSIC CONTROLS / CHAIN VERIFICATION</div><h1>Audit Integrity<span>.</span></h1><p>Ricalcolo SHA-256 e verifica dei collegamenti delle catene append-only registrate.</p></div><div className="pg-counter"><ShieldCheck size={18}/><b>{auditReport ? (auditReport.is_valid ? 'OK' : 'CHECK') : '—'}</b><small>stato ultima verifica</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Ambito verifica
+                <select value={auditType} onChange={event => { setAuditType(event.target.value); setAuditReport(null) }}>
+                  <option value="investigation">Attività dell’indagine</option>
+                  <option value="custody">Catena di custodia di un reperto</option>
+                  <option value="security">Security audit installazione (solo Owner + MFA)</option>
+                </select>
+              </label>
+              {auditType !== 'security' && <label className="pg-select-label">Indagine
+                <select value={selectedInvestigationId} onChange={event => { setSelectedInvestigationId(event.target.value); setAuditReport(null) }}>
+                  <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>}
+              {auditType === 'custody' && <label className="pg-select-label">Reperto
+                <select value={auditEvidenceId} onChange={event => { setAuditEvidenceId(event.target.value); setAuditReport(null) }}>
+                  <option value="">Seleziona</option>{evidence.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>}
+              <button className="pg-primary compact" onClick={() => void verifyAuditIntegrity()} disabled={auditBusy || (auditType !== 'security' && !selectedInvestigationId) || (auditType === 'custody' && !auditEvidenceId)}>
+                <ShieldCheck size={15}/>{auditBusy ? 'Verifica…' : 'Verifica catena'}
+              </button>
+            </div>
+            {auditReport && <>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Risultato verifica</h2><p>{auditReport.chain_type} · {Object.entries(auditReport.scope).map(([key,value]) => key + ': ' + value).join(' · ')}</p></div><span className={auditReport.is_valid ? 'pg-status pg-status-good' : 'pg-status pg-status-bad'}>{auditReport.is_valid ? 'Catena coerente' : 'Anomalie rilevate'}</span></div>
+                <div className="pg-integrity-stats">
+                  <div><b>{auditReport.event_count}</b><small>eventi registrati</small></div>
+                  <div><b>{auditReport.verified_count}</b><small>digest verificati</small></div>
+                  <div><b>{auditReport.findings.length}</b><small>anomalie</small></div>
+                </div>
+                <div className="pg-integrity-hash"><span>Hash terminale</span><code>{auditReport.terminal_hash || 'Nessun evento presente'}</code></div>
+                <div className="pg-integrity-hash"><span>Primo evento</span><code>{auditReport.first_event_id || '—'}</code></div>
+                <div className="pg-integrity-hash"><span>Ultimo evento</span><code>{auditReport.last_event_id || '—'}</code></div>
+              </section>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Anomalie</h2><p>Dettaglio delle verifiche non superate.</p></div></div>
+                {auditReport.findings.length === 0 ? <div className="pg-empty"><CheckCircle2 size={24}/><b>Nessuna anomalia rilevata</b><p>I record presenti hanno digest e collegamenti coerenti.</p></div> :
+                  <div className="pg-audit-findings">{auditReport.findings.map((item,index) => <div className="pg-module" key={item.code + index}><div><b>{item.code}</b><small>{item.event_id || 'Catena'} </small><p>{item.description}</p></div></div>)}</div>}
+              </section>
+              <section className="pg-panel pg-worker-instructions">
+                <div className="pg-panel-head"><div><h2>Limiti della verifica</h2><p>Controllo interno della catena presente a database.</p></div><CircleHelp size={18}/></div>
+                <ul className="pg-classification-rules">{auditReport.limitations.map((item,index) => <li key={index}>{item}</li>)}</ul>
+              </section>
+            </>}
+            {!auditReport && <section className="pg-panel pg-worker-instructions">
+              <div className="pg-panel-head"><div><h2>Cosa viene controllato</h2><p>La verifica è read-only e non modifica i registri.</p></div><ShieldCheck size={18}/></div>
+              <ul className="pg-classification-rules">
+                <li>Presenza di un solo evento genesis e collegamento tramite previous_hash.</li>
+                <li>Ricalcolo SHA-256 del payload canonico per ogni evento.</li>
+                <li>Rilevamento di fork, record disconnessi, cicli e digest discordanti.</li>
+                <li>Controllo della catena attività indagine, custody o security audit secondo lo scope selezionato.</li>
+              </ul>
+            </section>}
+            <p className="pg-disclaimer">Una catena valida non prova la completezza degli eventi o la veridicità delle informazioni. L’ancoraggio indipendente, i checkpoint firmati e la TSA RFC3161 restano da realizzare prima di un uso forense in produzione.</p>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
         </div>
