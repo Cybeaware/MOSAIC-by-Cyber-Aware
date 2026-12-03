@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from uuid import UUID, uuid4
@@ -33,11 +33,25 @@ from app.models import (
     User,
     Job,
     JobAttempt,
+    DeadLetterEvent,
+    InboxMessage,
     OutboxEvent,
     Worker,
 )
 from app.modules.builtin import run_builtin
 from app.seed_demo_module import MANIFEST
+from app.operations.outbox import (
+    InboxPayloadConflict,
+    OutboxIdempotencyConflict,
+    MAX_OUTBOX_ATTEMPTS,
+    canonical_payload_hash,
+    claim_outbox_batch,
+    enqueue_event,
+    mark_inbox_processed,
+    mark_outbox_published,
+    record_inbox_message,
+    retry_outbox_event,
+)
 
 
 @pytest.mark.skipif(
@@ -319,3 +333,189 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
         assert attempt.status == "succeeded"
         assert attempt.output_metadata["output"] == output
         assert worker.status == "online"
+
+        # L'evento job.created è stato scritto nella stessa transazione del job.
+        assert queued_event.event_key
+        assert queued_event.schema_version == "v1"
+        assert queued_event.payload_hash == canonical_payload_hash(queued_event.payload)
+        duplicate_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type=queued_event.event_type,
+            aggregate_type=queued_event.aggregate_type,
+            aggregate_id=queued_event.aggregate_id,
+            payload=queued_event.payload,
+            event_key=queued_event.event_key,
+            schema_version=queued_event.schema_version,
+        )
+        assert duplicate_event.id == queued_event.id
+        with pytest.raises(OutboxIdempotencyConflict):
+            enqueue_event(
+                db,
+                installation_id=installation_id,
+                event_type=queued_event.event_type,
+                aggregate_type=queued_event.aggregate_type,
+                aggregate_id=queued_event.aggregate_id,
+                payload={"different": "payload"},
+                event_key=queued_event.event_key,
+                schema_version=queued_event.schema_version,
+            )
+
+        # Claim e ACK sono vincolati al lease token assegnato al dispatcher.
+        claim_time = datetime.now(timezone.utc) + timedelta(seconds=1)
+        batch = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            dispatcher_id="integration-test-dispatcher",
+            batch_size=10,
+            now=claim_time,
+        )
+        assert [item.id for item in batch] == [queued_event.id]
+        lease = batch[0].lease_token
+        assert lease is not None
+        db.commit()
+
+        assert mark_outbox_published(
+            db,
+            installation_id=installation_id,
+            event_id=queued_event.id,
+            lease_token=uuid4(),  # ACK da lease scaduto/altro dispatcher
+        ) is False
+        assert mark_outbox_published(
+            db,
+            installation_id=installation_id,
+            event_id=queued_event.id,
+            lease_token=lease,
+            published_at=claim_time,
+        ) is True
+        db.commit()
+        db.refresh(queued_event)
+        assert queued_event.status == "published"
+        assert queued_event.lease_token is None
+        assert queued_event.locked_by is None
+
+        # Retry progressivo e Dead Letter: 12 tentativi, nessun broker simulato.
+        retry_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.delivery",
+            aggregate_type="test",
+            aggregate_id=uuid4(),
+            payload={"synthetic": True, "value": 7},
+            event_key=f"test-delivery-{uuid4()}",
+            schema_version="v1",
+        )
+        retry_event_id = retry_event.id
+        db.commit()
+        retry_now = retry_event.available_at + timedelta(seconds=1)
+        first_claim = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            dispatcher_id="retry-test-dispatcher",
+            batch_size=1,
+            now=retry_now,
+        )
+        assert len(first_claim) == 1
+        lease = first_claim[0].lease_token
+        assert retry_outbox_event(
+            db,
+            installation_id=installation_id,
+            event_id=retry_event_id,
+            lease_token=lease,
+            error_code="timeout: external broker unavailable",
+            now=retry_now,
+        ) == "pending"
+        db.commit()
+
+        while True:
+            db.refresh(retry_event)
+            if retry_event.status == "dead_letter":
+                break
+            retry_now = retry_event.available_at
+            claimed_retry = claim_outbox_batch(
+                db,
+                installation_id=installation_id,
+                dispatcher_id="retry-test-dispatcher",
+                batch_size=1,
+                now=retry_now,
+            )
+            assert len(claimed_retry) == 1
+            lease = claimed_retry[0].lease_token
+            status = retry_outbox_event(
+                db,
+                installation_id=installation_id,
+                event_id=retry_event_id,
+                lease_token=lease,
+                error_code="delivery_failed",
+                now=retry_now,
+            )
+            db.commit()
+            if status == "dead_letter":
+                break
+
+        dead_letter = db.scalar(
+            select(DeadLetterEvent).where(
+                DeadLetterEvent.installation_id == installation_id,
+                DeadLetterEvent.outbox_event_id == retry_event_id,
+            )
+        )
+        db.refresh(retry_event)
+        assert retry_event.status == "dead_letter"
+        assert retry_event.attempt_count == MAX_OUTBOX_ATTEMPTS
+        assert dead_letter is not None
+        assert dead_letter.payload_hash == retry_event.payload_hash
+        assert dead_letter.payload == retry_event.payload
+        assert dead_letter.error_code == "DELIVERY_FAILED"
+        assert dead_letter.resolved_at is None
+
+        # Inbox: duplicate identico è ignorato, ID riutilizzato con payload
+        # differente viene rifiutato, processing è one-shot.
+        message_id = f"synthetic-worker-message-{uuid4()}"
+        inbox_payload = {"job_id": str(retry_event_id), "result": "accepted"}
+        assert record_inbox_message(
+            db,
+            installation_id=installation_id,
+            consumer_name="worker-result-v1",
+            message_id=message_id,
+            payload=inbox_payload,
+        ) is True
+        db.commit()
+        assert record_inbox_message(
+            db,
+            installation_id=installation_id,
+            consumer_name="worker-result-v1",
+            message_id=message_id,
+            payload=inbox_payload,
+        ) is False
+        with pytest.raises(InboxPayloadConflict):
+            record_inbox_message(
+                db,
+                installation_id=installation_id,
+                consumer_name="worker-result-v1",
+                message_id=message_id,
+                payload={"job_id": str(retry_event_id), "result": "tampered"},
+            )
+        assert mark_inbox_processed(
+            db,
+            installation_id=installation_id,
+            consumer_name="worker-result-v1",
+            message_id=message_id,
+            outcome="accepted",
+        ) is True
+        db.commit()
+        inbox = db.scalar(
+            select(InboxMessage).where(
+                InboxMessage.installation_id == installation_id,
+                InboxMessage.consumer_name == "worker-result-v1",
+                InboxMessage.message_id == message_id,
+            )
+        )
+        assert inbox.status == "processed"
+        assert inbox.payload_hash == canonical_payload_hash(inbox_payload)
+        assert mark_inbox_processed(
+            db,
+            installation_id=installation_id,
+            consumer_name="worker-result-v1",
+            message_id=message_id,
+            outcome="duplicate",
+        ) is False
