@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 
 import pytest
-from cryptography.exceptions import InvalidTag
+from app.security.email_delivery import EmailDeliveryError
 
 from app.security.email_delivery import (
     decrypt_email_outbox_token,
@@ -41,7 +41,7 @@ def test_email_outbox_token_is_encrypted_and_bound_to_invitation(monkeypatch):
         installation_id="00000000-0000-0000-0000-000000000001",
         invitation_id="00000000-0000-0000-0000-000000000002",
     ) == "sensitive-one-time-token"
-    with pytest.raises(InvalidTag):
+    with pytest.raises(EmailDeliveryError):
         decrypt_email_outbox_token(
             envelope=envelope,
             installation_id="00000000-0000-0000-0000-000000000099",
