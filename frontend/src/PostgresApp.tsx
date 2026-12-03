@@ -653,15 +653,17 @@ export default function PostgresApp() {
 
   async function loadAuditCheckpoints() {
     try {
-      const [items, key] = await Promise.all([
-        api<AuditCheckpointItem[]>('/api/v1/audit/checkpoints'),
-        api<AuditPublicKey>('/api/v1/audit/public-key')
-      ])
+      const items = await api<AuditCheckpointItem[]>('/api/v1/audit/checkpoints')
       setAuditCheckpoints(items)
-      setAuditPublicKey(key)
     } catch (e) {
       setAuditCheckpoints([])
       setError(e instanceof Error ? e.message : 'Elenco checkpoint non disponibile.')
+    }
+    try {
+      const key = await api<AuditPublicKey>('/api/v1/audit/public-key')
+      setAuditPublicKey(key)
+    } catch {
+      setAuditPublicKey(null)
     }
   }
 
