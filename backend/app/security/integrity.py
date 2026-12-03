@@ -168,10 +168,10 @@ def custody_event_body(item) -> dict:
     }
 
 
-def security_audit_body(item) -> tuple[dict, bool]:
-    """Ricostruisce i tre formati audit attualmente scritti dall'API alpha."""
+def security_audit_body(item) -> dict:
+    """Ricostruisce i formati audit scritti dall'API alpha."""
     if item.source == "worker-api":
-        body = {
+        return {
             "event_id": str(item.id),
             "installation_id": str(item.installation_id),
             "actor_type": item.actor_type,
@@ -184,10 +184,8 @@ def security_audit_body(item) -> tuple[dict, bool]:
             "occurred_at": item.occurred_at.isoformat(),
             "previous_hash": item.previous_hash,
         }
-        return body, False
-
-    if item.resource_type is not None:
-        body = {
+    if item.source == "api" and item.resource_type is not None:
+        return {
             "event_id": str(item.id),
             "installation_id": str(item.installation_id),
             "actor_type": item.actor_type,
@@ -202,19 +200,22 @@ def security_audit_body(item) -> tuple[dict, bool]:
             "previous_hash": item.previous_hash,
             "details": item.details,
         }
-        return body, False
+    if item.source == "api" and item.resource_type is None:
+        return {
+            "event_id": str(item.id),
+            "installation_id": str(item.installation_id),
+            "actor_type": item.actor_type,
+            "actor_reference": item.actor_reference,
+            "action": item.action,
+            "result": item.result,
+            "reason": item.reason,
+            "source": item.source,
+            "occurred_at": item.occurred_at.isoformat(),
+            "previous_hash": item.previous_hash,
+        }
+    raise ValueError("Formato security audit non riconosciuto.")
 
-    # Auth events (login, logout, denied attempts).
-    body = {
-        "event_id": str(item.id),
-        "installation_id": str(item.installation_id),
-        "actor_type": item.actor_type,
-        "actor_reference": item.actor_reference,
-        "action": item.action,
-        "result": item.result,
-        "reason": item.reason,
-        "source": item.source,
-        "occurred_at": item.occurred_at.isoformat(),
-        "previous_hash": item.previous_hash,
-    }
-    return body, True
+
+def security_audit_ensure_ascii(item) -> bool:
+    # Auth events usano json.dumps predefinito; workers e membership usano False.
+    return item.source == "api" and item.resource_type is None
