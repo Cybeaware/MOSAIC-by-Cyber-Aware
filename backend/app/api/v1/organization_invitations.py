@@ -151,7 +151,6 @@ def create_organization_invitation(
         revoked_at=None,
     )
     db.add(invitation)
-    db.add(invitation)
     encrypted_token = encrypt_email_outbox_token(
         token=raw_token,
         installation_id=str(actor.installation_id),
