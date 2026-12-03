@@ -1,4 +1,12 @@
 """Importa i modelli per rendere completa la metadata Alembic."""
+from app.models.audit import (
+    AuditAnchor,
+    AuditCheckpoint,
+    InvestigationActivity,
+    OperationalLog,
+    SecurityAuditEvent,
+)
+from app.models.classification import ClassificationEvent, ClassificationPolicy, ClassificationRecord
 from app.models.auth_attempt import AuthAttemptBucket
 from app.models.identity import User, UserEmail
 from app.models.evidence import (
@@ -55,4 +63,12 @@ __all__ = [
     "Relationship",
     "Correlation",
     "EntityResolutionEvent",
+    "SecurityAuditEvent",
+    "InvestigationActivity",
+    "OperationalLog",
+    "AuditCheckpoint",
+    "AuditAnchor",
+    "ClassificationPolicy",
+    "ClassificationRecord",
+    "ClassificationEvent",
 ]
