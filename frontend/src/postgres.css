@@ -52,3 +52,23 @@
 .pg-checkpoint-grid b{display:block;color:#a6e4c4;font-size:12px}
 .pg-checkpoint-grid small{display:block;color:#8591a8;font-size:8px;margin-top:5px}
 @media(max-width:750px){.pg-checkpoint-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+.pg-provenance {
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--pg-border, rgba(148, 163, 184, .24));
+  border-radius: 14px;
+  background: var(--pg-panel, rgba(15, 23, 42, .35));
+}
+.pg-provenance pre {
+  max-height: 34rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .78rem;
+  line-height: 1.55;
+  padding: 1rem;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, .42);
+}
