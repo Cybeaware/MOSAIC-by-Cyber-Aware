@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.models import SecurityAuditEvent, Worker, WorkerCredential
 from app.security.tokens import create_session_token, hash_session_token
+from app.security.audit_chain import lock_installation_audit_chain
 
 
 router = APIRouter(prefix="/api/v1/workers", tags=["Workers"])
@@ -38,6 +39,7 @@ def _require_manager(actor: CurrentActor) -> None:
 
 def _audit(db: Session, actor: CurrentActor, action: str, resource_id: str, details: dict) -> None:
     now = datetime.now(timezone.utc)
+    lock_installation_audit_chain(db, actor.installation_id)
     previous = db.scalar(
         select(SecurityAuditEvent)
         .where(SecurityAuditEvent.installation_id == actor.installation_id)
