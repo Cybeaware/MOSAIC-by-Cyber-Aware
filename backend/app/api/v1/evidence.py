@@ -397,7 +397,7 @@ def verify_evidence(
     )
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
-    storage = get_evidence_storage()
+    storage = _storage_or_503(evidence_file.storage_backend)
     if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
 
@@ -474,7 +474,7 @@ def download_evidence(
     )
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
-    storage = get_evidence_storage()
+    storage = _storage_or_503(evidence_file.storage_backend)
     if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
         raise HTTPException(status_code=404, detail="File non presente nello storage.")
     append_resource_access_event(
