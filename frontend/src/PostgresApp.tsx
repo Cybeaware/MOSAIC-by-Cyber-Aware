@@ -1813,6 +1813,13 @@ export default function PostgresApp() {
         <div className="pg-content">
           {error && <div className="pg-alert error"><X size={15}/>{error}<button onClick={() => setError('')}><X size={14}/></button></div>}
           {notice && <div className="pg-alert success"><CheckCircle2 size={15}/>{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
+          {acceptOrganizationInviteToken && <section className="pg-panel" style={{ marginBottom: 18 }}>
+            <div className="pg-panel-head"><div><h2>Invito organizzativo ricevuto</h2><p>Conferma con l’account destinatario per entrare nell’organizzazione. Il token è monouso.</p></div><CheckCircle2 size={18}/></div>
+            <form className="pg-stack-form" onSubmit={acceptOrganizationInvitation}>
+              <label>Token invito<textarea required minLength={30} value={acceptOrganizationInviteToken} onChange={event=>setAcceptOrganizationInviteToken(event.target.value)} /></label>
+              <button className="pg-primary compact" type="submit" disabled={acceptOrganizationInviteToken.trim().length<30}>Accetta invito</button>
+            </form>
+          </section>}
 
           {view === 'Account Security' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">IDENTITY / CREDENTIALS</div><h1>Sicurezza account<span>.</span></h1><p>Aggiorna la password e revoca le sessioni già aperte.</p></div></section>
@@ -2228,13 +2235,6 @@ export default function PostgresApp() {
               {organizationInvitations.length>0 && <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>UTENTE</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th></th></tr></thead><tbody>
                 {organizationInvitations.map(item=><tr key={item.id}><td>{item.invited_user_id.slice(0,12)}</td><td>{item.role_code}</td><td>{item.status}</td><td>{formatDate(item.expires_at)}</td><td>{item.status==='pending'&&<button className="pg-secondary" onClick={()=>void revokeOrganizationInvitation(item.id)}>Revoca</button>}</td></tr>)}
               </tbody></table></div>}
-            </section>
-            <section className="pg-panel">
-              <div className="pg-panel-head"><div><h2>Accetta un invito organizzativo</h2><p>Il token deve essere stato emesso per l'account attualmente autenticato.</p></div><CheckCircle2 size={18}/></div>
-              <form className="pg-stack-form" onSubmit={acceptOrganizationInvitation}>
-                <label>Token invito<textarea required minLength={30} value={acceptOrganizationInviteToken} onChange={event=>setAcceptOrganizationInviteToken(event.target.value)} placeholder="Incolla il token ricevuto"/></label>
-                <button className="pg-primary compact" type="submit" disabled={acceptOrganizationInviteToken.trim().length<30}>Accetta invito</button>
-              </form>
             </section>
             <section className="pg-panel pg-worker-instructions">
               <div className="pg-panel-head"><div><h2>Regole di accesso</h2><p>RBAC + ABAC · deny-by-default · least privilege</p></div><ShieldCheck size={18}/></div>
