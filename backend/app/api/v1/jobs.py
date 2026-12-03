@@ -1,0 +1,239 @@
+"""API job asincroni con idempotenza e perimetro investigativo."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from jsonschema import Draft202012Validator, ValidationError as JsonSchemaValidationError
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
+from app.api.v1.investigations import _activity, _authorized_investigation
+from app.models import Job, ModuleDefinition, ModuleVersion
+from app.security.classification import parse_level
+
+
+router = APIRouter(tags=["Jobs"])
+MAX_INPUT_BYTES = 64 * 1024
+MAX_ATTEMPTS = 3
+
+
+class JobCreate(BaseModel):
+    module_key: str = Field(min_length=3, max_length=120)
+    module_version: str = Field(min_length=1, max_length=80)
+    input_parameters: dict = Field(default_factory=dict)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _serialize(job: Job) -> dict:
+    return {
+        "id": str(job.id),
+        "investigation_id": str(job.investigation_id),
+        "module_version_id": str(job.module_version_id),
+        "status": job.status,
+        "classification_level": job.classification_level,
+        "attempt_count": job.attempt_count,
+        "timeout_seconds": job.timeout_seconds,
+        "created_at": job.created_at,
+        "completed_at": job.completed_at,
+    }
+
+
+def _resolve_job(
+    db: Session,
+    actor: CurrentActor,
+    job_id: UUID,
+) -> tuple[Job, object]:
+    from app.models import Investigation
+
+    job = db.scalar(
+        select(Job).where(
+            Job.id == job_id,
+            Job.installation_id == actor.installation_id,
+        )
+    )
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job non trovato.")
+    investigation, participant = _authorized_investigation(
+        db, actor, str(job.investigation_id), "job.read"
+    )
+    return job, participant
+
+
+@router.post("/api/v1/investigations/{investigation_id}/jobs", status_code=202)
+def create_job(
+    investigation_id: str,
+    payload: JobCreate,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=160),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "analysis.execute")
+
+    definition = db.scalar(
+        select(ModuleDefinition).where(
+            ModuleDefinition.module_key == payload.module_key,
+            ModuleDefinition.status == "active",
+        )
+    )
+    if definition is None:
+        raise HTTPException(status_code=404, detail="Modulo attivo non trovato.")
+    version = db.scalar(
+        select(ModuleVersion).where(
+            ModuleVersion.module_id == definition.id,
+            ModuleVersion.version == payload.module_version,
+            ModuleVersion.status == "active",
+        )
+    )
+    if version is None:
+        raise HTTPException(status_code=409, detail="Versione modulo non pubblicata o revocata.")
+
+    manifest = version.manifest
+    try:
+        source_types = {item["source_type"] for item in manifest["sources"]}
+        if source_types != {"local_fixture"} or manifest["network_policy"] != "none":
+            raise HTTPException(status_code=422, detail="Il runtime alpha esegue soltanto moduli local_fixture senza rete.")
+        Draft202012Validator(manifest["parameters_schema"]).validate(payload.input_parameters)
+    except JsonSchemaValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"Parametri job non validi: {exc.message}") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Manifest del modulo non valido.") from exc
+
+    serialized_input = json.dumps(payload.input_parameters, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if len(serialized_input.encode("utf-8")) > MAX_INPUT_BYTES:
+        raise HTTPException(status_code=413, detail="I parametri superano il limite di 64 KB.")
+
+    try:
+        job_level = parse_level(investigation.classification_level)
+        module_max = parse_level(manifest["max_classification"])
+    except (KeyError, ValueError):
+        raise HTTPException(status_code=422, detail="Classificazione del modulo non valida.")
+    if job_level > module_max:
+        raise HTTPException(status_code=403, detail="Il modulo non è autorizzato per questa classificazione.")
+
+    existing = db.scalar(
+        select(Job).where(
+            Job.installation_id == actor.installation_id,
+            Job.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is not None:
+        if (
+            existing.investigation_id == investigation.id
+            and existing.module_version_id == version.id
+            and existing.input_parameters == payload.input_parameters
+        ):
+            return _serialize(existing)
+        raise HTTPException(status_code=409, detail="Idempotency-Key già utilizzata con una richiesta differente.")
+
+    now = _now()
+    job = Job(
+        id=uuid4(),
+        investigation_id=investigation.id,
+        organization_id=investigation.organization_id,
+        installation_id=actor.installation_id,
+        module_version_id=version.id,
+        assigned_worker_id=None,
+        requested_by_reference=str(actor.user_id),
+        idempotency_key=idempotency_key,
+        status="queued",
+        classification_level=investigation.classification_level,
+        input_parameters=payload.input_parameters,
+        attempt_count=0,
+        timeout_seconds=version.timeout_seconds,
+        next_attempt_at=now,
+        completed_at=None,
+    )
+    db.add(job)
+    try:
+        db.flush()
+        _activity(db, investigation, str(actor.user_id), "job.created", {
+            "job_id": str(job.id),
+            "module_key": definition.module_key,
+            "module_version": version.version,
+            "classification_level": job.classification_level,
+        })
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(
+            select(Job).where(
+                Job.installation_id == actor.installation_id,
+                Job.idempotency_key == idempotency_key,
+            )
+        )
+        if existing and existing.investigation_id == investigation.id and existing.module_version_id == version.id and existing.input_parameters == payload.input_parameters:
+            return _serialize(existing)
+        raise HTTPException(status_code=409, detail="Conflitto sulla chiave di idempotenza.")
+    db.refresh(job)
+    return _serialize(job)
+
+
+@router.get("/api/v1/investigations/{investigation_id}/jobs")
+def list_jobs(
+    investigation_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "job.read")
+    rows = db.scalars(
+        select(Job).where(
+            Job.investigation_id == investigation.id,
+            Job.installation_id == actor.installation_id,
+        ).order_by(Job.created_at.desc()).limit(200)
+    ).all()
+    return [_serialize(item) for item in rows]
+
+
+@router.get("/api/v1/jobs/{job_id}")
+def get_job(
+    job_id: UUID,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    job, _ = _resolve_job(db, actor, job_id)
+    return _serialize(job)
+
+
+@router.post("/api/v1/jobs/{job_id}/cancel")
+def cancel_job(
+    job_id: UUID,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    job, _ = _resolve_job(db, actor, job_id)
+    investigation, _ = _authorized_investigation(db, actor, str(job.investigation_id), "job.cancel")
+    if job.status in {"succeeded", "failed", "timed_out", "cancelled", "dead_letter"}:
+        raise HTTPException(status_code=409, detail="Il job è già in stato terminale.")
+    if job.status not in {"queued", "assigned"}:
+        raise HTTPException(status_code=409, detail="Un job già in esecuzione non può essere annullato da questa API.")
+    from app.models import JobAttempt, Worker
+    now = _now()
+    attempt = db.scalar(
+        select(JobAttempt).where(
+            JobAttempt.job_id == job.id,
+            JobAttempt.installation_id == actor.installation_id,
+            JobAttempt.status == "assigned",
+        ).order_by(JobAttempt.attempt_number.desc()).with_for_update()
+    )
+    if attempt is not None:
+        attempt.status = "cancelled"
+        attempt.completed_at = now
+        worker = db.get(Worker, attempt.worker_id)
+        if worker and worker.status == "busy":
+            worker.status = "online"
+    job.status = "cancelled"
+    job.completed_at = now
+    _activity(db, investigation, str(actor.user_id), "job.cancelled", {"job_id": str(job.id)})
+    db.commit()
+    db.refresh(job)
+    return _serialize(job)
