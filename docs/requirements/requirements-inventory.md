@@ -226,3 +226,12 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Aggiunti test di contratto per route, validazione slug, scadenze con timezone, ruoli e token. Il frontend è stato esteso con le schermate di team e membership/inviti.
 - La migrazione 0018 (team) e 0019 (inviti organizzativi), i vincoli FK/RLS, i test PostgreSQL, le transazioni concorrenti, il build TypeScript e i flussi end-to-end sono DA VERIFICARE fino alla conclusione della CI.
 - Nessuna email viene inviata; non dichiarare l'invito notificato. Nessuna approvazione commerciale o federazione cross-installation è implicita in queste API.
+
+
+### Verifica incrementale organizzazioni e team — 03/12/2026
+- Il frontend PostgreSQL è stato compilato con esito positivo nel workflow `Frontend production build` run `47195680091`: installazione dipendenze, build React e build immagine Docker completate. Questo run includeva le schermate Teams & Units, inviti/membership e quote organizzative.
+- Il workflow backend run `47195827033` ha applicato con successo l'intera catena Alembic fino a `0019_organization_invitations`. I test hanno riportato **175 passed, 1 failed, 2 skipped**. Il solo fallimento era un test d'integrazione worker che tentava di assegnare un job a un worker ancora nello stato `registered`, senza inviare il primo heartbeat richiesto dalla policy di scheduling. Il test è stato corretto per inviare heartbeat prima del claim; nuovo run backend sul commit `66fb500` in attesa.
+- La tabella inviti organizzativi ora ha anche un indice univoco parziale che impedisce più inviti `pending` per lo stesso utente nella stessa organizzazione; gli inviti scaduti vengono marcati `expired` prima di crearne uno nuovo.
+- Sospensione/revoca di una membership organizzativa sospende/revoca anche le membership di team attive; la directory team filtra inoltre i membri la cui membership organizzativa è scaduta o non attiva.
+- La UI Organization Security comprende anche la modifica delle quote operative. CORS abilita il metodo HTTP PUT necessario per l'endpoint di amministrazione quote.
+- Il modello Outbox/Inbox/Dead Letter è stato ricostruito in forma coerente con le migrazioni 0014–0015 dopo che CI aveva individuato una duplicazione/sintassi corrotta nel file SQLAlchemy. La migrazione completa ha poi superato il run 47195827033; i test Outbox/Inbox erano inclusi nei 175 passati.
