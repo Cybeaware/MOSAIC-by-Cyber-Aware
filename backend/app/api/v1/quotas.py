@@ -105,6 +105,10 @@ def update_organization_quotas(
             OrganizationQuota.installation_id == actor.installation_id,
         ).with_for_update()
     )
+    previous_values = (
+        {key: getattr(quota, key) for key in DEFAULT_QUOTAS}
+        if quota is not None else dict(DEFAULT_QUOTAS)
+    )
     values = payload.model_dump(exclude={"reason"})
     if quota is None:
         quota = OrganizationQuota(
@@ -122,7 +126,7 @@ def update_organization_quotas(
         actor,
         "organization.quotas.updated",
         organization_id,
-        {"previous": _serialize(organization_id, quota), "new": values},
+        {"previous": previous_values, "new": values},
         payload.reason,
         resource_type="organization_quota",
     )
