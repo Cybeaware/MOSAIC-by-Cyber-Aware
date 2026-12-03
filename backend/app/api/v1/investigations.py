@@ -130,6 +130,12 @@ def _authorized_investigation(
     if participant is None:
         raise HTTPException(status_code=404, detail="Indagine non trovata.")
 
+    organization_membership = next(
+        (item for item in actor.memberships if item.organization_id == investigation.organization_id),
+        None,
+    )
+    if organization_membership is None:
+        raise HTTPException(status_code=404, detail="Indagine non trovata.")
     principal = Principal(
         user_id=actor.user_id,
         installation_id=actor.installation_id,
@@ -137,6 +143,7 @@ def _authorized_investigation(
         investigation_roles=frozenset({participant.role_code}),
         active=True,
         mfa_verified=actor.mfa_verified,
+        clearance=organization_membership.clearance_level,
     )
     resource = ResourceContext(
         installation_id=investigation.installation_id,
