@@ -54,6 +54,55 @@ def _retry_delay_seconds(attempt_number: int) -> int:
     return min(2 ** attempt_number, 300)
 
 
+def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> bool:
+    """Valuta in modo fail-closed capacità, versione e limiti del worker."""
+    if not isinstance(manifest, dict) or not isinstance(worker.capabilities, dict):
+        return False
+    if worker.status != "online":
+        return False
+    try:
+        job_level = parse_level(job.classification_level)
+        worker_clearance = parse_level(worker.capabilities.get("max_classification", "internal"))
+        module_clearance = parse_level(manifest.get("max_classification", "internal"))
+    except (ValueError, TypeError):
+        return False
+
+    required = manifest.get("required_capabilities", [])
+    sources = manifest.get("sources", [])
+    compatible_versions = manifest.get("compatible_worker_versions", [])
+    if not isinstance(required, list) or not all(isinstance(item, str) for item in required):
+        return False
+    if not isinstance(sources, list) or not all(isinstance(item, dict) for item in sources):
+        return False
+    if not isinstance(compatible_versions, list) or not all(isinstance(item, str) for item in compatible_versions):
+        return False
+    available = worker.capabilities.get("capabilities", [])
+    if not isinstance(available, list) or not all(isinstance(item, str) for item in available):
+        return False
+    try:
+        minimum_cpu = int(manifest.get("minimum_cpu", 1))
+        minimum_memory = int(manifest.get("minimum_memory_mb", 256))
+    except (TypeError, ValueError):
+        return False
+    if minimum_cpu < 1 or minimum_memory < 1:
+        return False
+    if worker.worker_version not in compatible_versions:
+        return False
+    if not set(required).issubset(set(available)):
+        return False
+    if worker.capacity_cpu < minimum_cpu or worker.capacity_memory_mb < minimum_memory:
+        return False
+    if job.timeout_seconds > 60:
+        return False
+    if job_level > worker_clearance or job_level > module_clearance:
+        return False
+    if manifest.get("network_policy") != "none":
+        return False
+    if any(source.get("source_type") != "local_fixture" for source in sources):
+        return False
+    return True
+
+
 def get_current_worker(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
@@ -405,31 +454,7 @@ def claim_next_job(
 
     for job, module_version, module_definition in candidates:
         manifest = module_version.manifest
-        required_capabilities = set(manifest.get("required_capabilities", []))
-        available_capabilities = set(worker.worker.capabilities.get("capabilities", []))
-        try:
-            job_level = parse_level(job.classification_level)
-            worker_clearance = parse_level(worker.worker.capabilities.get("max_classification", "internal"))
-            module_clearance = parse_level(manifest.get("max_classification", "internal"))
-        except ValueError:
-            continue
-
-        compatible_versions = set(manifest.get("compatible_worker_versions", []))
-        if worker.worker.worker_version not in compatible_versions:
-            continue
-        if not required_capabilities.issubset(available_capabilities):
-            continue
-        if worker.worker.capacity_cpu < int(manifest.get("minimum_cpu", 1)):
-            continue
-        if worker.worker.capacity_memory_mb < int(manifest.get("minimum_memory_mb", 256)):
-            continue
-        if job.timeout_seconds > 60:
-            continue
-        if job_level > worker_clearance or job_level > module_clearance:
-            continue
-        if manifest.get("network_policy") != "none":
-            continue
-        if any(source.get("source_type") != "local_fixture" for source in manifest.get("sources", [])):
+        if not _worker_compatible_with_job(job, manifest, worker.worker):
             continue
 
         attempt_number = job.attempt_count + 1
