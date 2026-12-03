@@ -61,3 +61,18 @@ jobs:
       - name: Validate PostgreSQL migration chain
         working-directory: backend
         run: alembic upgrade head
+      - name: Provision least-privilege runtime database role
+        working-directory: backend
+        env:
+          MOSAIC_ADMIN_PSQL_URL: postgresql://postgres:postgres@localhost:5432/mosaic_test
+          MOSAIC_RUNTIME_PASSWORD: ci-only-runtime-password-not-for-deployment
+        run: |
+          psql "$MOSAIC_ADMIN_PSQL_URL" \
+            -v mosaic_database=mosaic_test \
+            -v mosaic_runtime_password="$MOSAIC_RUNTIME_PASSWORD" \
+            -f sql/provision-runtime-role.sql
+      - name: Verify tenant RLS as runtime role
+        working-directory: backend
+        env:
+          MOSAIC_RUNTIME_DATABASE_URL: postgresql+psycopg://mosaic_runtime:ci-only-runtime-password-not-for-deployment@localhost:5432/mosaic_test
+        run: pytest -q tests/test_rls_runtime_integration.py
