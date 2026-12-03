@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 
 from app.db.session import SessionLocal
 from app.models import DeadLetterEvent, Installation, OutboxEvent
+from app.operations.dispatcher import dispatch_once
 from app.operations.outbox import (
     claim_outbox_batch,
     enqueue_event,
@@ -155,3 +156,61 @@ def test_outbox_lifecycle_and_inbox_deduplication():
         )
         assert stored_dead_letter is not None
         assert stored_dead_letter.attempt_count == 12
+
+        class SuccessfulPublisher:
+            def __init__(self):
+                self.events = []
+
+            def publish(self, event):
+                self.events.append(event)
+
+        dispatched_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.dispatch.success",
+            aggregate_type="test",
+            aggregate_id=uuid4(),
+            payload={"synthetic": True},
+            event_key=f"dispatch-success-{uuid4()}",
+            available_at=now,
+        )
+        db.commit()
+        publisher = SuccessfulPublisher()
+        result = dispatch_once(
+            SessionLocal,
+            installation_id=installation_id,
+            dispatcher_id="integration-dispatcher",
+            publisher=publisher,
+            batch_size=10,
+        )
+        assert result.claimed == 1
+        assert result.published == 1
+        assert result.retried == 0
+        assert publisher.events[0].event_id == dispatched_event.id
+
+        class FailingPublisher:
+            def publish(self, event):
+                raise ConnectionError("synthetic broker failure")
+
+        failed_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.dispatch.failure",
+            aggregate_type="test",
+            aggregate_id=uuid4(),
+            payload={"synthetic": True},
+            event_key=f"dispatch-failure-{uuid4()}",
+            available_at=now,
+        )
+        db.commit()
+        failed_result = dispatch_once(
+            SessionLocal,
+            installation_id=installation_id,
+            dispatcher_id="integration-dispatcher",
+            publisher=FailingPublisher(),
+            batch_size=10,
+        )
+        assert failed_result.claimed == 1
+        assert failed_result.retried == 1
+        db.refresh(failed_event)
+        assert failed_event.status == "pending"
