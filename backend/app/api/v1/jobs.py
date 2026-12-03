@@ -177,6 +177,7 @@ def create_job(
             Job.organization_id == investigation.organization_id,
             Job.installation_id == actor.installation_id,
             Job.status == "queued",
+            (Job.deadline_at.is_(None)) | (Job.deadline_at > now),
         )
     ) or 0
     daily_count = db.scalar(
