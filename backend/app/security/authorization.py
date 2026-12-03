@@ -127,10 +127,11 @@ def evaluate(
     if action not in allowed_actions:
         return PolicyResult(PolicyDecision.DENY, "Nessuna regola esplicita concede questa azione.")
 
-    if action == "investigation.transfer_owner" and "owner" not in roles:
-        return PolicyResult(PolicyDecision.DENY, "Solo Owner può trasferire la proprietà.")
-    if action == "investigation.delete_permanent" and "owner" not in roles:
-        return PolicyResult(PolicyDecision.DENY, "Solo Owner può eliminare definitivamente.")
+    if action in {"investigation.transfer_owner", "investigation.delete_permanent"}:
+        if "owner" not in roles:
+            return PolicyResult(PolicyDecision.DENY, "Solo Owner può eseguire questa operazione.")
+        if resource.owner_user_id != principal.user_id:
+            return PolicyResult(PolicyDecision.DENY, "Il soggetto non coincide con il proprietario registrato.")
     if action == "participant.manage" and not roles.intersection({"owner", "admin"}):
         return PolicyResult(PolicyDecision.DENY, "Gestione partecipanti non consentita.")
 
