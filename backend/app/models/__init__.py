@@ -33,6 +33,7 @@ from app.models.identity_security import (
     ExternalIdentityLink,
     UserCredential,
     UserMfaMethod,
+    UserMfaRecoveryCode,
     UserRecoveryEvent,
     UserSession,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "UserEmail",
     "UserCredential",
     "UserMfaMethod",
+    "UserMfaRecoveryCode",
     "UserSession",
     "ExternalIdentityLink",
     "UserRecoveryEvent",
