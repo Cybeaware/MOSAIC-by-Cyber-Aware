@@ -19,6 +19,7 @@ from app.security.audit_checkpoint import (
     load_signing_private_key,
     active_signing_key_id,
     load_verification_public_key,
+    load_legacy_verification_public_key,
     merkle_root,
     ordered_event_chain,
     public_key_value_base64url,
@@ -110,7 +111,7 @@ def verify_checkpoint_sequence(
         )
         checkpoint_hash_valid = canonical_checkpoint_hash(body) == current.checkpoint_hash
         try:
-            historical_public_key = load_verification_public_key(current.signing_key_id)
+            historical_public_key = (\n                load_legacy_verification_public_key()\n                if current.signing_key_id is None\n                else load_verification_public_key(current.signing_key_id)\n            )
             signature_valid = verify_checkpoint_signature(
                 current.checkpoint_hash,
                 current.signature,
