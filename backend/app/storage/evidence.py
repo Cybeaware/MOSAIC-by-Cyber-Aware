@@ -182,8 +182,13 @@ class S3EvidenceStorage:
             response = self.client.put_object(Body=body, **args)
         version_id = response.get("VersionId")
         if self.require_versioning and not version_id:
-            # Rifiuta un provider che dichiari versioning ma non restituisca
-            # il riferimento della versione per l'oggetto appena creato.
+            # Non registrare mai un oggetto che non possiamo puntare a una
+            # versione immutabile. Tentiamo la rimozione della chiave corrente;
+            # il provider potrebbe conservare versioni pregresse, da verificare.
+            try:
+                self.client.delete_object(Bucket=self.bucket, Key=key)
+            except Exception:
+                logger.exception("Cleanup dell'oggetto S3 senza VersionId fallito per key %s", key)
             raise RuntimeError("Il provider S3 non ha restituito VersionId per l'oggetto.")
         source.unlink(missing_ok=True)
         return StoredObject(version_id=str(version_id) if version_id else None)
