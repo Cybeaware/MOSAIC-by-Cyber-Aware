@@ -175,3 +175,40 @@ def test_s3_storage_can_be_explicitly_configured_without_bucket_versioning(tmp_p
         sha256_hex=sha256(b"unversioned-dev").hexdigest(),
     )
     assert stored.version_id == "version-1"
+
+
+def test_storage_factory_builds_s3_adapter_from_environment(monkeypatch):
+    from app.storage import evidence as storage_module
+
+    fake_client = FakeS3()
+    monkeypatch.setenv("MOSAIC_EVIDENCE_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("MOSAIC_S3_BUCKET", "mosaic-evidence")
+    monkeypatch.setenv("MOSAIC_S3_REGION", "eu-west-1")
+    monkeypatch.setenv("MOSAIC_S3_ENDPOINT_URL", "http://minio:9000")
+    monkeypatch.setenv("MOSAIC_S3_SSE", "AES256")
+    monkeypatch.setenv("MOSAIC_ENVIRONMENT", "development")
+    monkeypatch.setattr(storage_module.boto3, "client", lambda service, **kwargs: fake_client)
+
+    created = storage_module.create_evidence_storage()
+    assert isinstance(created, S3EvidenceStorage)
+    assert created.bucket == "mosaic-evidence"
+
+
+def test_storage_factory_rejects_plain_http_s3_endpoint_outside_dev(monkeypatch):
+    from app.storage import evidence as storage_module
+
+    monkeypatch.setenv("MOSAIC_EVIDENCE_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("MOSAIC_S3_BUCKET", "mosaic-evidence")
+    monkeypatch.setenv("MOSAIC_S3_ENDPOINT_URL", "http://object-store:9000")
+    monkeypatch.setenv("MOSAIC_ENVIRONMENT", "production")
+
+    with pytest.raises(RuntimeError, match="HTTPS"):
+        storage_module.create_evidence_storage()
+
+
+def test_storage_factory_rejects_unknown_backend(monkeypatch):
+    from app.storage import evidence as storage_module
+
+    monkeypatch.setenv("MOSAIC_EVIDENCE_STORAGE_BACKEND", "ftp")
+    with pytest.raises(RuntimeError, match="non supportato"):
+        storage_module.create_evidence_storage()
