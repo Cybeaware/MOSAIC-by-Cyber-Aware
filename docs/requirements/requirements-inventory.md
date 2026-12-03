@@ -259,3 +259,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Gli utenti destinatari accedono solo se hanno membership attiva e non scaduta nell'organizzazione destinataria e clearance sufficiente per la classificazione dell'indagine. Il controllo viene ripetuto a ogni richiesta.
 - Le indagini condivise sono incluse nel workspace dell'utente destinatario; le revoche individuali esplicite restano prevalenti. Ogni grant/revoca è registrato nella catena attività dell'indagine.
 - Limite attuale: condivisione cross-organization limitata alla stessa installazione. La federazione tra installazioni resta separata e non implementata da questo incremento.
+
+
+### Evidenze: provenienza e verifica della catena di custodia — 03/12/2026
+- L'endpoint `GET /api/v1/evidence/{evidence_id}/provenance` espone, dopo autorizzazione server-side, acquisizioni, file originali/derivati e relative versioni, impronte, validazioni e cronologia della catena di custodia.
+- La risposta include una verifica ricalcolata dei collegamenti e degli hash degli eventi di custodia. Il risultato attesta solo la coerenza crittografica degli eventi registrati: non prova autenticità della fonte, veridicità o completezza della cronologia.
+- La lettura della provenienza genera un evento di audit; la UI Evidence Vault consente di aprire il dettaglio per ogni reperto.
+- Corretto il controllo accessi delle evidenze per riutilizzare la decisione completa dell'indagine: membership diretta, grant team e condivisione cross-organizzazione esplicita. Per gli utenti destinatari cross-org viene applicata la clearance dell'organizzazione destinataria anche ai reperti.
+- Storage: filesystem resta il provider di sviluppo; adapter S3-compatible usa versioning obbligatorio per ambienti diversi da development/test e SSE AES256 o SSE-KMS. Object Lock/WORM, retention effettiva, backup e KMS lifecycle non sono dichiarati configurati o verificati.
