@@ -1,8 +1,6 @@
 """Test deterministici per il monitoraggio heartbeat dei worker."""
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
 from app.api.internal_worker import LEASE_TIMEOUT, _is_heartbeat_stale
 
 
