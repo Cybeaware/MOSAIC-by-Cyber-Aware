@@ -427,7 +427,7 @@ export default function PostgresApp() {
     event.preventDefault(); setBusy(true); setError(''); setNotice('')
     try {
       if (resetPassword !== confirmResetPassword) throw new Error('Le password non coincidono.')
-      const result = await publicAuthRequest<{ status: string }>('/api/v1/auth/password/reset', {
+      await publicAuthRequest<{ status: string }>('/api/v1/auth/password/reset', {
         token: resetToken, new_password: resetPassword
       })
       setResetToken(''); setResetPassword(''); setConfirmResetPassword('')
@@ -1711,7 +1711,7 @@ export default function PostgresApp() {
           <div className="pg-brand"><div className="pg-brand-mark">M</div><div><strong>MOSAIC</strong><small>BY CYBER AWARE</small></div></div>
           <div className="pg-eyebrow">INTELLIGENCE PLATFORM / ACCOUNT</div>
           <h1>{authMode === 'register' ? 'Crea il tuo account' : authMode === 'forgot' ? 'Recupera l’accesso' : authMode === 'verify' ? 'Verifica email' : authMode === 'reset' ? 'Nuova password' : 'Benvenuto in MOSAIC'}<span>.</span></h1>
-          <p className="pg-muted">{authMode === 'register' ? 'La registrazione crea un’identità in attesa di verifica. Per accedere a un’organizzazione servirà un invito.' : authMode === 'forgot' ? 'Inserisci l’indirizzo associato all’account. Se esiste, riceverai un collegamento sicuro.' : authMode === 'verify' ? 'Conferma l’indirizzo email per attivare l’identità.' : authMode === 'reset' ? 'Il collegamento è monouso e scade dopo 30 minuti.' : 'Accedi al tuo ambiente investigativo protetto.'}</p>
+          <p className="pg-muted">{authMode === 'register' ? 'La registrazione può essere disabilitata dall’amministratore. L’account verificato necessita comunque di un invito per accedere a un’organizzazione.' : authMode === 'forgot' ? 'Inserisci l’indirizzo associato all’account. Se esiste, riceverai un collegamento sicuro.' : authMode === 'verify' ? 'Conferma l’indirizzo email per attivare l’identità.' : authMode === 'reset' ? 'Il collegamento è monouso e scade dopo 30 minuti.' : 'Accedi al tuo ambiente investigativo protetto.'}</p>
           {error && <div className="pg-alert error">{error}</div>}
           {notice && <div className="pg-alert success">{notice}</div>}
           <div className="pg-form">
