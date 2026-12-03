@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.organizations import _append_security_event, _organization_admin
-from app.models import Membership, OrganizationInvitation, User, UserEmail
+from app.models import Membership, Organization, OrganizationInvitation, User, UserEmail
 from app.security.tokens import create_session_token, hash_session_token
 
 
@@ -47,6 +47,15 @@ def create_organization_invitation(
     db: Session = Depends(get_db),
 ):
     sponsor = _organization_admin(actor, organization_id)
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == organization_id,
+            Organization.installation_id == actor.installation_id,
+            Organization.status == "active",
+        ).with_for_update()
+    )
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organizzazione non trovata.")
     now = _now()
     if payload.expires_at <= now:
         raise HTTPException(status_code=422, detail="La scadenza deve essere futura.")
