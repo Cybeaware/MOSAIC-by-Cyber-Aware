@@ -54,7 +54,7 @@ def send_account_action_email(
         raise EmailDeliveryError("Tipo di email account non supportato.")
     host, port, username, password, sender, public_url = _configuration()
     action = "verify_email" if purpose == "email_verification" else "reset_password"
-    action_url = f"{public_url}/?{urlencode({'mosaic_action': action, 'token': token, 'installation_id': installation_id})}"
+    action_url = f"{public_url}/#{urlencode({'mosaic_action': action, 'token': token, 'installation_id': installation_id})}"
     message = EmailMessage()
     message["Subject"] = (
         "Verifica il tuo indirizzo email MOSAIC"
