@@ -504,6 +504,145 @@ def verify_evidence(
     }
 
 
+def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
+    """Verifica collegamenti e hash della catena; non certifica veridicità o completezza."""
+    previous_hash = None
+    for event in events:
+        if event.previous_hash != previous_hash:
+            return False
+        body = {
+            "event_id": str(event.id),
+            "evidence_id": str(evidence_id),
+            "actor_reference": event.actor_reference,
+            "event_type": event.event_type,
+            "details": event.details,
+            "occurred_at": event.occurred_at.isoformat(),
+            "previous_hash": event.previous_hash,
+        }
+        digest = sha256(
+            (previous_hash or "").encode("ascii")
+            + json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
+        if digest != event.event_hash:
+            return False
+        previous_hash = event.event_hash
+    return True
+
+
+@router.get("/api/v1/evidence/{evidence_id}/provenance")
+def get_evidence_provenance(
+    evidence_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.read")
+    acquisitions = db.scalars(
+        select(EvidenceAcquisition)
+        .where(
+            EvidenceAcquisition.evidence_id == evidence.id,
+            EvidenceAcquisition.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceAcquisition.acquired_at, EvidenceAcquisition.id)
+    ).all()
+    files = db.scalars(
+        select(EvidenceFile)
+        .where(
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceFile.created_at, EvidenceFile.id)
+    ).all()
+    events = db.scalars(
+        select(CustodyEvent)
+        .where(
+            CustodyEvent.evidence_id == evidence.id,
+            CustodyEvent.installation_id == actor.installation_id,
+        )
+        .order_by(CustodyEvent.occurred_at, CustodyEvent.id)
+    ).all()
+    validations = db.scalars(
+        select(EvidenceValidation)
+        .where(
+            EvidenceValidation.evidence_id == evidence.id,
+            EvidenceValidation.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceValidation.validated_at, EvidenceValidation.id)
+    ).all()
+    chain_valid = _custody_chain_integrity(events, evidence.id)
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.provenance.read",
+        resource_type="evidence",
+        resource_id=evidence.id,
+        details={"acquisition_count": len(acquisitions), "file_count": len(files), "custody_event_count": len(events), "custody_chain_valid": chain_valid},
+    )
+    db.commit()
+    return {
+        "evidence_id": str(evidence.id),
+        "status": evidence.status,
+        "classification_level": evidence.classification_level,
+        "custody_chain_integrity": {
+            "valid": chain_valid,
+            "event_count": len(events),
+            "meaning": "Verifica coerenza crittografica degli eventi registrati; non prova autenticità della fonte, veridicità o completezza.",
+        },
+        "acquisitions": [
+            {
+                "id": str(item.id),
+                "source_name": item.source_name,
+                "source_record_id": item.source_record_id,
+                "method": item.method,
+                "module_id": item.module_id,
+                "module_version": item.module_version,
+                "worker_reference": item.worker_reference,
+                "acquired_at": item.acquired_at,
+                "status": item.status,
+                "parameters": item.parameters,
+            } for item in acquisitions
+        ],
+        "files": [
+            {
+                "id": str(item.id),
+                "file_role": item.file_role,
+                "original_file_id": str(item.original_file_id) if item.original_file_id else None,
+                "version": item.version,
+                "storage_backend": item.storage_backend,
+                "storage_version_id": item.storage_version_id,
+                "original_filename": item.original_filename,
+                "media_type": item.media_type,
+                "size_bytes": item.size_bytes,
+                "hash_algorithm": item.hash_algorithm,
+                "content_hash": item.content_hash,
+                "created_at": item.created_at,
+            } for item in files
+        ],
+        "validations": [
+            {
+                "id": str(item.id),
+                "validator_reference": item.validator_reference,
+                "method": item.method,
+                "status": item.validation_status,
+                "validated_at": item.validated_at,
+                "notes": item.notes,
+            } for item in validations
+        ],
+        "custody_events": [
+            {
+                "id": str(item.id),
+                "actor_type": item.actor_type,
+                "actor_reference": item.actor_reference,
+                "event_type": item.event_type,
+                "occurred_at": item.occurred_at,
+                "details": item.details,
+                "previous_hash": item.previous_hash,
+                "event_hash": item.event_hash,
+            } for item in events
+        ],
+    }
+
+
 @router.get("/api/v1/evidence/{evidence_id}/download")
 def download_evidence(
     evidence_id: str,
