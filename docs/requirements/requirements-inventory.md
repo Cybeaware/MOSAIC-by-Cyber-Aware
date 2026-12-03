@@ -276,3 +276,5 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - I report JSON e i pacchetti ZIP includono annotazioni, validazioni, eventi di custodia e stato di verifica della catena per ogni reperto.
 - Il pacchetto ZIP ora contiene `report.json`, `evidence-manifest.json` e `manifest.json`; quest'ultimo registra dimensioni e SHA-256 dei primi due file. Il manifest delle evidenze conserva classificazione, hash del file originale, conteggio annotazioni/eventi e stato di integrità.
 - I byte dei file originali non vengono ancora inclusi nell'archivio: il pacchetto attesta metadati e impronte, non costituisce una copia forense completa dei file.
+
+- La UI Reports & Search espone ora tre formati di esportazione: ZIP con manifest e hash, PDF e DOCX. La generazione dei documenti è implementata lato API; copertura Unicode completa e carichi di grandi dimensioni restano da verificare con V-03 e test dedicati.
