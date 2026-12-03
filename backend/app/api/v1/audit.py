@@ -375,90 +375,108 @@ def verify_audit_checkpoint(
 
     events = _security_events(db, actor)
     ordered = ordered_event_chain(events)
-    first_index = next(
-        (index for index, item in enumerate(ordered) if item.id == checkpoint.first_event_id),
-        None,
-    )
-    last_index = next(
-        (index for index, item in enumerate(ordered) if item.id == checkpoint.last_event_id),
-        None,
-    )
-    coverage_valid = (
-        first_index is not None
-        and last_index is not None
-        and last_index >= first_index
-        and last_index - first_index + 1 == checkpoint.event_count
-        and (
-            first_index == 0
-            if checkpoint.sequence_number == 1
-            else True
+    checkpoints = db.scalars(
+        select(AuditCheckpoint)
+        .where(
+            AuditCheckpoint.installation_id == actor.installation_id,
+            AuditCheckpoint.sequence_number <= checkpoint.sequence_number,
         )
-    )
+        .order_by(AuditCheckpoint.sequence_number.asc())
+    ).all()
 
-    previous_checkpoint_valid = checkpoint.sequence_number == 1 and checkpoint.previous_checkpoint_hash is None
-    if checkpoint.sequence_number > 1:
-        previous = db.scalar(
-            select(AuditCheckpoint).where(
-                AuditCheckpoint.installation_id == actor.installation_id,
-                AuditCheckpoint.sequence_number == checkpoint.sequence_number - 1,
-            )
+    sequence_complete = len(checkpoints) == checkpoint.sequence_number
+    previous_checkpoint_hash = None
+    expected_first_event_index = 0
+    all_previous_valid = sequence_complete
+    target_checks = None
+
+    for index, current in enumerate(checkpoints, start=1):
+        sequence_number_valid = current.sequence_number == index
+        first_index = next(
+            (position for position, event in enumerate(ordered) if event.id == current.first_event_id),
+            None,
         )
-        previous_checkpoint_valid = bool(
-            previous is not None
-            and checkpoint.previous_checkpoint_hash == previous.checkpoint_hash
+        last_index = next(
+            (position for position, event in enumerate(ordered) if event.id == current.last_event_id),
+            None,
+        )
+        coverage_valid = (
+            sequence_number_valid
             and first_index is not None
-            and next(
-                (index for index, item in enumerate(ordered) if item.id == previous.last_event_id),
-                None,
-            ) == first_index - 1
+            and last_index is not None
+            and first_index == expected_first_event_index
+            and last_index >= first_index
+            and last_index - first_index + 1 == current.event_count
         )
+        selected = ordered[first_index:last_index + 1] if coverage_valid else []
+        computed_root = merkle_root(event.event_hash for event in selected) if selected else None
+        merkle_valid = coverage_valid and computed_root == current.merkle_root
+        previous_link_valid = current.previous_checkpoint_hash == previous_checkpoint_hash
+        body = checkpoint_payload(
+            checkpoint_id=current.id,
+            installation_id=current.installation_id,
+            sequence_number=current.sequence_number,
+            first_event_id=current.first_event_id,
+            last_event_id=current.last_event_id,
+            event_count=current.event_count,
+            root=current.merkle_root,
+            previous_checkpoint_hash=current.previous_checkpoint_hash,
+            created_at=current.created_at,
+        )
+        checkpoint_hash_valid = canonical_checkpoint_hash(body) == current.checkpoint_hash
+        signature_valid = verify_checkpoint_signature(
+            current.checkpoint_hash,
+            current.signature,
+            public_key,
+        )
+        current_valid = all((
+            coverage_valid,
+            merkle_valid,
+            previous_link_valid,
+            checkpoint_hash_valid,
+            signature_valid,
+        ))
 
-    selected = ordered[first_index:last_index + 1] if coverage_valid else []
-    computed_root = merkle_root(item.event_hash for item in selected) if selected else None
-    body = checkpoint_payload(
-        checkpoint_id=checkpoint.id,
-        installation_id=checkpoint.installation_id,
-        sequence_number=checkpoint.sequence_number,
-        first_event_id=checkpoint.first_event_id,
-        last_event_id=checkpoint.last_event_id,
-        event_count=checkpoint.event_count,
-        root=checkpoint.merkle_root,
-        previous_checkpoint_hash=checkpoint.previous_checkpoint_hash,
-        created_at=checkpoint.created_at,
-    )
-    computed_hash = canonical_checkpoint_hash(body)
-    checkpoint_hash_valid = computed_hash == checkpoint.checkpoint_hash
-    merkle_valid = coverage_valid and computed_root == checkpoint.merkle_root
-    signature_valid = verify_checkpoint_signature(
-        checkpoint.checkpoint_hash,
-        checkpoint.signature,
-        public_key,
-    )
-    is_valid = all((
-        coverage_valid,
-        previous_checkpoint_valid,
-        merkle_valid,
-        checkpoint_hash_valid,
-        signature_valid,
-    ))
+        if current.id == checkpoint.id:
+            target_checks = {
+                "coverage_valid": coverage_valid,
+                "previous_checkpoint_valid": previous_link_valid and all_previous_valid,
+                "merkle_root_valid": merkle_valid,
+                "checkpoint_hash_valid": checkpoint_hash_valid,
+                "signature_valid": signature_valid,
+                "computed_merkle_root": computed_root,
+            }
+
+        if not current_valid:
+            all_previous_valid = False
+        if coverage_valid and last_index is not None:
+            expected_first_event_index = last_index + 1
+        previous_checkpoint_hash = current.checkpoint_hash
+
+    if target_checks is None:
+        target_checks = {
+            "coverage_valid": False,
+            "previous_checkpoint_valid": False,
+            "merkle_root_valid": False,
+            "checkpoint_hash_valid": False,
+            "signature_valid": False,
+            "computed_merkle_root": None,
+        }
+
+    is_valid = all(target_checks.values())
     return {
         "checkpoint_id": str(checkpoint.id),
         "sequence_number": checkpoint.sequence_number,
         "event_count": checkpoint.event_count,
-        "coverage_valid": coverage_valid,
-        "previous_checkpoint_valid": previous_checkpoint_valid,
-        "merkle_root_valid": merkle_valid,
-        "checkpoint_hash_valid": checkpoint_hash_valid,
-        "signature_valid": signature_valid,
+        **target_checks,
         "is_valid": is_valid,
-        "computed_merkle_root": computed_root,
         "stored_merkle_root": checkpoint.merkle_root,
         "checkpoint_hash": checkpoint.checkpoint_hash,
         "signature_base64url": base64.urlsafe_b64encode(checkpoint.signature).decode("ascii").rstrip("="),
         "external_anchor_status": "not_anchored",
         "limitations": [
-            "La firma Ed25519 e il Merkle root attestano solo il checkpoint e gli eventi inclusi.",
-            "Il checkpoint non dimostra l'autenticità delle fonti o la veridicità dei contenuti.",
+            "Firma, copertura e collegamenti vengono verificati per tutta la sequenza fino a questo checkpoint.",
+            "La firma Ed25519 e il Merkle root attestano solo i digest degli eventi inclusi, non l'autenticità delle fonti.",
             "Non esiste ancora un ancoraggio indipendente TSA/RFC3161 o un archivio WORM esterno.",
         ],
     }
