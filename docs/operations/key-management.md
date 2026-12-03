@@ -111,3 +111,43 @@ Criteri operativi:
 
 L'inventario è una fotografia al momento della lettura: sospendere le
 operazioni di rotazione concorrenti e ripeterlo prima della dismissione.
+
+
+## Rotazione controllata dei segreti MFA
+
+È disponibile un comando batch con modalità dry-run predefinita:
+
+```bash
+cd backend
+python -m app.operations.mfa_key_rotation --installation-id <INSTALLATION_UUID> --limit 250
+```
+
+Per applicare realmente la ricifratura occorre aggiungere esplicitamente
+`--apply`. Il comando richiede un keyring MFA valido con chiave attiva,
+opera su una sola installazione tramite RLS, processa al massimo 250 record
+e usa una transazione unica. I record già cifrati con la chiave attiva vengono
+saltati; gli altri vengono decifrati usando la chiave storica/legacy e
+ricifrati con la chiave attiva. Ogni nuovo ciphertext viene verificato prima
+della sostituzione. Un errore annulla il batch.
+
+Un batch applicato registra un evento append-only
+`security.mfa_key_rotation` nella catena Security Audit. Il comando non
+stampa né esporta segreti.
+
+Esempio di applicazione esplicita:
+
+```bash
+python -m app.operations.mfa_key_rotation --installation-id <INSTALLATION_UUID> --limit 250 --apply
+```
+
+Ripetere il comando per i batch successivi. Prima dell'esecuzione:
+1. verificare backup e possibilità di ripristino;
+2. configurare nel keyring tutte le chiavi storiche ancora necessarie;
+3. eseguire inventario e dry-run;
+4. pianificare una finestra controllata e impedire rotazioni concorrenti;
+5. dopo i batch, ripetere inventario e test di autenticazione MFA.
+
+Il comando non elimina né disattiva chiavi. Non sostituisce un processo KMS/HSM,
+non garantisce la ricifratura di backup o repliche e non autorizza la
+distruzione delle chiavi storiche. La verifica operativa in ambiente reale
+resta obbligatoria.
