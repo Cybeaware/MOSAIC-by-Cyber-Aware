@@ -19,6 +19,7 @@ GRANT CONNECT ON DATABASE mosaic TO mosaic_runtime;
 GRANT USAGE ON SCHEMA identity, organizations, security TO mosaic_runtime;
 GRANT SELECT ON organizations.installations TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA identity TO mosaic_runtime;
+REVOKE UPDATE, DELETE ON identity.user_recovery_events FROM mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA organizations TO mosaic_runtime;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA security TO mosaic_runtime;
 
