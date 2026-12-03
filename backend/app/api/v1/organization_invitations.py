@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -45,7 +46,20 @@ class OrganizationInvitationAccept(BaseModel):
     token: str = Field(min_length=30, max_length=512)
 
 
-@router.post("/api/v1/organizations/{organization_id}/invitations", status_code=201)
+class OrganizationInvitationQueuedResponse(BaseModel):
+    invitation_id: UUID
+    organization_id: UUID
+    invited_user_id: UUID
+    role_code: Literal["admin", "operator", "viewer"]
+    expires_at: datetime
+    delivery_status: Literal["queued"]
+
+
+@router.post(
+    "/api/v1/organizations/{organization_id}/invitations",
+    status_code=201,
+    response_model=OrganizationInvitationQueuedResponse,
+)
 def create_organization_invitation(
     organization_id: UUID,
     payload: OrganizationInvitationCreate,
