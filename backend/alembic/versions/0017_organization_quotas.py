@@ -21,8 +21,6 @@ def upgrade() -> None:
         sa.Column("max_queued_jobs", sa.Integer(), nullable=False, server_default="100"),
         sa.Column("max_concurrent_jobs", sa.Integer(), nullable=False, server_default="10"),
         sa.Column("max_jobs_per_day", sa.Integer(), nullable=False, server_default="1000"),
-        sa.Column("max_worker_cpu", sa.Integer(), nullable=False, server_default="64"),
-        sa.Column("max_worker_memory_mb", sa.BigInteger(), nullable=False, server_default="262144"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
@@ -38,8 +36,6 @@ def upgrade() -> None:
         sa.CheckConstraint("max_queued_jobs BETWEEN 1 AND 100000", name="valid_quota_queued_jobs"),
         sa.CheckConstraint("max_concurrent_jobs BETWEEN 1 AND 10000", name="valid_quota_concurrent_jobs"),
         sa.CheckConstraint("max_jobs_per_day BETWEEN 1 AND 10000000", name="valid_quota_jobs_per_day"),
-        sa.CheckConstraint("max_worker_cpu BETWEEN 1 AND 100000", name="valid_quota_worker_cpu"),
-        sa.CheckConstraint("max_worker_memory_mb BETWEEN 256 AND 1099511627776", name="valid_quota_worker_memory"),
         schema="operations",
     )
     op.create_index(
