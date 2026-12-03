@@ -112,6 +112,7 @@ class AuditCheckpoint(UUIDPrimaryKey, Base):
     previous_checkpoint_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     checkpoint_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     signature: Mapped[bytes] = mapped_column(nullable=False)
+    signing_key_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="created")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
