@@ -272,6 +272,9 @@ def create_evidence_storage(backend_override: str | None = None) -> EvidenceStor
     server_side_encryption = os.environ.get("MOSAIC_S3_SSE", "AES256").strip()
     kms_key_id = os.environ.get("MOSAIC_S3_KMS_KEY_ID", "").strip() or None
     require_versioning = _env_bool("MOSAIC_S3_REQUIRE_VERSIONING", True)
+    environment = os.environ.get("MOSAIC_ENVIRONMENT", "development").lower()
+    if not require_versioning and environment not in {"development", "test"}:
+        raise RuntimeError("Il versioning S3 non può essere disabilitato fuori da development/test.")
     addressing_style = os.environ.get(
         "MOSAIC_S3_ADDRESSING_STYLE",
         "path" if endpoint_url else "virtual",
