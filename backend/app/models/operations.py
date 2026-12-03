@@ -197,7 +197,7 @@ class OutboxEvent(UUIDPrimaryKey, Base):
     locked_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     lease_token: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class InboxMessage(UUIDPrimaryKey, Base):
