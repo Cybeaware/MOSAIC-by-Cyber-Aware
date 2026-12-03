@@ -65,7 +65,7 @@ _ROLE_ACTIONS = {
         "investigation.read", "investigation.update", "investigation.close",
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
-        "graph.read", "graph.edit", "graph.verify", "report.generate", "report.export",
+        "graph.read", "graph.edit", "report.generate", "report.export",
         "classification.raise", "classification.request_declassification",
         "classification.approve_declassification", "audit.read",
         "module.manage", "worker.manage", "worker.read", "job.read", "job.cancel",
