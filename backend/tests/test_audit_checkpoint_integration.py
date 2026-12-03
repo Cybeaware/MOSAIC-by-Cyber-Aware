@@ -206,12 +206,12 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
 
         # Avanza solo l'orologio applicativo per simulare la soglia temporale
         # senza modificare il checkpoint append-only né attendere cinque minuti.
-        import app.api.v1.audit as audit_api
+        import app.security.audit_checkpoint_service as checkpoint_service
         class FutureDateTime:
             @classmethod
             def now(cls, tz=None):
                 return now + timedelta(minutes=6)
-        monkeypatch.setattr(audit_api, "datetime", FutureDateTime)
+        monkeypatch.setattr(checkpoint_service, "datetime", FutureDateTime)
 
         second_created = create_audit_checkpoint(actor, db)
         assert second_created["sequence_number"] == 2
