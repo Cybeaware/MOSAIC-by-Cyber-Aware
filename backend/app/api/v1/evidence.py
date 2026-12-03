@@ -295,13 +295,15 @@ async def upload_evidence(
     except Exception:
         temporary_path.unlink(missing_ok=True)
         if stored_object is not None:
-            try:
-                storage.delete(storage_key, stored_object.version_id)
-            except Exception:
-                logger.exception(
-                    "Cleanup storage fallito per evidence file %s",
-                    file_id,
-                )
+            # Il ruolo runtime non dispone di DeleteObjectVersion: gli oggetti
+            # senza record DB vanno riconciliati da un processo amministrativo
+            # separato, non cancellati dall'API che gestisce le evidenze.
+            logger.error(
+                "Evidence object uploaded but DB transaction failed; reconciliation required: backend=%s key=%s version_id=%s",
+                storage.backend_name,
+                storage_key,
+                stored_object.version_id,
+            )
         raise
     finally:
         temporary_path.unlink(missing_ok=True)
