@@ -233,13 +233,24 @@ def list_team_members(
     if membership is None or membership.status != "active":
         raise HTTPException(status_code=404, detail="Organizzazione non trovata.")
     _team(db, actor, organization_id, team_id)
+    now = _now()
     rows = db.scalars(
-        select(TeamMembership).where(
+        select(TeamMembership)
+        .join(
+            Membership,
+            (Membership.organization_id == TeamMembership.organization_id)
+            & (Membership.user_id == TeamMembership.user_id)
+            & (Membership.installation_id == TeamMembership.installation_id)
+            & (Membership.identity_installation_id == TeamMembership.identity_installation_id),
+        )
+        .where(
             TeamMembership.team_id == team_id,
             TeamMembership.organization_id == organization_id,
             TeamMembership.installation_id == actor.installation_id,
             TeamMembership.status == "active",
-            (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > _now()),
+            (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > now),
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
         ).order_by(TeamMembership.created_at)
     ).all()
     return [
