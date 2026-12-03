@@ -9,6 +9,7 @@ from app.models.audit import (
 from app.models.classification import ClassificationEvent, ClassificationPolicy, ClassificationRecord
 from app.models.auth_attempt import AuthAttemptBucket
 from app.models.identity import User, UserEmail
+from app.models.email_action_tokens import EmailActionToken
 from app.models.evidence import (
     CustodyEvent,
     Evidence,
@@ -50,6 +51,7 @@ __all__ = [
     "AuthAttemptBucket",
     "User",
     "UserEmail",
+    "EmailActionToken",
     "UserCredential",
     "UserMfaMethod",
     "UserMfaRecoveryCode",
