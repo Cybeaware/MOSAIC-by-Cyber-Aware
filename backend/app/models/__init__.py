@@ -35,7 +35,9 @@ from app.models.identity_security import (
     UserSession,
 )
 from app.models.modules import ModuleDefinition, ModuleVersion
-from app.models.operations import Job, JobAttempt, Worker, WorkerCredential
+from app.models.operations import (
+    InboxMessage, Job, JobAttempt, OutboxEvent, Worker, WorkerCredential,
+)
 from app.models.organizations import Installation, Membership, Organization
 from app.models.invitations import InvestigationInvitation
 from app.models.declassification import DeclassificationRequest
@@ -79,6 +81,8 @@ __all__ = [
     "WorkerCredential",
     "Job",
     "JobAttempt",
+    "OutboxEvent",
+    "InboxMessage",
     "ModuleDefinition",
     "ModuleVersion",
     "InvestigationInvitation",
