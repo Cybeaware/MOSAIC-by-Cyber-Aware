@@ -171,6 +171,83 @@ def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker) -> tuple[J
 LEASE_TIMEOUT = timedelta(seconds=120)
 
 
+
+def _mark_stale_workers_offline(
+    db: Session,
+    installation_id: UUID,
+    now: datetime,
+    observer: CurrentWorker,
+) -> int:
+    """Rileva worker senza heartbeat recente e ne registra il cambio di stato."""
+    cutoff = now - LEASE_TIMEOUT
+    stale_workers = db.scalars(
+        select(Worker)
+        .where(
+            Worker.installation_id == installation_id,
+            Worker.status.in_({"online", "busy", "degraded"}),
+            (Worker.last_heartbeat_at.is_(None)) | (Worker.last_heartbeat_at < cutoff),
+        )
+        .order_by(Worker.id.asc())
+        .limit(100)
+        .with_for_update(skip_locked=True)
+    ).all()
+
+    for stale in stale_workers:
+        previous_status = stale.status
+        stale.status = "offline"
+        lock_installation_audit_chain(db, installation_id)
+        previous = db.scalar(
+            select(SecurityAuditEvent)
+            .where(SecurityAuditEvent.installation_id == installation_id)
+            .order_by(SecurityAuditEvent.occurred_at.desc(), SecurityAuditEvent.id.desc())
+            .limit(1)
+            .with_for_update()
+        )
+        previous_hash = previous.event_hash if previous else None
+        event_id = uuid4()
+        details = {
+            "previous_status": previous_status,
+            "last_heartbeat_at": stale.last_heartbeat_at.isoformat() if stale.last_heartbeat_at else None,
+            "timeout_seconds": int(LEASE_TIMEOUT.total_seconds()),
+        }
+        body = {
+            "event_id": str(event_id),
+            "installation_id": str(installation_id),
+            "actor_type": "worker",
+            "actor_reference": str(observer.id),
+            "action": "worker.heartbeat.expired",
+            "resource_type": "worker",
+            "resource_id": str(stale.id),
+            "result": "success",
+            "details": details,
+            "occurred_at": now.isoformat(),
+            "previous_hash": previous_hash,
+        }
+        digest = sha256(
+            (previous_hash or "").encode("ascii")
+            + json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        db.add(SecurityAuditEvent(
+            id=event_id,
+            installation_id=installation_id,
+            actor_type="worker",
+            actor_reference=str(observer.id),
+            action="worker.heartbeat.expired",
+            resource_type="worker",
+            resource_id=stale.id,
+            result="success",
+            reason=None,
+            source="worker-monitor",
+            correlation_id=None,
+            policy_version="worker-monitor-1",
+            occurred_at=now,
+            previous_hash=previous_hash,
+            event_hash=digest,
+            details=details,
+        ))
+    return len(stale_workers)
+
+
 def _recover_stale_jobs(db: Session, installation_id: UUID, now: datetime) -> int:
     """Recupera lease scadute e registra il tentativo come timed_out.
 
@@ -248,11 +325,21 @@ def heartbeat(
         if worker.worker.status != "busy":
             worker.worker.status = "online"
         worker.worker.last_heartbeat_at = now
+
+    # Il monitor gira ad ogni heartbeat: non richiede una chiamata manuale
+    # dell'amministratore. L'ultimo worker vivo individua gli altri nodi scaduti.
+    offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
+    recovered_jobs = _recover_stale_jobs(db, worker.installation_id, now)
     db.commit()
     return {
         "worker_id": str(worker.id),
         "status": worker.worker.status,
         "server_time": now,
+        "monitor": {
+            "workers_marked_offline": offline_count,
+            "jobs_recovered": recovered_jobs,
+            "heartbeat_timeout_seconds": int(LEASE_TIMEOUT.total_seconds()),
+        },
     }
 
 
@@ -263,6 +350,7 @@ def claim_next_job(
 ):
     now = _now()
     db.refresh(worker.worker)
+    _mark_stale_workers_offline(db, worker.installation_id, now, worker)
     recovered = _recover_stale_jobs(db, worker.installation_id, now)
     if worker.worker.status in {"revoked", "quarantined", "offline"}:
         raise HTTPException(status_code=403, detail="Worker non abilitato all'esecuzione.")
