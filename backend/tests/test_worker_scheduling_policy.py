@@ -95,3 +95,73 @@ def test_malformed_manifest_fails_closed(job, worker):
 def test_invalid_classification_fails_closed(job, manifest, worker):
     job.classification_level = "unknown"
     assert not _worker_compatible_with_job(job, manifest, worker)
+
+
+def test_queued_job_deadline_expiry_is_terminal_and_audited(monkeypatch):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from app.api import internal_worker
+
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    job = SimpleNamespace(
+        id=uuid4(),
+        status="queued",
+        deadline_at=datetime(2026, 12, 3, 11, 59, tzinfo=timezone.utc),
+        completed_at=None,
+        next_attempt_at=now,
+    )
+    observer = SimpleNamespace(id=uuid4(), installation_id=uuid4())
+    captured = []
+
+    class QueryResult:
+        def all(self):
+            return [job]
+
+    class FakeDB:
+        def scalars(self, statement):
+            return QueryResult()
+
+    monkeypatch.setattr(
+        internal_worker,
+        "_audit",
+        lambda db, actor, action, job_id, details, **kwargs: captured.append(
+            (action, job_id, details, kwargs)
+        ),
+    )
+
+    count = internal_worker._expire_queued_jobs(
+        FakeDB(), observer.installation_id, now, observer
+    )
+
+    assert count == 1
+    assert job.status == "timed_out"
+    assert job.completed_at == now
+    assert job.next_attempt_at is None
+    assert captured[0][0] == "worker.job.deadline_expired"
+    assert captured[0][2]["expired_while"] == "queued"
+    assert captured[0][3]["actor_type"] == "service"
+
+
+def test_no_expired_queued_jobs_returns_zero(monkeypatch):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from app.api import internal_worker
+
+    observer = SimpleNamespace(id=uuid4(), installation_id=uuid4())
+
+    class QueryResult:
+        def all(self):
+            return []
+
+    class FakeDB:
+        def scalars(self, statement):
+            return QueryResult()
+
+    assert internal_worker._expire_queued_jobs(
+        FakeDB(),
+        observer.installation_id,
+        datetime.now(timezone.utc),
+        observer,
+    ) == 0
