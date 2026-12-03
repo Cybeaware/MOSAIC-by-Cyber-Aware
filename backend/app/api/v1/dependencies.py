@@ -1,0 +1,101 @@
+"""Dipendenze API v1 con RLS e sessioni revocabili."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Iterator
+from uuid import UUID
+
+from fastapi import Depends, Header, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.session import SessionLocal
+from app.models import Membership, User, UserSession
+from app.security.tokens import hash_session_token
+
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+@dataclass(frozen=True)
+class CurrentActor:
+    user_id: UUID
+    installation_id: UUID
+    session_id: UUID
+    mfa_verified: bool
+    memberships: tuple[Membership, ...]
+
+
+def get_db(
+    installation_id: UUID = Header(alias="X-MOSAIC-Installation-ID"),
+) -> Iterator[Session]:
+    """Apre una transazione con tenant context transaction-local.
+
+    L'ID installazione viene validato come UUID; l'effettivo accesso è comunque
+    subordinato alla sessione bearer e alle policy RLS/autorizzative.
+    """
+    db = SessionLocal()
+    try:
+        from sqlalchemy import text
+
+        db.execute(
+            text("SELECT set_config('mosaic.installation_id', :installation_id, true)"),
+            {"installation_id": str(installation_id)},
+        )
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def get_current_actor(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> CurrentActor:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Autenticazione richiesta.", headers={"WWW-Authenticate": "Bearer"})
+
+    try:
+        token_digest = hash_session_token(credentials.credentials)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Sessione non valida.")
+
+    now = datetime.now(timezone.utc)
+    session = db.scalar(
+        select(UserSession).where(UserSession.token_hash == token_digest)
+    )
+    if (
+        session is None
+        or session.revoked_at is not None
+        or session.expires_at <= now
+    ):
+        raise HTTPException(status_code=401, detail="Sessione non valida o scaduta.")
+
+    user = db.get(User, session.user_id)
+    if user is None or user.status != "active":
+        raise HTTPException(status_code=401, detail="Identità non attiva.")
+
+    memberships = tuple(
+        db.scalars(
+            select(Membership).where(
+                Membership.user_id == user.id,
+                Membership.identity_installation_id == session.identity_installation_id,
+                Membership.installation_id == session.identity_installation_id,
+                Membership.status == "active",
+                (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+            )
+        ).all()
+    )
+    session.last_used_at = now
+    return CurrentActor(
+        user_id=user.id,
+        installation_id=session.identity_installation_id,
+        session_id=session.id,
+        mfa_verified=bool(session.mfa_verified),
+        memberships=memberships,
+    )
