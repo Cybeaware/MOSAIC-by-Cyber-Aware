@@ -19,33 +19,33 @@ Lo stato della decisione e quello dell'implementazione sono distinti: un requisi
 
 | Sezione | Ambito | Stato decisionale nella specifica | Stato nel repository / attività |
 |---|---|---|---|
-| 0 | Regole vincolanti, gestione modifiche, ambienti autorizzati | APPROVATO | Da applicare a ogni milestone; baseline registrata qui |
-| 1 | Identità prodotto, finalità, pubblico, marchio | APPROVATO per identità e finalità; verifica marchio APERTA | Nome e branding presenti; verifica marchio/domino non svolta |
-| 2 | Distribuzione SaaS, Dedicated, Self-hosted | D-001 APPROVATO | NON IMPLEMENTATO; progettare profili di deployment senza fork |
-| 3 | Control plane, worker, orchestrazione distribuita | D-002 APPROVATO | NON IMPLEMENTATO |
-| 4 | Storage ibrido, classificazione, destinazioni | D-003 APPROVATO; dettagli crittografia/retention APERTI | SQLite e filesystem locali nel prototipo; migrazione architetturale necessaria |
-| 5 | Identità, autenticazione, MFA, SSO, sessioni | D-004 APPROVATO; SCIM pianificato | NON IMPLEMENTATO |
-| 6 | RBAC + ABAC, PDP/PEP, deny-by-default, SoD | D-005 APPROVATO | NON IMPLEMENTATO |
-| 7 | Organizzazioni, team, inviti, ruoli, indagini, autonomia | Decisioni funzionali approvate; dettagli tecnici da consolidare | Indagini basilari IMPLEMENTATE PARZIALMENTE; organizzazioni/ruoli/scadenze NON IMPLEMENTATI |
-| 8 | Evidenze, acquisizioni, originali, derivati, provenienza, catena di custodia | Decisioni approvate | Upload/hash/download/verifica IMPLEMENTATI PARZIALMENTE; immutabilità, acquisizioni multiple, eventi append-only e catena di custodia NON IMPLEMENTATI |
-| 9 | Knowledge graph, entity resolution, relazioni temporali | Decisioni approvate | NON IMPLEMENTATO |
-| 10 | Classificazione, motore deterministico, AI e supervisione umana | Decisioni approvate | NON IMPLEMENTATO |
-| 11 | PostgreSQL, 12 schemi, convenzioni, RLS e migrazioni | APPROVATO | NON IMPLEMENTATO; SQLite è solo persistenza provvisoria del prototipo |
-| 12 | Progettazione domini e decisioni DB-01…DB-70 / P-01…P-04M/N | Decisioni di disegno approvate; DDL P-04 precedente non approvato né testato | NON IMPLEMENTATO; necessario modello consolidato e migrazioni verificabili |
-| 13 | API versionate, OpenAPI, worker API, messaggistica, Outbox/Inbox | PROPOSTA; framework/broker APERTI | API FastAPI non ancora versionata secondo contratto; OpenAPI generata automaticamente, non baseline contrattuale |
-| 14 | Client Windows e UX | PROPOSTA; framework desktop APERTO | NON IMPLEMENTATO; frontend web esistente |
-| 15 | Audit sicurezza/operazioni/attività, integrità e attestazioni | Decisioni e obiettivi approvati | NON IMPLEMENTATO |
-| 16 | Retention, privacy, cifratura, backup, DR, RPO/RTO | Architettura ibrida approvata; parametri e fornitori APERTI | NON IMPLEMENTATO; nessuna prova DR documentata |
-| 17 | Manifest moduli, fonti, limiti e policy d'uso | Decisioni approvate | NON IMPLEMENTATO; nessun catalogo operativo |
-| 18 | Report, ricerca, integrazioni e segreti | Direzioni approvate/proposte; provider APERTI | NON IMPLEMENTATO |
-| 19 | Piani, licenze, quote e commercializzazione | PROPOSTA; prezzi/termini APERTI | NON IMPLEMENTATO |
-| 20 | Ambienti, deployment, aggiornamenti, monitoraggio | Direzioni approvate; dettagli da definire | Docker Compose presente; pipeline, update firmati, monitoraggio e DR NON VERIFICATI |
-| 21 | Piano di validazione V-01…V-10 | PIANO APPROVATO, TEST NON ESEGUITI | NON VERIFICATO; nessuna evidenza di esecuzione allegata |
-| 22 | Stack proposto e fasi F0–F7 | Stack PROPOSTO; fasi definite | Implementazione iniziale non ancora conforme all'architettura target |
-| 23 | Requisiti non funzionali e parametri aperti | Vincoli approvati; SLO/quote/retention/RPO/RTO APERTI | NON VERIFICATO |
-| 24 | Istruzioni operative per l'IA | APPROVATO | Da applicare in ogni attività di sviluppo e revisione |
-| 25 | Contenuto minimo di ogni consegna | APPROVATO | Questa baseline avvia la documentazione; non costituisce consegna di produzione |
-| 26 | Glossario | APPROVATO | Da mantenere coerente con API e documentazione |
+| 0 | Regole vincolanti, gestione modifiche, ambienti autorizzati | APPROVATO | Baseline registrata; applicare la disciplina di stato e autorizzazione a ogni milestone |
+| 1 | Identità prodotto, finalità, pubblico, marchio | APPROVATO per identità e finalità; verifica marchio APERTA | Nome e branding presenti; verifica marchio/dominio non svolta |
+| 2 | Distribuzione SaaS, Dedicated, Self-hosted | D-001 APPROVATO | Compose self-hosted di sviluppo presente; SaaS e Dedicated non implementati; nessun fork del core |
+| 3 | Control plane, worker, orchestrazione distribuita | D-002 APPROVATO | Worker alpha con identità macchina e job scope per installazione; control plane distribuito, federation, pool multi-regione e orchestrazione resiliente NON IMPLEMENTATI |
+| 4 | Storage ibrido, classificazione, destinazioni | D-003 APPROVATO; dettagli crittografia/retention APERTI | PostgreSQL per dati strutturati; evidence filesystem locale di sviluppo; adapter S3/Object Lock, Redis cache, cifratura storage e policy retention NON IMPLEMENTATI |
+| 5 | Identità, autenticazione, MFA, SSO, sessioni | D-004 APPROVATO; SCIM pianificato | Login email/password Argon2id, sessioni hashate/revocabili, MFA TOTP e bootstrap Owner presenti; passkeys, recovery, verifica e-mail automatizzata, OIDC/SAML/SCIM e link identità esterne NON COMPLETATI |
+| 6 | RBAC + ABAC, PDP/PEP, deny-by-default, SoD | D-005 APPROVATO | Matrice RBAC, valutazione ABAC, clearance per membership e controlli server-side implementati nell'alpha; test RLS runtime/cross-tenant presenti; policy administration completa e test di sicurezza indipendenti NON COMPLETATI |
+| 7 | Organizzazioni, team, inviti, ruoli, indagini, autonomia | Decisioni funzionali approvate; dettagli tecnici da consolidare | Organizzazioni/membership, indagini, Owner/Admin/Operator/Viewer, inviti monouso per account esistenti, partecipanti e trasferimento Owner presenti; team/unità avanzati, SCIM, inviti cross-org e workflow completi NON IMPLEMENTATI |
+| 8 | Evidenze, acquisizioni, originali, derivati, provenienza, catena di custodia | Decisioni approvate | Upload, hash, validazione, acquisizioni, custody append-only e security audit accessi; record `evidence_files` immutabili via trigger PostgreSQL; storage ancora locale, versioning/derivati end-to-end, Object Lock, copie indipendenti e chain-of-custody verificata esternamente NON COMPLETATI |
+| 9 | Knowledge graph, entity resolution, relazioni temporali | Decisioni approvate | Entità, identificatori, attributi, osservazioni e relazioni per indagine presenti; merge/split tracciato, risoluzione entità e correlazioni temporali avanzate NON COMPLETATI |
+| 10 | Classificazione, motore deterministico, AI e supervisione umana | Decisioni approvate | Livelli classificazione, ereditarietà investigazione/evidenza, clearance ABAC e richieste di declassificazione con SoD presenti; motore policy completo, AI controllata e valutazione statistica NON IMPLEMENTATI |
+| 11 | PostgreSQL, 12 schemi, convenzioni, RLS e migrazioni | APPROVATO | 12 schemi PostgreSQL, migrazioni Alembic fino a `0012`, RLS FORCE e ruolo runtime NOBYPASSRLS; CI migrazioni e test isolamento superati |
+| 12 | Progettazione domini e decisioni DB-01…DB-70 / P-01…P-04M/N | Decisioni di disegno approvate; DDL P-04 precedente non approvato né testato | Modelli/migrazioni dei domini principali presenti; non tutti i 70 dettagli DB e vincoli avanzati della specifica sono implementati o verificati |
+| 13 | API versionate, OpenAPI, worker API, messaggistica, Outbox/Inbox | PROPOSTA; framework/broker APERTI | FastAPI `/api/v1` e API interna worker presenti, OpenAPI generata e idempotenza job; Outbox/Inbox, broker durevole, contratti OpenAPI versionati formalmente e schema evolution completa NON IMPLEMENTATI |
+| 14 | Client Windows e UX | PROPOSTA; framework desktop APERTO | Frontend React web responsive presente; client Windows WPF/WinUI e secure token storage desktop NON IMPLEMENTATI |
+| 15 | Audit sicurezza/operazioni/attività, integrità e attestazioni | Decisioni e obiettivi approvati | Security audit, attività investigativa e custody hash-chain; verificatore rileva mismatch/fork/disconnessioni; checkpoint Merkle Ed25519 e runner pianificabile presenti; ancoraggio TSA/RFC3161 esterno, archivio WORM indipendente, key rotation e audit operativo completo NON IMPLEMENTATI |
+| 16 | Retention, privacy, cifratura, backup, DR, RPO/RTO | Architettura ibrida approvata; parametri e fornitori APERTI | Segreti letti da ambiente/secret manager e cifratura TOTP applicativa; lifecycle retention/deletion, KMS/HSM, envelope encryption generale, backup immutabili, restore e DR NON IMPLEMENTATI |
+| 17 | Manifest moduli, fonti, limiti e policy d'uso | Decisioni approvate | Manifest versionati, schema output, catalogo e worker locale allowlist; alpha esegue solo fixture sintetiche senza rete; moduli OSINT esterni autorizzati, firma pacchetti e sandbox distribuita NON IMPLEMENTATI |
+| 18 | Report, ricerca, integrazioni e segreti | Direzioni approvate/proposte; provider APERTI | Ricerca per indagine, report JSON e pacchetto ZIP con manifest/hash; PDF/DOCX, allegati completi, integrazioni SSO/SCIM, vault/adapter esterni NON IMPLEMENTATI |
+| 19 | Piani, licenze, quote e commercializzazione | PROPOSTA; prezzi/termini APERTI | NON IMPLEMENTATO; prezzi, piani, billing, licenze e supporto restano aperti |
+| 20 | Ambienti, deployment, aggiornamenti, monitoraggio | Direzioni approvate; dettagli da definire | Docker Compose sviluppo con PostgreSQL, migrazioni, ruolo runtime, API e frontend; CI valida Compose e costruisce immagini; HA, ambienti SaaS/Dedicated, update firmati, osservabilità/monitoraggio e DR NON IMPLEMENTATI |
+| 21 | Piano di validazione V-01…V-10 | PIANO APPROVATO, TEST NON ESEGUITI | CI applicativa: 95 test passati, 1 saltato; migrazioni, RLS e build container superati. Il piano V-01…V-10 completo (calibrazione statistica, carico, DR, AI, crypto e altre prove) NON ESEGUITO |
+| 22 | Stack proposto e fasi F0–F7 | Stack PROPOSTO; fasi definite | FastAPI, PostgreSQL, React e Docker in alpha; S3, broker, KMS/HSM, client Windows e servizi distribuiti restano da valutare/implementare |
+| 23 | Requisiti non funzionali e parametri aperti | Vincoli approvati; SLO/quote/retention/RPO/RTO APERTI | Test unit/integration e CI presenti; benchmark, SLO, carico, latenza, quote e obiettivi RPO/RTO NON VERIFICATI |
+| 24 | Istruzioni operative per l'IA | APPROVATO | Tracciabilità requisiti/decisioni documentata; applicare le istruzioni a ogni milestone e revisione |
+| 25 | Contenuto minimo di ogni consegna | APPROVATO | Repository, Docker dev, migrazioni, API, test, README e threat model presenti; non è una consegna production-ready né una certificazione |
+| 26 | Glossario | APPROVATO | Da mantenere coerente con API, modelli e documentazione |
 
 ## Dipendenze principali
 
