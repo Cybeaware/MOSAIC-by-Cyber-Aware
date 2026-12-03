@@ -1,10 +1,9 @@
-"""Outbox leases, idempotency, Inbox payload integrity and Dead Letter storage.
+"""Enforce Outbox/Inbox delivery invariants and identifiable worker leases.
 
 Revision ID: 0015_outbox_delivery_hardening
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 revision = "0015_outbox_delivery_hardening"
 down_revision = "0014_outbox_inbox"
@@ -12,165 +11,118 @@ branch_labels = None
 depends_on = None
 
 
-def _enable_tenant_rls(table_name: str) -> None:
-    op.execute(f'ALTER TABLE operations."{table_name}" ENABLE ROW LEVEL SECURITY')
-    op.execute(f'ALTER TABLE operations."{table_name}" FORCE ROW LEVEL SECURITY')
-    op.execute(
-        f"CREATE POLICY rls_{table_name}_installation_scope "
-        f'ON operations."{table_name}" '
-        "USING (installation_id = NULLIF(current_setting('mosaic.installation_id', true), '')::uuid) "
-        "WITH CHECK (installation_id = NULLIF(current_setting('mosaic.installation_id', true), '')::uuid)"
-    )
-
-
 def upgrade() -> None:
-    op.add_column(
-        "outbox_events",
-        sa.Column("event_key", sa.String(length=200), nullable=True),
-        schema="operations",
-    )
-    op.execute(
-        "UPDATE operations.outbox_events "
-        "SET event_key = 'legacy:' || id::text WHERE event_key IS NULL"
-    )
-    op.alter_column(
-        "outbox_events",
-        "event_key",
-        existing_type=sa.String(length=200),
-        nullable=False,
-        schema="operations",
-    )
-    op.add_column(
-        "outbox_events",
-        sa.Column("schema_version", sa.String(length=40), nullable=False, server_default="v1"),
-        schema="operations",
-    )
-    op.add_column(
-        "outbox_events",
-        sa.Column("payload_hash", sa.String(length=64), nullable=True),
-        schema="operations",
-    )
-    op.add_column(
-        "outbox_events",
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=True),
-        schema="operations",
-    )
-    op.execute(
-        "UPDATE operations.outbox_events "
-        "SET created_at = available_at WHERE created_at IS NULL"
-    )
-    op.alter_column(
-        "outbox_events",
-        "created_at",
-        existing_type=sa.DateTime(timezone=True),
-        nullable=False,
-        schema="operations",
-    )
-    op.add_column(
-        "outbox_events",
-        sa.Column("locked_by", sa.String(length=120), nullable=True),
-        schema="operations",
-    )
-    op.add_column(
-        "outbox_events",
-        sa.Column("lease_token", postgresql.UUID(as_uuid=True), nullable=True),
-        schema="operations",
-    )
-    op.create_unique_constraint(
-        "uq_outbox_event_key",
-        "outbox_events",
-        ["installation_id", "event_key"],
-        schema="operations",
-    )
-    op.create_unique_constraint(
-        "uq_outbox_id_installation",
-        "outbox_events",
-        ["id", "installation_id"],
-        schema="operations",
-    )
+    # 0014 already created all Outbox/Inbox/Dead Letter columns and indexes.
+    # Older claim logic could mark rows processing without an identifiable
+    # lease. Return only those ambiguous rows to pending so a new dispatcher
+    # can claim them with a proper token.
+    op.execute("""
+        UPDATE operations.outbox_events
+        SET status = 'pending',
+            available_at = LEAST(available_at, now()),
+            locked_at = NULL,
+            locked_by = NULL,
+            lease_token = NULL
+        WHERE status = 'processing'
+          AND (locked_at IS NULL OR locked_by IS NULL OR lease_token IS NULL)
+    """)
+    op.execute("""
+        UPDATE operations.outbox_events
+        SET locked_by = NULL,
+            lease_token = NULL,
+            locked_at = NULL
+        WHERE status <> 'processing'
+    """)
 
-    op.add_column(
-        "inbox_messages",
-        sa.Column("payload_hash", sa.String(length=64), nullable=True),
-        schema="operations",
-    )
-    op.add_column(
-        "inbox_messages",
-        sa.Column("status", sa.String(length=24), nullable=False, server_default="received"),
+    op.create_check_constraint(
+        "valid_outbox_event_key",
+        "outbox_events",
+        "length(event_key) > 0 AND event_key = btrim(event_key)",
         schema="operations",
     )
     op.create_check_constraint(
-        "valid_inbox_status",
+        "valid_outbox_schema_version",
+        "outbox_events",
+        "length(schema_version) > 0 AND schema_version = btrim(schema_version)",
+        schema="operations",
+    )
+    op.create_check_constraint(
+        "valid_outbox_payload_hash",
+        "outbox_events",
+        "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}$'",
+        schema="operations",
+    )
+    op.create_check_constraint(
+        "valid_outbox_lease",
+        "outbox_events",
+        "("
+        "(status = 'processing' AND locked_at IS NOT NULL "
+        "AND locked_by IS NOT NULL AND length(locked_by) > 0 AND lease_token IS NOT NULL)"
+        " OR "
+        "(status <> 'processing' AND locked_by IS NULL AND lease_token IS NULL)"
+        ")",
+        schema="operations",
+    )
+    op.create_check_constraint(
+        "valid_inbox_payload_hash",
         "inbox_messages",
-        "status IN ('received', 'processed', 'failed')",
+        "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}$'",
         schema="operations",
     )
-
-    op.create_table(
+    op.create_check_constraint(
+        "valid_dead_letter_payload_hash",
         "dead_letter_events",
-        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
-        sa.Column("outbox_event_id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("installation_id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("event_type", sa.String(length=160), nullable=False),
-        sa.Column("payload", postgresql.JSONB(), nullable=False),
-        sa.Column("payload_hash", sa.String(length=64), nullable=True),
-        sa.Column("attempt_count", sa.Integer(), nullable=False),
-        sa.Column("failed_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("error_code", sa.String(length=80), nullable=False),
-        sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("resolution_reference", sa.String(length=160), nullable=True),
-        sa.ForeignKeyConstraint(
-            ["outbox_event_id", "installation_id"],
-            ["operations.outbox_events.id", "operations.outbox_events.installation_id"],
-            ondelete="RESTRICT",
-            name="fk_dead_letter_outbox_scope",
-        ),
-        sa.UniqueConstraint(
-            "installation_id", "outbox_event_id",
-            name="uq_dead_letter_outbox",
-        ),
-        sa.CheckConstraint("attempt_count >= 1", name="valid_dead_letter_attempt_count"),
+        "payload_hash IS NULL OR payload_hash ~ '^[0-9a-f]{64}$'",
         schema="operations",
     )
-    op.create_index(
-        "ix_dead_letter_installation_failed",
+    op.create_check_constraint(
+        "valid_dead_letter_error_code",
         "dead_letter_events",
-        ["installation_id", "failed_at"],
+        "length(error_code) > 0 AND error_code = btrim(error_code)",
         schema="operations",
     )
-    _enable_tenant_rls("dead_letter_events")
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_dead_letter_installation_failed",
-        table_name="dead_letter_events",
-        schema="operations",
-    )
-    op.drop_table("dead_letter_events", schema="operations")
     op.drop_constraint(
-        "valid_inbox_status",
+        "valid_dead_letter_error_code",
+        "dead_letter_events",
+        schema="operations",
+        type_="check",
+    )
+    op.drop_constraint(
+        "valid_dead_letter_payload_hash",
+        "dead_letter_events",
+        schema="operations",
+        type_="check",
+    )
+    op.drop_constraint(
+        "valid_inbox_payload_hash",
         "inbox_messages",
         schema="operations",
         type_="check",
     )
-    op.drop_column("inbox_messages", "status", schema="operations")
-    op.drop_column("inbox_messages", "payload_hash", schema="operations")
     op.drop_constraint(
-        "uq_outbox_id_installation",
+        "valid_outbox_lease",
         "outbox_events",
         schema="operations",
-        type_="unique",
+        type_="check",
     )
     op.drop_constraint(
-        "uq_outbox_event_key",
+        "valid_outbox_payload_hash",
         "outbox_events",
         schema="operations",
-        type_="unique",
+        type_="check",
     )
-    op.drop_column("outbox_events", "lease_token", schema="operations")
-    op.drop_column("outbox_events", "locked_by", schema="operations")
-    op.drop_column("outbox_events", "created_at", schema="operations")
-    op.drop_column("outbox_events", "payload_hash", schema="operations")
-    op.drop_column("outbox_events", "schema_version", schema="operations")
-    op.drop_column("outbox_events", "event_key", schema="operations")
+    op.drop_constraint(
+        "valid_outbox_schema_version",
+        "outbox_events",
+        schema="operations",
+        type_="check",
+    )
+    op.drop_constraint(
+        "valid_outbox_event_key",
+        "outbox_events",
+        schema="operations",
+        type_="check",
+    )
