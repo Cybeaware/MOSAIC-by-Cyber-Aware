@@ -58,3 +58,49 @@ def test_totp_verification_rejects_replayed_counter():
     accepted_counter = verify_totp_once(secret, code, None, now=now)
     assert accepted_counter is not None
     assert verify_totp_once(secret, code, accepted_counter, now=now) is None
+
+
+def test_totp_keyring_writes_active_key_id_and_reads_historical_key(monkeypatch):
+    import json
+    from base64 import urlsafe_b64encode
+
+    old_key = urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    new_key = urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    monkeypatch.setenv("MOSAIC_MFA_KEYRING", json.dumps({"v1": old_key, "v2": new_key}))
+    monkeypatch.setenv("MOSAIC_MFA_ACTIVE_KEY_ID", "v1")
+    aad = b"installation:user:totp"
+    secret = generate_totp_secret()
+    old_ciphertext = encrypt_totp_secret(secret, "", aad)
+    assert old_ciphertext.startswith(b"MFK1")
+
+    monkeypatch.setenv("MOSAIC_MFA_ACTIVE_KEY_ID", "v2")
+    assert decrypt_totp_secret(old_ciphertext, "", aad) == secret
+    new_ciphertext = encrypt_totp_secret(secret, "", aad)
+    assert decrypt_totp_secret(new_ciphertext, "", aad) == secret
+    assert old_ciphertext != new_ciphertext
+
+
+def test_totp_keyring_unknown_historical_key_fails_closed(monkeypatch):
+    import json
+    from base64 import urlsafe_b64encode
+
+    first = urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    second = urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    monkeypatch.setenv("MOSAIC_MFA_KEYRING", json.dumps({"v1": first}))
+    monkeypatch.setenv("MOSAIC_MFA_ACTIVE_KEY_ID", "v1")
+    ciphertext = encrypt_totp_secret(generate_totp_secret(), "", b"aad")
+    monkeypatch.setenv("MOSAIC_MFA_KEYRING", json.dumps({"v2": second}))
+    monkeypatch.setenv("MOSAIC_MFA_ACTIVE_KEY_ID", "v2")
+    with pytest.raises(RuntimeError, match="storica non disponibile"):
+        decrypt_totp_secret(ciphertext, "", b"aad")
+
+
+def test_totp_keyring_requires_active_key_present(monkeypatch):
+    import json
+    from base64 import urlsafe_b64encode
+
+    key = urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    monkeypatch.setenv("MOSAIC_MFA_KEYRING", json.dumps({"v1": key}))
+    monkeypatch.setenv("MOSAIC_MFA_ACTIVE_KEY_ID", "missing")
+    with pytest.raises(RuntimeError, match="deve identificare"):
+        encrypt_totp_secret(generate_totp_secret(), "", b"aad")
