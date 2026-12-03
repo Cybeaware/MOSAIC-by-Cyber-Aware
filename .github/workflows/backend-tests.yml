@@ -11,13 +11,30 @@ on:
       - ".github/workflows/backend-tests.yml"
 
 jobs:
-  unit-tests:
+  unit-tests-and-migrations:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mosaic_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mosaic_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: .
+      MOSAIC_ENVIRONMENT: test
+      MOSAIC_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/mosaic_test
+      MOSAIC_SQL_ECHO: "false"
     steps:
       - uses: actions/checkout@v4
         with:
-          # Usa il riferimento del branch/PR, evitando checkout di uno SHA
-          # non più raggiungibile dopo aggiornamenti rapidi del branch.
           ref: ${{ github.head_ref || github.ref }}
       - uses: actions/setup-python@v5
         with:
@@ -29,8 +46,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Run foundation tests
+      - name: Run unit tests
         working-directory: backend
-        env:
-          PYTHONPATH: .
         run: pytest -q
+      - name: Validate PostgreSQL migration chain
+        working-directory: backend
+        run: alembic upgrade head
