@@ -243,6 +243,13 @@ export default function PostgresApp() {
   const [apiOnline, setApiOnline] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [retentionPolicies, setRetentionPolicies] = useState<Array<{id:string;scope_type:string;data_category:string;retention_days:number|null;enabled:boolean;reason:string}>>([])
+  const [legalHolds, setLegalHolds] = useState<Array<{id:string;scope_type:string;scope_id:string;reason:string;status:string;created_at:string}>>([])
+  const [deletionEntries, setDeletionEntries] = useState<Array<{id:string;target_type:string;target_id:string;due_at:string;status:string;reason:string}>>([])
+  const [retentionCategory, setRetentionCategory] = useState('evidence_original')
+  const [retentionDays, setRetentionDays] = useState('365')
+  const [retentionReason, setRetentionReason] = useState('')
+  const [holdReason, setHoldReason] = useState('')
 
   const selectedInvestigation = useMemo(
     () => investigations.find(item => item.id === selectedInvestigationId) || null,
@@ -1456,6 +1463,76 @@ export default function PostgresApp() {
     }
   }
 
+  async function loadRetentionWorkspace() {
+    try {
+      const [policies, holds, deletions] = await Promise.all([
+        api<typeof retentionPolicies>('/api/v1/retention/policies'),
+        api<typeof legalHolds>('/api/v1/retention/legal-holds'),
+        api<typeof deletionEntries>('/api/v1/retention/deletion-registry')
+      ])
+      setRetentionPolicies(policies)
+      setLegalHolds(holds)
+      setDeletionEntries(deletions)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile caricare le politiche di conservazione.')
+    }
+  }
+
+  async function saveRetentionPolicy(event: FormEvent) {
+    event.preventDefault()
+    if (!retentionReason.trim()) return
+    try {
+      await api('/api/v1/retention/policies', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope_type: 'installation',
+          scope_id: null,
+          data_category: retentionCategory,
+          retention_days: retentionDays.trim() ? Number(retentionDays) : null,
+          enabled: true,
+          reason: retentionReason
+        })
+      })
+      setRetentionReason('')
+      await loadRetentionWorkspace()
+      setNotice('Politica di conservazione aggiornata. Nessun dato è stato cancellato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Salvataggio politica non riuscito.')
+    }
+  }
+
+  async function createInvestigationLegalHold(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !holdReason.trim()) return
+    try {
+      await api('/api/v1/retention/legal-holds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope_type: 'investigation',
+          scope_id: selectedInvestigationId,
+          reason: holdReason
+        })
+      })
+      setHoldReason('')
+      await loadRetentionWorkspace()
+      setNotice('Legal hold attivato. Le cancellazioni registrate per questa indagine sono sospese.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione legal hold non riuscita.')
+    }
+  }
+
+  async function releaseLegalHold(id: string) {
+    try {
+      await api(`/api/v1/retention/legal-holds/${id}/release`, { method: 'POST' })
+      await loadRetentionWorkspace()
+      setNotice('Legal hold rilasciato. Le voci bloccate richiedono una nuova valutazione manuale.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Rilascio legal hold non riuscito.')
+    }
+  }
+
   const filteredInvestigations = useMemo(() => investigations.filter(item =>
     (item.title + ' ' + item.description).toLowerCase().includes(query.toLowerCase())
   ), [investigations, query])
@@ -1501,10 +1578,10 @@ export default function PostgresApp() {
             ['Evidence vault', Archive], ['Knowledge graph', GitBranch],
             ['Modules & Jobs', Workflow], ['Reports & Search', FileSearch],
             ['Collaboration', Users], ['Teams & Units', Users], ['Classification', ShieldCheck], ['Organization Security', KeyRound],
-            ['Audit Integrity', Activity]
+            ['Audit Integrity', Activity], ['Retention & Legal Hold', ShieldCheck]
           ].map(([label, Icon]) => {
             const IconComponent = Icon as typeof LayoutDashboard
-            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null) }}>
+            return <button key={label as string} className={view === label ? 'pg-nav active' : 'pg-nav'} onClick={() => { setView(label as string); if (label === 'Modules & Jobs') void loadWorkers(); if (label === 'Collaboration') void loadCollaboration(selectedInvestigationId); if (label === 'Classification') void loadClassification(selectedInvestigationId); if (label === 'Organization Security') void loadOrganizationMembers(selectedOrganizationId); if (label === 'Teams & Units') void loadTeams(selectedOrganizationId); if (label === 'Audit Integrity') setAuditReport(null); if (label === 'Retention & Legal Hold') void loadRetentionWorkspace() }}>
               <IconComponent size={17}/>{label as string}
               {label === 'Investigations' && <span className="pg-count">{investigations.length}</span>}
             </button>
@@ -2007,6 +2084,29 @@ export default function PostgresApp() {
               <p className="pg-disclaimer">Nella versione attuale la condivisione è limitata a organizzazioni della stessa installazione. Le membership e la clearance dell’organizzazione destinataria vengono verificate ad ogni accesso.</p>
             </section>
             <p className="pg-disclaimer">Le membership di team non sostituiscono le membership organizzative: la revoca dell'accesso all'organizzazione prevale sempre. I controlli di autorizzazione restano applicati dal backend.</p>
+          </>}
+          {view === 'Retention & Legal Hold' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">GOVERNANCE / DATA LIFECYCLE</div><h1>Retention & Legal Hold<span>.</span></h1><p>Politiche di conservazione, sospensione delle cancellazioni e registro delle scadenze.</p></div><button className="pg-secondary" onClick={() => void loadRetentionWorkspace()}><RefreshCw size={14}/> Aggiorna</button></section>
+            <div className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova politica di conservazione</h2><p>Impostazione a livello installazione. Periodi non definiti restano aperti, come previsto dalla specifica.</p></div><span className="pg-status">Owner/Admin + MFA</span></div>
+              <form className="pg-upload-form" onSubmit={saveRetentionPolicy}>
+                <label>Categoria<select value={retentionCategory} onChange={event=>setRetentionCategory(event.target.value)}><option value="evidence_original">Originali evidenze</option><option value="evidence_derivative">Derivati evidenze</option><option value="investigation_activity">Attività indagine</option><option value="audit_event">Eventi audit</option><option value="operational_log">Log operativi</option><option value="report_export">Esportazioni report</option><option value="temporary_file">File temporanei</option><option value="backup">Backup</option></select></label>
+                <label>Giorni di conservazione <input type="number" min="1" max="36500" value={retentionDays} onChange={event=>setRetentionDays(event.target.value)} placeholder="Lascia vuoto per conservazione senza scadenza"/></label>
+                <label>Motivazione <input value={retentionReason} onChange={event=>setRetentionReason(event.target.value)} minLength={8} maxLength={2000} required placeholder="Motivo della politica…"/></label>
+                <button className="pg-primary compact" type="submit" disabled={!retentionReason.trim()}>Salva politica</button>
+              </form>
+              <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>CATEGORIA</th><th>SCOPE</th><th>PERIODO</th><th>STATO</th><th>MOTIVAZIONE</th></tr></thead><tbody>{retentionPolicies.map(row=><tr key={row.id}><td>{row.data_category}</td><td>{row.scope_type}</td><td>{row.retention_days===null?'Senza scadenza':`${row.retention_days} giorni`}</td><td>{row.enabled?'Attiva':'Disattiva'}</td><td>{row.reason}</td></tr>)}</tbody></table></div>
+            </div>
+            <div className="pg-panel"><div className="pg-panel-head"><div><h2>Legal hold</h2><p>Blocca la cancellazione dei dati collegati a un'indagine fino al rilascio esplicito.</p></div></div>
+              <form className="pg-upload-form" onSubmit={createInvestigationLegalHold}>
+                <label>Indagine<select value={selectedInvestigationId} onChange={event=>setSelectedInvestigationId(event.target.value)} required><option value="">Seleziona indagine</option>{investigations.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+                <label>Motivazione <input value={holdReason} onChange={event=>setHoldReason(event.target.value)} minLength={8} maxLength={2000} required placeholder="Motivo del blocco legale…"/></label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !holdReason.trim()}>Attiva legal hold</button>
+              </form>
+              <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>SCOPE</th><th>ID</th><th>STATO</th><th>MOTIVAZIONE</th><th>AZIONE</th></tr></thead><tbody>{legalHolds.map(row=><tr key={row.id}><td>{row.scope_type}</td><td><code>{row.scope_id}</code></td><td>{row.status}</td><td>{row.reason}</td><td>{row.status==='active'&&<button className="pg-secondary compact" onClick={()=>void releaseLegalHold(row.id)}>Rilascia</button>}</td></tr>)}</tbody></table></div>
+            </div>
+            <div className="pg-panel"><div className="pg-panel-head"><div><h2>Registro cancellazioni</h2><p>Scadenze e blocchi registrati. Questo modulo non esegue cancellazioni fisiche.</p></div><span className="pg-status">{deletionEntries.length} voci</span></div>
+              <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>TIPO</th><th>RISORSA</th><th>SCADENZA</th><th>STATO</th><th>MOTIVO</th></tr></thead><tbody>{deletionEntries.map(row=><tr key={row.id}><td>{row.target_type}</td><td><code>{row.target_id}</code></td><td>{formatDate(row.due_at)}</td><td>{row.status}</td><td>{row.reason}</td></tr>)}</tbody></table></div>
+            </div>
           </>}
           {view === 'Audit Integrity' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">FORENSIC CONTROLS / CHAIN VERIFICATION</div><h1>Audit Integrity<span>.</span></h1><p>Ricalcolo SHA-256 e verifica dei collegamenti delle catene append-only registrate.</p></div><div className="pg-counter"><ShieldCheck size={18}/><b>{auditReport ? (auditReport.is_valid ? 'OK' : 'CHECK') : '—'}</b><small>stato ultima verifica</small></div></section>
