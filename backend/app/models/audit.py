@@ -90,7 +90,7 @@ class OperationalLog(UUIDPrimaryKey, Base):
     event_code: Mapped[str] = mapped_column(String(120), nullable=False)
     correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    log_metadata: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
 
 
 class AuditCheckpoint(UUIDPrimaryKey, Base):
