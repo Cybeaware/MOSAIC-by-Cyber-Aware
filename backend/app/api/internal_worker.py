@@ -1,0 +1,359 @@
+"""API interne per autenticazione worker, heartbeat e lifecycle job."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jsonschema import Draft202012Validator, ValidationError as JsonSchemaValidationError
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import get_db
+from app.models import (
+    Job,
+    JobAttempt,
+    ModuleDefinition,
+    ModuleVersion,
+    SecurityAuditEvent,
+    Worker,
+    WorkerCredential,
+)
+from app.security.classification import parse_level
+from app.security.tokens import hash_session_token
+
+
+router = APIRouter(prefix="/internal/v1/worker", tags=["Worker internal"])
+bearer = HTTPBearer(auto_error=False)
+MAX_OUTPUT_BYTES = 256 * 1024
+MAX_ATTEMPTS = 3
+
+
+@dataclass(frozen=True)
+class CurrentWorker:
+    id: UUID
+    installation_id: UUID
+    worker: Worker
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def get_current_worker(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> CurrentWorker:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Credenziale worker richiesta.")
+    try:
+        digest = hash_session_token(credentials.credentials)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Credenziale worker non valida.")
+
+    now = _now()
+    pair = db.execute(
+        select(WorkerCredential, Worker)
+        .join(Worker, Worker.id == WorkerCredential.worker_id)
+        .where(WorkerCredential.token_hash == digest)
+    ).first()
+    if pair is None:
+        raise HTTPException(status_code=401, detail="Credenziale worker non valida.")
+    credential, worker = pair
+    if (
+        credential.revoked_at is not None
+        or (credential.expires_at is not None and credential.expires_at <= now)
+        or worker.revoked_at is not None
+        or worker.status in {"revoked", "quarantined"}
+    ):
+        raise HTTPException(status_code=401, detail="Credenziale worker revocata o scaduta.")
+    if worker.installation_id != credential.installation_id:
+        raise HTTPException(status_code=403, detail="Scope worker non coerente.")
+    return CurrentWorker(id=worker.id, installation_id=worker.installation_id, worker=worker)
+
+
+class JobOutput(BaseModel):
+    output: dict
+
+
+class JobFailure(BaseModel):
+    error_code: str = Field(min_length=1, max_length=120, pattern="^[A-Z0-9_.-]+$")
+
+
+def _audit(db: Session, worker: CurrentWorker, action: str, job_id: UUID, details: dict) -> None:
+    now = _now()
+    previous = db.scalar(
+        select(SecurityAuditEvent)
+        .where(SecurityAuditEvent.installation_id == worker.installation_id)
+        .order_by(SecurityAuditEvent.occurred_at.desc(), SecurityAuditEvent.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    previous_hash = previous.event_hash if previous else None
+    event_id = uuid4()
+    body = {
+        "event_id": str(event_id),
+        "installation_id": str(worker.installation_id),
+        "actor_type": "worker",
+        "actor_reference": str(worker.id),
+        "action": action,
+        "resource_type": "job",
+        "resource_id": str(job_id),
+        "result": "success",
+        "details": details,
+        "occurred_at": now.isoformat(),
+        "previous_hash": previous_hash,
+    }
+    event_hash = sha256(
+        (previous_hash or "").encode("ascii")
+        + json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    db.add(SecurityAuditEvent(
+        id=event_id,
+        installation_id=worker.installation_id,
+        actor_type="worker",
+        actor_reference=str(worker.id),
+        action=action,
+        resource_type="job",
+        resource_id=job_id,
+        result="success",
+        reason=None,
+        source="worker-api",
+        correlation_id=None,
+        policy_version="worker-jobs-1",
+        occurred_at=now,
+        previous_hash=previous_hash,
+        event_hash=event_hash,
+        details=details,
+    ))
+
+
+def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker) -> tuple[Job, JobAttempt]:
+    job = db.scalar(
+        select(Job).where(
+            Job.id == job_id,
+            Job.installation_id == worker.installation_id,
+            Job.assigned_worker_id == worker.id,
+        ).with_for_update()
+    )
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job non trovato per questo worker.")
+    attempt = db.scalar(
+        select(JobAttempt).where(
+            JobAttempt.job_id == job.id,
+            JobAttempt.installation_id == worker.installation_id,
+            JobAttempt.worker_id == worker.id,
+            JobAttempt.status.in_({"assigned", "running"}),
+        ).order_by(JobAttempt.attempt_number.desc()).with_for_update()
+    )
+    if attempt is None:
+        raise HTTPException(status_code=409, detail="Nessun tentativo attivo per il worker.")
+    return job, attempt
+
+
+@router.post("/heartbeat")
+def heartbeat(
+    worker: CurrentWorker = Depends(get_current_worker),
+    db: Session = Depends(get_db),
+):
+    now = _now()
+    db.refresh(worker.worker)
+    if worker.worker.status not in {"revoked", "quarantined"}:
+        if worker.worker.status != "busy":
+            worker.worker.status = "online"
+        worker.worker.last_heartbeat_at = now
+    db.commit()
+    return {
+        "worker_id": str(worker.id),
+        "status": worker.worker.status,
+        "server_time": now,
+    }
+
+
+@router.post("/jobs/next")
+def claim_next_job(
+    worker: CurrentWorker = Depends(get_current_worker),
+    db: Session = Depends(get_db),
+):
+    now = _now()
+    db.refresh(worker.worker)
+    if worker.worker.status in {"revoked", "quarantined", "offline"}:
+        raise HTTPException(status_code=403, detail="Worker non abilitato all'esecuzione.")
+    if worker.worker.status == "busy":
+        return {"job": None, "reason": "worker_busy"}
+
+    candidates = db.execute(
+        select(Job, ModuleVersion, ModuleDefinition)
+        .join(ModuleVersion, ModuleVersion.id == Job.module_version_id)
+        .join(ModuleDefinition, ModuleDefinition.id == ModuleVersion.module_id)
+        .where(
+            Job.installation_id == worker.installation_id,
+            Job.status == "queued",
+            (Job.next_attempt_at.is_(None)) | (Job.next_attempt_at <= now),
+            ModuleVersion.status == "active",
+            ModuleDefinition.status == "active",
+        )
+        .order_by(Job.created_at.asc())
+        .limit(100)
+        .with_for_update(of=Job, skip_locked=True)
+    ).all()
+
+    for job, module_version, module_definition in candidates:
+        manifest = module_version.manifest
+        required_capabilities = set(manifest.get("required_capabilities", []))
+        available_capabilities = set(worker.worker.capabilities.get("capabilities", []))
+        try:
+            job_level = parse_level(job.classification_level)
+            worker_clearance = parse_level(worker.worker.capabilities.get("max_classification", "internal"))
+            module_clearance = parse_level(manifest.get("max_classification", "internal"))
+        except ValueError:
+            continue
+
+        compatible_versions = set(manifest.get("compatible_worker_versions", []))
+        if worker.worker.worker_version not in compatible_versions:
+            continue
+        if not required_capabilities.issubset(available_capabilities):
+            continue
+        if job_level > worker_clearance or job_level > module_clearance:
+            continue
+        if manifest.get("network_policy") != "none":
+            continue
+        if any(source.get("source_type") != "local_fixture" for source in manifest.get("sources", [])):
+            continue
+
+        attempt_number = job.attempt_count + 1
+        attempt = JobAttempt(
+            id=uuid4(),
+            job_id=job.id,
+            worker_id=worker.id,
+            installation_id=worker.installation_id,
+            attempt_number=attempt_number,
+            status="assigned",
+            assigned_at=now,
+            started_at=None,
+            completed_at=None,
+            error_code=None,
+            output_hash=None,
+            output_metadata={},
+        )
+        db.add(attempt)
+        job.assigned_worker_id = worker.id
+        job.attempt_count = attempt_number
+        job.status = "assigned"
+        worker.worker.status = "busy"
+        worker.worker.last_heartbeat_at = now
+        _audit(db, worker, "worker.job.assigned", job.id, {
+            "module_key": module_definition.module_key,
+            "module_version": module_version.version,
+            "attempt_number": attempt_number,
+        })
+        db.commit()
+        return {
+            "job": {
+                "id": str(job.id),
+                "module_key": module_definition.module_key,
+                "module_version": module_version.version,
+                "input_parameters": job.input_parameters,
+                "timeout_seconds": job.timeout_seconds,
+                "attempt_number": attempt_number,
+            }
+        }
+
+    return {"job": None, "reason": "no_compatible_job"}
+
+
+@router.post("/jobs/{job_id}/start")
+def start_job(
+    job_id: UUID,
+    worker: CurrentWorker = Depends(get_current_worker),
+    db: Session = Depends(get_db),
+):
+    job, attempt = _active_attempt(db, job_id, worker)
+    if job.status == "running" and attempt.status == "running":
+        return {"job_id": str(job.id), "status": "running", "started_at": attempt.started_at}
+    if job.status != "assigned" or attempt.status != "assigned":
+        raise HTTPException(status_code=409, detail="Transizione a running non consentita.")
+    now = _now()
+    job.status = "running"
+    attempt.status = "running"
+    attempt.started_at = now
+    _audit(db, worker, "worker.job.started", job.id, {"attempt_number": attempt.attempt_number})
+    db.commit()
+    return {"job_id": str(job.id), "status": "running", "started_at": now}
+
+
+@router.post("/jobs/{job_id}/complete")
+def complete_job(
+    job_id: UUID,
+    payload: JobOutput,
+    worker: CurrentWorker = Depends(get_current_worker),
+    db: Session = Depends(get_db),
+):
+    job, attempt = _active_attempt(db, job_id, worker)
+    if job.status != "running" or attempt.status != "running":
+        raise HTTPException(status_code=409, detail="Il job non è in esecuzione.")
+    version = db.get(ModuleVersion, job.module_version_id)
+    if version is None or version.status != "active":
+        raise HTTPException(status_code=409, detail="La versione del modulo è stata revocata durante il job.")
+
+    serialized = json.dumps(payload.output, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if len(serialized.encode("utf-8")) > MAX_OUTPUT_BYTES:
+        raise HTTPException(status_code=413, detail="Output oltre 256 KB.")
+    try:
+        Draft202012Validator(version.manifest["output_schema"]).validate(payload.output)
+    except JsonSchemaValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"Output non conforme allo schema: {exc.message}") from exc
+    except (KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="Schema output del modulo non valido.") from exc
+
+    now = _now()
+    digest = sha256(serialized.encode("utf-8")).hexdigest()
+    attempt.status = "succeeded"
+    attempt.completed_at = now
+    attempt.output_hash = digest
+    attempt.output_metadata = {"output": payload.output, "schema_version": "1"}
+    job.status = "succeeded"
+    job.completed_at = now
+    worker.worker.status = "online"
+    worker.worker.last_heartbeat_at = now
+    _audit(db, worker, "worker.job.completed", job.id, {
+        "attempt_number": attempt.attempt_number,
+        "output_hash": digest,
+    })
+    db.commit()
+    return {"job_id": str(job.id), "status": "succeeded", "output_hash": digest}
+
+
+@router.post("/jobs/{job_id}/fail")
+def fail_job(
+    job_id: UUID,
+    payload: JobFailure,
+    worker: CurrentWorker = Depends(get_current_worker),
+    db: Session = Depends(get_db),
+):
+    job, attempt = _active_attempt(db, job_id, worker)
+    now = _now()
+    attempt.status = "failed"
+    attempt.completed_at = now
+    attempt.error_code = payload.error_code
+    if job.attempt_count >= MAX_ATTEMPTS:
+        job.status = "dead_letter"
+        job.completed_at = now
+    else:
+        job.status = "queued"
+        job.assigned_worker_id = None
+        job.next_attempt_at = now
+    worker.worker.status = "online"
+    worker.worker.last_heartbeat_at = now
+    _audit(db, worker, "worker.job.failed", job.id, {
+        "attempt_number": attempt.attempt_number,
+        "error_code": payload.error_code,
+        "terminal": job.status == "dead_letter",
+    })
+    db.commit()
+    return {"job_id": str(job.id), "status": job.status}
