@@ -45,3 +45,10 @@
 .pg-status-good{border-color:#2d7659;color:#8ce0b8;background:#143326}
 .pg-status-bad{border-color:#895048;color:#ffb4a9;background:#3a201f}
 @media(max-width:650px){.pg-integrity-stats{grid-template-columns:1fr}.pg-integrity-hash{grid-template-columns:1fr;gap:4px}}
+
+.pg-checkpoint-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 14px}
+.pg-checkpoint-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0}
+.pg-checkpoint-grid>div{border:1px solid #29334a;background:#141d2d;border-radius:7px;padding:10px;min-width:0}
+.pg-checkpoint-grid b{display:block;color:#a6e4c4;font-size:12px}
+.pg-checkpoint-grid small{display:block;color:#8591a8;font-size:8px;margin-top:5px}
+@media(max-width:750px){.pg-checkpoint-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
