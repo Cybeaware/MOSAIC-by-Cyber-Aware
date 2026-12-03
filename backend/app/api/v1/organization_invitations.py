@@ -90,6 +90,18 @@ def create_organization_invitation(
     ):
         raise HTTPException(status_code=409, detail="L'utente è già membro attivo dell'organizzazione.")
 
+    expired_pending = db.scalars(
+        select(OrganizationInvitation).where(
+            OrganizationInvitation.organization_id == organization_id,
+            OrganizationInvitation.installation_id == actor.installation_id,
+            OrganizationInvitation.invited_user_id == invited_user.id,
+            OrganizationInvitation.status == "pending",
+            OrganizationInvitation.expires_at <= now,
+        ).with_for_update()
+    ).all()
+    for old_invitation in expired_pending:
+        old_invitation.status = "expired"
+
     pending = db.scalar(
         select(OrganizationInvitation).where(
             OrganizationInvitation.organization_id == organization_id,
