@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
+from app.api.v1.evidence import _evidence_context
 from app.models import (
     Correlation,
     Entity,
@@ -264,6 +265,9 @@ def add_observation(
     )
     if evidence is None:
         raise HTTPException(status_code=404, detail="Evidenza non trovata nell'indagine.")
+    # Un utente con accesso all'indagine ma clearance insufficiente sul reperto
+    # non può creare osservazioni che ne rivelino provenienza o contenuto.
+    _evidence_context(db, actor, str(evidence.id), "evidence.read")
     observed_at = payload.observed_at or datetime.now(timezone.utc)
     if observed_at.tzinfo is None:
         raise HTTPException(status_code=422, detail="observed_at deve includere il fuso orario.")
