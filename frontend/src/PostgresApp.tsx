@@ -67,6 +67,23 @@ type ClassificationSnapshot = {
   evidence: Array<{ id: string; title: string; classification_level: string }>
   policy_version: string
 }
+type AuditCheckpointItem = {
+  id: string; sequence_number: number; first_event_id: string; last_event_id: string
+  event_count: number; merkle_root: string; previous_checkpoint_hash?: string | null
+  checkpoint_hash: string; signature_base64url: string; status: string; created_at: string
+  public_key_base64url?: string; external_anchor_status?: string
+}
+type CheckpointVerification = {
+  checkpoint_id: string; sequence_number: number; event_count: number
+  coverage_valid: boolean; previous_checkpoint_valid: boolean; merkle_root_valid: boolean
+  checkpoint_hash_valid: boolean; signature_valid: boolean; is_valid: boolean
+  computed_merkle_root?: string | null; stored_merkle_root: string
+  checkpoint_hash: string; signature_base64url: string; external_anchor_status: string
+  limitations: string[]
+}
+type AuditPublicKey = {
+  algorithm: string; public_key_base64url: string; key_id: string; purpose: string
+}
 type IntegrityReport = {
   chain_type: string
   scope: Record<string, string>
@@ -150,6 +167,10 @@ export default function PostgresApp() {
   const [auditEvidenceId, setAuditEvidenceId] = useState('')
   const [auditReport, setAuditReport] = useState<IntegrityReport | null>(null)
   const [auditBusy, setAuditBusy] = useState(false)
+  const [auditCheckpoints, setAuditCheckpoints] = useState<AuditCheckpointItem[]>([])
+  const [auditCheckpointVerification, setAuditCheckpointVerification] = useState<CheckpointVerification | null>(null)
+  const [auditCheckpointBusy, setAuditCheckpointBusy] = useState(false)
+  const [auditPublicKey, setAuditPublicKey] = useState<AuditPublicKey | null>(null)
   const [view, setView] = useState('Overview')
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(false)
@@ -629,6 +650,63 @@ export default function PostgresApp() {
       setAuditBusy(false)
     }
   }
+
+  async function loadAuditCheckpoints() {
+    try {
+      const [items, key] = await Promise.all([
+        api<AuditCheckpointItem[]>('/api/v1/audit/checkpoints'),
+        api<AuditPublicKey>('/api/v1/audit/public-key')
+      ])
+      setAuditCheckpoints(items)
+      setAuditPublicKey(key)
+    } catch (e) {
+      setAuditCheckpoints([])
+      setError(e instanceof Error ? e.message : 'Elenco checkpoint non disponibile.')
+    }
+  }
+
+  async function createAuditCheckpoint() {
+    setAuditCheckpointBusy(true)
+    setAuditCheckpointVerification(null)
+    try {
+      const item = await api<AuditCheckpointItem>('/api/v1/audit/checkpoints', { method: 'POST' })
+      setAuditCheckpoints(current => [item, ...current.filter(existing => existing.id !== item.id)])
+      if (item.public_key_base64url) {
+        setAuditPublicKey({
+          algorithm: 'Ed25519',
+          public_key_base64url: item.public_key_base64url,
+          key_id: 'default',
+          purpose: 'Verifica offline delle firme checkpoint MOSAIC'
+        })
+      }
+      setNotice('Checkpoint Merkle firmato Ed25519 creato. Stato ancoraggio esterno: non ancorato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione checkpoint non riuscita.')
+    } finally {
+      setAuditCheckpointBusy(false)
+    }
+  }
+
+  async function verifyStoredCheckpoint(id: string) {
+    setAuditCheckpointBusy(true)
+    try {
+      const result = await api<CheckpointVerification>(`/api/v1/audit/checkpoints/${id}/verify`)
+      setAuditCheckpointVerification(result)
+      setNotice(result.is_valid
+        ? 'Checkpoint valido: copertura, Merkle root, hash e firma Ed25519 verificati.'
+        : 'Checkpoint non valido: uno o più controlli non sono superati.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Verifica checkpoint non riuscita.')
+    } finally {
+      setAuditCheckpointBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (view === 'Audit Integrity' && auditType === 'security' && token) {
+      void loadAuditCheckpoints()
+    }
+  }, [view, auditType, token])
 
   useEffect(() => {
     if (view === 'Organization Security' && selectedOrganizationId && token) {
