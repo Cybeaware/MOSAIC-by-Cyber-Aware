@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ForeignKeyConstraint, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -51,6 +51,7 @@ class Membership(UUIDPrimaryKey, TimestampMixin, Base):
             name="fk_memberships_user_identity_installation",
         ),
         UniqueConstraint("organization_id", "user_id", name="uq_memberships_org_user"),
+        CheckConstraint("installation_id = identity_installation_id", name="membership_same_installation"),
         {"schema": "organizations"},
     )
 
