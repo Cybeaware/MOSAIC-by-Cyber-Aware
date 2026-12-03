@@ -67,6 +67,8 @@ class UserMfaMethod(UUIDPrimaryKey, TimestampMixin, Base):
     encrypted_secret: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_counter: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    failed_attempts: Mapped[int] = mapped_column(default=0, nullable=False)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
 
 
