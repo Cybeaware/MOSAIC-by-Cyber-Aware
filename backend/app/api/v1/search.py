@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _authorized_investigation
 from app.models import Entity, Evidence, Observation, Relationship
+from app.api.v1.evidence import _evidence_context
 
 
 router = APIRouter(prefix="/api/v1/investigations/{investigation_id}/search", tags=["Search"])
@@ -43,6 +44,19 @@ def search_investigation(
             ),
         ).order_by(Evidence.created_at.desc()).limit(limit)
     ).all()
+    visible_evidence_ids = set()
+    visible_evidence = []
+    for item in evidence:
+        try:
+            _evidence_context(db, actor, str(item.id), "evidence.read")
+            visible_evidence_ids.add(item.id)
+            visible_evidence.append(item)
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                continue
+            raise
+    evidence = visible_evidence
+
     relations = db.scalars(
         select(Relationship).where(
             Relationship.investigation_id == investigation_id,
@@ -57,6 +71,18 @@ def search_investigation(
             Observation.source_reference.ilike(pattern),
         ).order_by(Observation.observed_at.desc()).limit(limit)
     ).all()
+    visible_observations = []
+    for item in observations:
+        if item.evidence_id not in visible_evidence_ids:
+            try:
+                _evidence_context(db, actor, str(item.evidence_id), "evidence.read")
+                visible_evidence_ids.add(item.evidence_id)
+            except HTTPException as exc:
+                if exc.status_code in {403, 404}:
+                    continue
+                raise
+        visible_observations.append(item)
+    observations = visible_observations
 
     return {
         "query": q,
