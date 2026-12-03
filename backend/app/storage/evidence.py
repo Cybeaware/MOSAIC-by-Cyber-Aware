@@ -66,6 +66,8 @@ def _validate_key(key: str) -> None:
 
 
 class FilesystemEvidenceStorage:
+    backend_name = "filesystem"
+
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -121,6 +123,8 @@ class FilesystemEvidenceStorage:
 
 
 class S3EvidenceStorage:
+    backend_name = "s3"
+
     def __init__(
         self,
         client,
@@ -239,8 +243,11 @@ def _env_bool(name: str, default: bool) -> bool:
     raise RuntimeError(f"{name} deve essere true/false.")
 
 
-def create_evidence_storage() -> EvidenceStorage:
-    backend = os.environ.get("MOSAIC_EVIDENCE_STORAGE_BACKEND", "filesystem").strip().lower()
+def create_evidence_storage(backend_override: str | None = None) -> EvidenceStorage:
+    backend = (
+        backend_override
+        or os.environ.get("MOSAIC_EVIDENCE_STORAGE_BACKEND", "filesystem")
+    ).strip().lower()
     if backend in {"filesystem", "local"}:
         root = Path(
             os.environ.get(
@@ -293,6 +300,7 @@ def create_evidence_storage() -> EvidenceStorage:
     )
 
 
-@lru_cache(maxsize=1)
-def get_evidence_storage() -> EvidenceStorage:
-    return create_evidence_storage()
+@lru_cache(maxsize=3)
+def get_evidence_storage(backend_name: str | None = None) -> EvidenceStorage:
+    """Restituisce il provider configurato o quello registrato sul singolo file."""
+    return create_evidence_storage(backend_name)
