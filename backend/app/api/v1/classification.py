@@ -85,6 +85,18 @@ def _resolve_resource(
     return resource
 
 
+def _effective_level(db: Session, resource_type: str, resource) -> str:
+    if resource_type == "evidence":
+        parent = db.get(Investigation, resource.investigation_id)
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Indagine non trovata.")
+        return level_name(parse_level(max(
+            (resource.classification_level, parent.classification_level),
+            key=lambda value: parse_level(value),
+        )))
+    return resource.classification_level
+
+
 def _record_for_resource(
     db: Session,
     installation_id: UUID,
