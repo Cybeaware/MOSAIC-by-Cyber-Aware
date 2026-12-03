@@ -252,18 +252,68 @@ def list_investigations(
         )
         .order_by(Investigation.updated_at.desc())
     ).all()
+    visible_by_id = {item.id: _serialize(item, role) for item, role in rows}
+    # Aggiunge le indagini accessibili tramite grant espliciti ai team.
+    team_rows = db.execute(
+        select(Investigation, InvestigationTeam.role_code)
+        .join(
+            InvestigationTeam,
+            (InvestigationTeam.investigation_id == Investigation.id)
+            & (InvestigationTeam.organization_id == Investigation.organization_id)
+            & (InvestigationTeam.installation_id == Investigation.installation_id),
+        )
+        .join(
+            Team,
+            (Team.id == InvestigationTeam.team_id)
+            & (Team.organization_id == InvestigationTeam.organization_id)
+            & (Team.installation_id == InvestigationTeam.installation_id),
+        )
+        .join(
+            TeamMembership,
+            (TeamMembership.team_id == Team.id)
+            & (TeamMembership.organization_id == Team.organization_id)
+            & (TeamMembership.installation_id == Team.installation_id),
+        )
+        .join(
+            Membership,
+            (Membership.organization_id == TeamMembership.organization_id)
+            & (Membership.user_id == TeamMembership.user_id)
+            & (Membership.installation_id == TeamMembership.installation_id)
+            & (Membership.identity_installation_id == TeamMembership.identity_installation_id),
+        )
+        .where(
+            Investigation.installation_id == actor.installation_id,
+            Investigation.deleted_at.is_(None),
+            Investigation.organization_id.in_(list(memberships.keys())),
+            InvestigationTeam.status == "active",
+            (InvestigationTeam.expires_at.is_(None)) | (InvestigationTeam.expires_at > now),
+            Team.status == "active",
+            TeamMembership.user_id == actor.user_id,
+            TeamMembership.status == "active",
+            (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > now),
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+        )
+        .order_by(Investigation.updated_at.desc())
+    ).all()
+    for item, role in team_rows:
+        if item.id not in visible_by_id:
+            visible_by_id[item.id] = _serialize(item, role)
     visible = []
-    for item, role in rows:
+    for item in [row[0] for row in rows] + [row[0] for row in team_rows]:
+        payload = visible_by_id.get(item.id)
         membership = memberships.get(item.organization_id)
-        if membership is None:
+        if payload is None or membership is None:
+            continue
+        if membership.status != "active" or (membership.expires_at is not None and membership.expires_at <= now):
             continue
         try:
             if parse_level(membership.clearance_level) < parse_level(item.classification_level):
                 continue
         except ValueError:
-            # Una clearance/classificazione sconosciuta non deve mai ampliare la visibilità.
             continue
-        visible.append(_serialize(item, role))
+        if payload not in visible:
+            visible.append(payload)
     return visible
 
 
