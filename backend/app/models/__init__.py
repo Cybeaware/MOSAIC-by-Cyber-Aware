@@ -43,6 +43,7 @@ from app.models.operations import (
 from app.models.organizations import Installation, Membership, Organization
 from app.models.invitations import InvestigationInvitation
 from app.models.declassification import DeclassificationRequest
+from app.models.retention import RetentionPolicy, LegalHold, DeletionRegistryEntry
 
 __all__ = [
     "AuthAttemptBucket",
@@ -93,6 +94,9 @@ __all__ = [
     "ModuleVersion",
     "InvestigationInvitation",
     "DeclassificationRequest",
+    "RetentionPolicy",
+    "LegalHold",
+    "DeletionRegistryEntry",
     "Team",
     "TeamMembership",
     "OrganizationInvitation",
