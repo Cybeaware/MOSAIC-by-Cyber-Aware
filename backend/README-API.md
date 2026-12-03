@@ -146,3 +146,29 @@ La migrazione `0012_evidence_files_immutable` installa un trigger PostgreSQL che
 - `GET /api/v1/investigations/{id}/evidence/{evidence_id}/custody/integrity` — verifica della catena di custodia di un reperto; richiede audit.read e clearance evidence.read.
 
 Il verificatore ricostruisce i payload canonici dei formati attualmente scritti, ricalcola SHA-256, controlla il genesis, i collegamenti `previous_hash`, i fork e gli eventi disconnessi. Non modifica i registri. Una catena valida riguarda solo gli eventi attualmente presenti nel database e non prova completezza storica, verità o autenticità. I checkpoint firmati, Merkle root e ancoraggio TSA/RFC3161 esterno restano da realizzare.
+
+
+## Checkpoint Merkle firmati
+
+La migrazione `0006` ha predisposto `audit_checkpoints` e `audit_anchors`; l'alpha ora implementa checkpoint interni:
+- Merkle root dei digest SHA-256 degli eventi security inclusi;
+- collegamento al checkpoint precedente tramite `previous_checkpoint_hash`;
+- hash canonico del checkpoint firmato Ed25519;
+- verifica di copertura, continuità, Merkle root, digest checkpoint e firma.
+
+### Chiavi
+
+Generare una coppia su una macchina amministrativa sicura:
+
+`python -m app.security.audit_keygen`
+
+Conservare `MOSAIC_AUDIT_SIGNING_KEY` solo in un secret manager/KMS e distribuire `MOSAIC_AUDIT_VERIFY_KEY` ai verificatori. Non committare valori reali in `.env`. La rotazione/key-id e una trust store storica per chiavi precedenti restano da definire.
+
+### Endpoint
+
+- `GET /api/v1/audit/public-key` — chiave pubblica Ed25519 per verifica offline.
+- `POST /api/v1/audit/checkpoints` — crea checkpoint; primo checkpoint manuale consentito se esistono eventi, quelli successivi sono dovuti dopo 5 minuti o 10.000 nuovi eventi.
+- `GET /api/v1/audit/checkpoints` — lista degli ultimi 100 checkpoint.
+- `GET /api/v1/audit/checkpoints/{checkpoint_id}/verify` — verifica della firma e della copertura.
+
+Creazione e consultazione installation-wide richiedono Owner attivo con MFA. Il checkpoint viene registrato append-only. L'alpha non invia timestamp a una TSA, non scrive prove su un servizio esterno e restituisce `external_anchor_status=not_anchored`: non interpretare una firma interna come attestazione temporale indipendente.
