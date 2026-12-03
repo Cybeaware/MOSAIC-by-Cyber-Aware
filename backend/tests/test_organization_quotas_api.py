@@ -1,5 +1,6 @@
 """Contratti API per le quote organizzative."""
 from uuid import uuid4
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -66,3 +67,38 @@ def test_quota_admin_requires_active_owner_or_admin_and_mfa():
     with pytest.raises(HTTPException) as exc:
         _require_quota_admin(actor, organization_id)
     assert exc.value.status_code == 404
+
+
+def test_quota_admin_requires_owner_or_admin_and_verified_mfa():
+    organization_id = uuid4()
+    membership = SimpleNamespace(
+        organization_id=organization_id,
+        status="active",
+        role_code="admin",
+    )
+    actor = CurrentActor(
+        user_id=uuid4(),
+        installation_id=uuid4(),
+        session_id=uuid4(),
+        mfa_verified=True,
+        memberships=(membership,),
+    )
+    assert _require_quota_admin(actor, organization_id) is membership
+
+    actor_without_mfa = CurrentActor(
+        user_id=actor.user_id,
+        installation_id=actor.installation_id,
+        session_id=actor.session_id,
+        mfa_verified=False,
+        memberships=(membership,),
+    )
+    with pytest.raises(HTTPException) as exc:
+        _require_quota_admin(actor_without_mfa, organization_id)
+    assert exc.value.status_code == 403
+
+
+def test_quota_routes_are_registered_in_postgresql_api():
+    from app.postgres_main import app
+
+    paths = {route.path for route in app.routes}
+    assert "/api/v1/organizations/{organization_id}/quotas" in paths
