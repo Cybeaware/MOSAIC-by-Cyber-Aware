@@ -140,3 +140,13 @@ Aggiunto `POST /api/v1/workers/{worker_id}/credentials/rotate`:
 - restituisce il token una sola volta e registra l'evento nella catena Security Audit.
 
 Aggiunti test di contratto per registrazione endpoint, autenticazione e presenza della revoca. I test non risultano ancora eseguiti da CI al momento dell'aggiornamento. Il provisioning e la revoca già esistenti, insieme a heartbeat e recupero dei lease scaduti nel worker API, non equivalgono ancora a un orchestratore sempre attivo: daemon di monitoraggio, scheduler di riconciliazione e adapter broker restano da realizzare.
+
+
+## Quarantena controllata dei worker — 03/12/2026
+
+Aggiunto ciclo di quarantena per worker sospetti:
+- `POST /api/v1/workers/{worker_id}/quarantine`: riservato a Owner attivo con MFA; imposta lo stato `quarantined`, conserva identità e credenziali, che l'autenticazione interna rifiuta mentre il worker è isolato.
+- `POST /api/v1/workers/{worker_id}/release-quarantine`: riservato a Owner attivo con MFA; riporta il worker a `registered`, azzera l'ultimo heartbeat e richiede un heartbeat nuovo prima di considerarlo operativo.
+- Entrambe le transizioni sono registrate nella catena Security Audit. Un worker revocato non può essere riabilitato tramite questo flusso.
+
+La quarantena non termina sincronicamente i job già in esecuzione: la loro lease viene recuperata dal meccanismo di riconciliazione quando un worker abilitato interroga la coda. Un monitor/daemon autonomo e la riconciliazione pianificata restano mancanti. Test di contratto delle rotte e dell'autenticazione aggiunti; esecuzione CI non ancora confermata.
