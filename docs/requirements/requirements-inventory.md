@@ -242,3 +242,12 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Frontend workflow run `47196669142`: **success**. Installazione dipendenze, build React e build immagine Docker frontend concluse con successo sul branch corrente.
 - Il fallimento precedente del test worker è stato risolto aggiungendo il primo heartbeat esplicito al test d'integrazione prima del claim. Il nuovo test rispetta la policy: worker registrato non equivale a worker online/schedulabile.
 - Questi risultati verificano l'ambiente CI sintetico e le migrazioni fino alla 0019; non sono una certificazione di sicurezza, un test V-01…V-10 completo o una dichiarazione di produzione pronta.
+
+
+### Condivisione esplicita indagini con team — 03/12/2026
+- Aggiunta la relazione tenant-scoped `investigations.investigation_teams` (migrazione `0020_investigation_teams`), collegata con FK composite a indagine e team nella stessa organizzazione/installazione, RLS ENABLE + FORCE e stato revocabile.
+- Owner/Admin dell'indagine possono concedere a un team il ruolo `viewer` o `operator`, con scadenza opzionale, e revocare il grant. Il sistema registra l'evento nella catena append-only dell'indagine. Non è consentito concedere ruoli amministrativi attraverso il grant di team.
+- L'accesso viene valutato a ogni richiesta: grant team attivo + team attivo + membership team attiva/non scaduta + membership organizzativa attiva/non scaduta + clearance sufficiente. La revoca o scadenza di uno qualsiasi di questi elementi impedisce l'accesso successivo.
+- Un partecipante individuale esplicitamente sospeso/revocato non riottiene accesso tramite un grant team: il diniego individuale prevale. I grant di team non trasferiscono ownership né permettono gestione partecipanti.
+- La lista indagini include anche quelle accessibili tramite team, sempre filtrate per organizzazione, stato, scadenze e clearance. La UI Teams & Units include gestione dei grant e revoche.
+- Limite attuale: il grant assegna un ruolo comune a tutti i membri attivi del team; non esiste ancora un override per singolo membro o una sincronizzazione di notifiche. Le verifiche end-to-end con database PostgreSQL sono in CI e non sono ancora state osservate sul commit finale di questa implementazione.
