@@ -180,7 +180,8 @@ def _checkpoint_json(item: AuditCheckpoint) -> dict:
         "merkle_root": item.merkle_root,
         "previous_checkpoint_hash": item.previous_checkpoint_hash,
         "checkpoint_hash": item.checkpoint_hash,
-        "signature_base64url": base64.urlsafe_b64encode(item.signature).decode("ascii").rstrip("="),\n        "signing_key_id": item.signing_key_id,
+        "signature_base64url": base64.urlsafe_b64encode(item.signature).decode("ascii").rstrip("="),
+        "signing_key_id": item.signing_key_id,\n        "signing_key_id": item.signing_key_id,
         "status": item.status,
         "created_at": item.created_at,
     }
@@ -192,10 +193,11 @@ def get_audit_verification_key():
         public_key = load_verification_public_key()
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    from app.security.audit_checkpoint import active_signing_key_id
     return {
         "algorithm": "Ed25519",
         "public_key_base64url": public_key_value_base64url(public_key),
-        "key_id": __import__("os").environ.get("MOSAIC_AUDIT_KEY_ID", "default"),
+        "key_id": active_signing_key_id(),
         "purpose": "Verifica offline delle firme checkpoint MOSAIC",
     }
 
@@ -229,7 +231,8 @@ def create_audit_checkpoint(
 
     result = _checkpoint_json(item)
     try:
-        private_key = load_signing_private_key()
+        from app.security.audit_checkpoint import active_signing_key_id
+        private_key = load_signing_private_key(active_signing_key_id())
         result["public_key_base64url"] = public_key_base64url(private_key)
     except RuntimeError:
         result["public_key_base64url"] = None
