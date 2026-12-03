@@ -4,6 +4,8 @@ Le password non vengono mai cifrate reversibilmente o registrate nei log.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
@@ -35,6 +37,12 @@ def verify_password(password: str, password_hash: str) -> bool:
         return _password_hasher.verify(password_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError, TypeError):
         return False
+
+
+@lru_cache(maxsize=1)
+def dummy_password_hash() -> str:
+    """Hash Argon2id fittizio per uniformare il costo dei login con email inesistente."""
+    return _password_hasher.hash("MOSAIC-DUMMY-NOT-A-REAL-USER-SECRET")
 
 
 def password_hash_needs_rehash(password_hash: str) -> bool:
