@@ -171,5 +171,5 @@ def verify_checkpoint_signature(
     try:
         key.verify(signature, digest)
         return True
-    except InvalidSignature:
+    except (InvalidSignature, ValueError):
         return False
