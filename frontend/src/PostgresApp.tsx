@@ -1435,7 +1435,41 @@ export default function PostgresApp() {
                 <li>Controllo della catena attività indagine, custody o security audit secondo lo scope selezionato.</li>
               </ul>
             </section>}
-            <p className="pg-disclaimer">Una catena valida non prova la completezza degli eventi o la veridicità delle informazioni. L’ancoraggio indipendente, i checkpoint firmati e la TSA RFC3161 restano da realizzare prima di un uso forense in produzione.</p>
+            {auditType === 'security' && <>
+              <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Checkpoint firmati</h2><p>Merkle root + firma Ed25519 · soglia: 5 minuti o 10.000 nuovi eventi.</p></div><ShieldCheck size={18}/></div>
+                <div className="pg-checkpoint-actions">
+                  <button className="pg-primary compact" onClick={() => void createAuditCheckpoint()} disabled={auditCheckpointBusy}>
+                    <Plus size={14}/>{auditCheckpointBusy ? 'Operazione…' : 'Crea checkpoint'}
+                  </button>
+                  <button className="pg-secondary" onClick={() => void loadAuditCheckpoints()} disabled={auditCheckpointBusy}><RefreshCw size={14}/> Aggiorna</button>
+                </div>
+                {auditCheckpoints.length === 0 ? <div className="pg-empty"><ShieldCheck size={23}/><b>Nessun checkpoint</b><p>Il primo checkpoint può essere creato quando esistono eventi security audit e la chiave privata Ed25519 è configurata.</p></div> :
+                  <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>SEQ</th><th>EVENTI</th><th>MERKLE ROOT</th><th>CREATO</th><th>STATO</th><th>AZIONE</th></tr></thead><tbody>
+                    {auditCheckpoints.map(item => <tr key={item.id}><td><b>#{item.sequence_number}</b><small>{item.id.slice(0,12)}</small></td><td>{item.event_count}<small>{item.first_event_id.slice(0,8)} → {item.last_event_id.slice(0,8)}</small></td><td><code>{item.merkle_root.slice(0,18)}…</code></td><td>{formatDate(item.created_at)}</td><td><span className="pg-status">{item.status}</span></td><td><button className="pg-secondary" onClick={() => void verifyStoredCheckpoint(item.id)} disabled={auditCheckpointBusy}><ShieldCheck size={14}/> Verifica</button></td></tr>)}
+                  </tbody></table></div>}
+              </section>
+              {auditCheckpointVerification && <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Verifica checkpoint #{auditCheckpointVerification.sequence_number}</h2><p>{auditCheckpointVerification.checkpoint_id}</p></div><span className={auditCheckpointVerification.is_valid ? 'pg-status pg-status-good' : 'pg-status pg-status-bad'}>{auditCheckpointVerification.is_valid ? 'Firma e copertura valide' : 'Verifica fallita'}</span></div>
+                <div className="pg-checkpoint-grid">
+                  <div><b>{auditCheckpointVerification.coverage_valid ? 'OK' : 'FAIL'}</b><small>Copertura eventi</small></div>
+                  <div><b>{auditCheckpointVerification.previous_checkpoint_valid ? 'OK' : 'FAIL'}</b><small>Checkpoint precedente</small></div>
+                  <div><b>{auditCheckpointVerification.merkle_root_valid ? 'OK' : 'FAIL'}</b><small>Merkle root</small></div>
+                  <div><b>{auditCheckpointVerification.checkpoint_hash_valid ? 'OK' : 'FAIL'}</b><small>Hash checkpoint</small></div>
+                  <div><b>{auditCheckpointVerification.signature_valid ? 'OK' : 'FAIL'}</b><small>Firma Ed25519</small></div>
+                </div>
+                <div className="pg-integrity-hash"><span>Hash checkpoint</span><code>{auditCheckpointVerification.checkpoint_hash}</code></div>
+                <div className="pg-integrity-hash"><span>Merkle root</span><code>{auditCheckpointVerification.computed_merkle_root || '—'}</code></div>
+                <div className="pg-integrity-hash"><span>Firma</span><code>{auditCheckpointVerification.signature_base64url}</code></div>
+                <p className="pg-disclaimer">Ancoraggio esterno: non ancorato. La firma è verificata con la chiave pubblica configurata, ma non esiste ancora una prova temporale indipendente.</p>
+              </section>}
+              {auditPublicKey && <section className="pg-panel">
+                <div className="pg-panel-head"><div><h2>Chiave pubblica di verifica</h2><p>{auditPublicKey.algorithm} · ID {auditPublicKey.key_id}</p></div><KeyRound size={18}/></div>
+                <div className="pg-integrity-hash"><span>Public key</span><code>{auditPublicKey.public_key_base64url}</code></div>
+                <p className="pg-disclaimer">Questa chiave può essere conservata e distribuita ai verificatori offline. La chiave privata di firma non viene mai restituita dall'API.</p>
+              </section>}
+            </>}
+            <p className="pg-disclaimer">Una catena valida non prova la completezza degli eventi o la veridicità delle informazioni. L’ancoraggio indipendente TSA/RFC3161 resta da realizzare prima di un uso forense in produzione.</p>
           </>}
           <footer className="pg-footer">© 2026 MOSAIC by Cyber Aware <span>Alpha di sviluppo · non usare con dati sensibili o in produzione</span></footer>
         </div>
