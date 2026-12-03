@@ -56,7 +56,9 @@ _ROLE_ACTIONS = {
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
         "graph.read", "graph.edit", "graph.merge", "graph.verify",
-        "report.generate", "report.export", "classification.request_declassification",
+        "report.generate", "report.export",
+        "classification.raise", "classification.request_declassification",
+        "classification.approve_declassification",
         "module.manage", "worker.manage", "worker.read", "job.read", "job.cancel",
     }),
     "admin": frozenset({
@@ -64,12 +66,15 @@ _ROLE_ACTIONS = {
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
         "graph.read", "graph.edit", "graph.verify", "report.generate", "report.export",
+        "classification.raise", "classification.request_declassification",
+        "classification.approve_declassification",
         "module.manage", "worker.manage", "worker.read", "job.read", "job.cancel",
     }),
     "operator": frozenset({
         "investigation.read", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
         "graph.read", "graph.edit", "graph.verify", "report.generate",
+        "classification.raise", "classification.request_declassification",
         "job.read", "job.cancel",
     }),
     "viewer": frozenset({
