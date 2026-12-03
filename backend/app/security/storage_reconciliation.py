@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import logging
 import os
 import sys
 from typing import Iterable
@@ -19,6 +20,9 @@ from sqlalchemy import select, text
 from app.db.session import SessionLocal
 from app.models import EvidenceFile
 from app.storage.evidence import EvidenceObjectVersion, get_evidence_storage
+
+
+logger = logging.getLogger(__name__)
 
 
 def compare_object_inventory(
@@ -118,11 +122,17 @@ def reconcile_installation(installation_id: UUID) -> dict:
                 **diff,
             })
         except Exception as exc:
+            logger.exception(
+                "Storage reconciliation inventory failed for backend=%s installation=%s",
+                backend,
+                installation_id,
+            )
             providers.append({
                 "backend": backend,
                 "status": "error",
                 "expected_count": len(expected_items),
-                "reason": str(exc),
+                "error_type": type(exc).__name__,
+                "reason": "Inventario provider non disponibile; consultare i log amministrativi protetti.",
             })
             overall_issues = True
 
