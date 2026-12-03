@@ -125,7 +125,13 @@ def load_legacy_verification_public_key() -> Ed25519PublicKey:
         if len(raw) != 32:
             raise RuntimeError("MOSAIC_AUDIT_VERIFY_KEY deve codificare esattamente 32 byte Ed25519.")
         return Ed25519PublicKey.from_public_bytes(raw)
-    return load_signing_private_key().public_key()
+    legacy_private = os.environ.get("MOSAIC_AUDIT_SIGNING_KEY", "").strip()
+    if not legacy_private:
+        raise RuntimeError("Chiave pubblica legacy non disponibile; verifica del checkpoint storico bloccata.")
+    raw = _decode_urlsafe(legacy_private)
+    if len(raw) != 32:
+        raise RuntimeError("MOSAIC_AUDIT_SIGNING_KEY legacy deve codificare esattamente 32 byte Ed25519.")
+    return Ed25519PrivateKey.from_private_bytes(raw).public_key()
 
 
 def public_key_base64url(private_key: Ed25519PrivateKey) -> str:
