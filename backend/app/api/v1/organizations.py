@@ -1,13 +1,104 @@
-"""Endpoint organizzazioni autenticati."""
-from fastapi import APIRouter, Depends
+"""Endpoint organizzazioni e gestione membership/clearance ABAC."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
-from app.models import Organization
+from app.models import Membership, Organization, SecurityAuditEvent
+from app.security.audit_chain import lock_installation_audit_chain
+from app.security.classification import parse_level
 
 
 router = APIRouter(prefix="/api/v1/organizations", tags=["Organizations"])
+
+
+class ClearanceUpdate(BaseModel):
+    clearance_level: str = Field(pattern="^(public|internal|confidential|highly_confidential)$")
+    reason: str = Field(min_length=8, max_length=2000)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _organization_admin(actor: CurrentActor, organization_id: UUID) -> Membership:
+    membership = next(
+        (item for item in actor.memberships if item.organization_id == organization_id),
+        None,
+    )
+    if membership is None or membership.status != "active":
+        raise HTTPException(status_code=404, detail="Organizzazione non trovata.")
+    if not actor.mfa_verified:
+        raise HTTPException(status_code=403, detail="MFA richiesta per la gestione delle clearance.")
+    if membership.role_code.lower() not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Solo Owner/Admin possono gestire le clearance.")
+    return membership
+
+
+def _append_security_event(
+    db: Session,
+    actor: CurrentActor,
+    action: str,
+    resource_id: UUID,
+    details: dict,
+    reason: str,
+) -> None:
+    lock_installation_audit_chain(db, actor.installation_id)
+    previous = db.scalar(
+        select(SecurityAuditEvent)
+        .where(SecurityAuditEvent.installation_id == actor.installation_id)
+        .order_by(SecurityAuditEvent.occurred_at.desc(), SecurityAuditEvent.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    now = _now()
+    previous_hash = previous.event_hash if previous else None
+    event_id = uuid4()
+    body = {
+        "event_id": str(event_id),
+        "installation_id": str(actor.installation_id),
+        "actor_type": "user",
+        "actor_reference": str(actor.user_id),
+        "action": action,
+        "resource_type": "organization_membership",
+        "resource_id": str(resource_id),
+        "result": "success",
+        "reason": reason,
+        "source": "api",
+        "occurred_at": now.isoformat(),
+        "previous_hash": previous_hash,
+        "details": details,
+    }
+    digest = sha256(
+        (previous_hash or "").encode("ascii")
+        + json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    db.add(SecurityAuditEvent(
+        id=event_id,
+        installation_id=actor.installation_id,
+        actor_type="user",
+        actor_reference=str(actor.user_id),
+        action=action,
+        resource_type="organization_membership",
+        resource_id=resource_id,
+        result="success",
+        reason=reason,
+        source="api",
+        correlation_id=None,
+        policy_version="membership-clearance-1",
+        occurred_at=now,
+        previous_hash=previous_hash,
+        event_hash=digest,
+        details=details,
+    ))
 
 
 @router.get("")
@@ -18,14 +109,116 @@ def list_organizations(
     organization_ids = {item.organization_id for item in actor.memberships}
     if not organization_ids:
         return []
-    rows = db.scalars(
-        select(Organization).where(
+    rows = db.execute(
+        select(Organization, Membership)
+        .join(
+            Membership,
+            (Membership.organization_id == Organization.id)
+            & (Membership.installation_id == Organization.installation_id),
+        )
+        .where(
             Organization.id.in_(organization_ids),
             Organization.installation_id == actor.installation_id,
             Organization.status == "active",
-        ).order_by(Organization.name)
+            Membership.user_id == actor.user_id,
+            Membership.status == "active",
+        )
+        .order_by(Organization.name)
     ).all()
     return [
-        {"id": str(item.id), "name": item.name, "slug": item.slug}
+        {
+            "id": str(org.id),
+            "name": org.name,
+            "slug": org.slug,
+            "role": membership.role_code,
+            "clearance_level": membership.clearance_level,
+        }
+        for org, membership in rows
+    ]
+
+
+@router.get("/{organization_id}/memberships")
+def list_memberships(
+    organization_id: UUID,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    own_membership = next(
+        (item for item in actor.memberships if item.organization_id == organization_id),
+        None,
+    )
+    if own_membership is None:
+        raise HTTPException(status_code=404, detail="Organizzazione non trovata.")
+    rows = db.scalars(
+        select(Membership).where(
+            Membership.organization_id == organization_id,
+            Membership.installation_id == actor.installation_id,
+            Membership.status == "active",
+        ).order_by(Membership.created_at)
+    ).all()
+    return [
+        {
+            "user_id": str(item.user_id),
+            "role_code": item.role_code,
+            "clearance_level": item.clearance_level,
+            "expires_at": item.expires_at,
+            "status": item.status,
+        }
         for item in rows
     ]
+
+
+@router.patch("/{organization_id}/memberships/{user_id}/clearance")
+def update_membership_clearance(
+    organization_id: UUID,
+    user_id: UUID,
+    payload: ClearanceUpdate,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    grantor = _organization_admin(actor, organization_id)
+    if user_id == actor.user_id:
+        raise HTTPException(status_code=403, detail="Non puoi modificare la tua stessa clearance.")
+    target = db.scalar(
+        select(Membership).where(
+            Membership.organization_id == organization_id,
+            Membership.installation_id == actor.installation_id,
+            Membership.user_id == user_id,
+            Membership.identity_installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if target is None or target.status != "active":
+        raise HTTPException(status_code=404, detail="Membership attiva non trovata.")
+    requested = parse_level(payload.clearance_level)
+    grantor_clearance = parse_level(grantor.clearance_level)
+    if requested > grantor_clearance:
+        raise HTTPException(
+            status_code=403,
+            detail="Non puoi concedere una clearance superiore alla tua clearance effettiva.",
+        )
+    previous = target.clearance_level
+    if previous == payload.clearance_level:
+        raise HTTPException(status_code=409, detail="La clearance è già impostata a questo livello.")
+    target.clearance_level = payload.clearance_level
+    _append_security_event(
+        db,
+        actor,
+        "organization.membership.clearance_updated",
+        target.id,
+        {
+            "organization_id": str(organization_id),
+            "target_user_id": str(user_id),
+            "previous_clearance": previous,
+            "new_clearance": payload.clearance_level,
+            "grantor_clearance": grantor.clearance_level,
+        },
+        payload.reason,
+    )
+    db.commit()
+    db.refresh(target)
+    return {
+        "organization_id": str(organization_id),
+        "user_id": str(user_id),
+        "clearance_level": target.clearance_level,
+        "updated_by": str(actor.user_id),
+    }
