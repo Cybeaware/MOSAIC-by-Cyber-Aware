@@ -478,7 +478,6 @@ export default function PostgresApp() {
     setUser(null)
     setWorkerToken('')
     setInvitationToken('')
-    setOrganizationInviteToken('')
     setAcceptInvitationToken('')
     setAcceptOrganizationInviteToken('')
     setOrganizations([])
