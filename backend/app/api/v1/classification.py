@@ -345,6 +345,10 @@ def request_declassification(
                 detail="Prima di declassificare l'indagine occorre rivalutare separatamente i reperti con classificazione superiore.",
             )
 
+    # La richiesta su un reperto può abbassare il suo livello intrinseco anche
+    # quando il contenitore resta più riservato: il livello effettivo continua
+    # a essere il massimo tra reperto e indagine. Questo permette la sequenza
+    # sicura reperti -> indagine senza mai esporre prematuramente i dati.
     record = _record_for_resource(
         db,
         actor.installation_id,
