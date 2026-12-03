@@ -85,3 +85,8 @@ Durante la revisione del flusso di autenticazione e del knowledge graph sono sta
 ## Aggiornamento CI e autorizzazioni — 03/12/2026
 
 Il run backend `47151602910` ha eseguito le migrazioni fino a `0013` con esito positivo, quindi i test hanno riportato **113 passed, 1 failed, 1 skipped**. Il test fallito (`test_only_owner_can_verify_knowledge_graph_relationships`) ha individuato una regressione: `graph.verify` risultava ancora nella matrice Operator sul commit testato. Nel branch `feature/frontend-postgres-api` la matrice è ora verificata nel sorgente con `graph.verify` presente soltanto nel set Owner. Il commit di documentazione della policy è `5400e3672055a99588502842dffa714a7478a966ff7ec71e3afdb28e8503eb56`; al momento della revisione non risultano ancora workflow associati a questo commit, quindi la correzione è **non ancora confermata da CI**. Il frontend build del run `47151603327` è invece risultato `success`.
+
+
+## Avanzamento orchestrazione worker — 03/12/2026
+
+Nel branch `feature/frontend-postgres-api` è stato aggiunto un backoff esponenziale limitato per i job falliti: 2, 4, 8, 16, 32, 64 secondi e poi massimo 300 secondi. Il timestamp del prossimo tentativo è restituito dall'endpoint interno e registrato nell'evento di audit. Aggiunti test unitari per crescita, limite massimo e input non validi (`backend/tests/test_worker_retry_policy.py`). Questi test sono stati aggiunti al repository, ma **non risultano ancora eseguiti da CI** sul commit `f5a552f`. Restano da completare e validare il transactional Outbox/Inbox, DLQ amministrabile, orchestrazione multi-worker completa e riconciliazione dopo indisponibilità.
