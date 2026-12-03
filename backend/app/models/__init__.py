@@ -34,6 +34,8 @@ from app.models.identity_security import (
     UserRecoveryEvent,
     UserSession,
 )
+from app.models.modules import ModuleDefinition, ModuleVersion
+from app.models.operations import Job, JobAttempt, Worker, WorkerCredential
 from app.models.organizations import Installation, Membership, Organization
 
 __all__ = [
@@ -71,4 +73,10 @@ __all__ = [
     "ClassificationPolicy",
     "ClassificationRecord",
     "ClassificationEvent",
+    "Worker",
+    "WorkerCredential",
+    "Job",
+    "JobAttempt",
+    "ModuleDefinition",
+    "ModuleVersion",
 ]
