@@ -41,8 +41,6 @@ class EvidenceStorage(Protocol):
         sha256_hex: str,
     ) -> StoredObject: ...
 
-    def delete(self, key: str, version_id: str | None = None) -> None: ...
-
     def exists(self, key: str, version_id: str | None = None) -> bool: ...
 
     def iter_chunks(
@@ -105,10 +103,6 @@ class FilesystemEvidenceStorage:
             temporary.unlink(missing_ok=True)
             raise
         return StoredObject(version_id=None)
-
-    def delete(self, key: str, version_id: str | None = None) -> None:
-        # Filesystem dev ha un solo oggetto corrente per chiave.
-        self._path(key).unlink(missing_ok=True)
 
     def exists(self, key: str, version_id: str | None = None) -> bool:
         return self._path(key).is_file()
@@ -191,29 +185,23 @@ class S3EvidenceStorage:
             # Non registrare mai un oggetto che non possiamo puntare a una
             # versione immutabile. Tentiamo la rimozione della chiave corrente;
             # il provider potrebbe conservare versioni pregresse, da verificare.
-            try:
-                self.client.delete_object(Bucket=self.bucket, Key=key)
-            except Exception:
-                logger.exception("Cleanup dell'oggetto S3 senza VersionId fallito per key %s", key)
+            logger.error(
+                "Oggetto S3 non referenziabile lasciato per riconciliazione amministrativa: bucket=%s key=%s",
+                self.bucket,
+                key,
+            )
             raise RuntimeError("Il provider S3 non ha restituito VersionId per l'oggetto.")
         normalized_version = str(version_id) if version_id else None
         try:
             source.unlink(missing_ok=True)
         except Exception:
-            if normalized_version:
-                try:
-                    self.delete(key, normalized_version)
-                except Exception:
-                    logger.exception("Cleanup S3 fallito dopo errore staging per key %s", key)
+            logger.exception(
+                "Oggetto S3 %s/%s potrebbe essere orfano dopo errore staging; nessun delete viene eseguito dal ruolo API",
+                self.bucket,
+                key,
+            )
             raise
         return StoredObject(version_id=normalized_version)
-
-    def delete(self, key: str, version_id: str | None = None) -> None:
-        _validate_key(key)
-        args = {"Bucket": self.bucket, "Key": key}
-        if version_id:
-            args["VersionId"] = version_id
-        self.client.delete_object(**args)
 
     def exists(self, key: str, version_id: str | None = None) -> bool:
         _validate_key(key)
