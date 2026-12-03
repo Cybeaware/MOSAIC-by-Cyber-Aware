@@ -144,6 +144,10 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
         )
         created = create_audit_checkpoint(actor, db)
         assert created["sequence_number"] == 1
+        from app.security.audit_checkpoint_scheduler import run_once
+        scheduled = run_once(installation_id)
+        assert scheduled["status"] == "not_due"
+        assert scheduled["installation_id"] == str(installation_id)
         assert created["event_count"] == 1
         assert created["merkle_root"]
         assert created["checkpoint_hash"]
