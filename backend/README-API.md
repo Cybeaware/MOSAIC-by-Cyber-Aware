@@ -58,3 +58,55 @@ Ogni richiesta, incluso login, deve includere `X-MOSAIC-Installation-ID`. Gli en
 - MFA TOTP è supportata per login; flussi di recupero e rotazione chiavi richiedono ulteriori implementazioni e test.
 - Il filesystem locale non equivale ancora allo storage S3-compatible previsto.
 - Non usare dati investigativi reali né esporre questa API su Internet prima di threat review, test di sicurezza e hardening.
+
+
+## Moduli, job e worker (alpha locale)
+
+La prima pipeline implementata è deliberatamente limitata:
+- il catalogo accetta manifest versionati con JSON Schema;
+- l'alpha pubblica ed esegue soltanto fonti `local_fixture`, senza egress di rete;
+- la chiave di idempotenza `Idempotency-Key` impedisce duplicazioni involontarie di job;
+- il worker usa una credenziale macchina revocabile, diversa dall'account utente;
+- il worker può prelevare job solo della propria installazione e con versione/capability/classificazione compatibili;
+- output validati rispetto allo schema dichiarato, con hash e tentativi;
+- retry limitati a tre tentativi; dopo il limite il job entra in `dead_letter`.
+
+### Seed e worker dimostrativo
+
+Dopo aver applicato le migrazioni e aver configurato `MOSAIC_DATABASE_URL` con un ruolo che può inserire nel catalogo globale `osint`, eseguire:
+
+`python -m app.seed_demo_module`
+
+Il modulo disponibile è `fixture.text_metrics@1.0.0`: conta caratteri, parole e righe e calcola SHA-256 di un testo fornito localmente. Non consulta fonti esterne e non esegue codice ricevuto dal server.
+
+Un Owner/Admin con MFA registra un worker tramite `POST /api/v1/workers`; la risposta mostra il token una sola volta. Configurare il servizio worker con:
+- `MOSAIC_WORKER_API_URL`: URL base dell'API;
+- `MOSAIC_WORKER_INSTALLATION_ID`: UUID dell'installazione;
+- `MOSAIC_WORKER_TOKEN`: token macchina in secret manager;
+- opzionale `MOSAIC_WORKER_POLL_SECONDS`: intervallo di polling, 1–60 secondi.
+
+Avviare da `backend` con `python -m app.worker_agent`. Il worker invia heartbeat, preleva un job, avvia l'esecuzione allowlist e invia output/error code. Non esegue script arbitrari, moduli scaricati o comandi di sistema.
+
+### Endpoint aggiuntivi
+
+- `GET /api/v1/modules` — catalogo moduli pubblicati
+- `POST /api/v1/modules` — registra un manifest come draft (Owner/Admin + MFA)
+- `POST /api/v1/modules/{key}/{version}/publish` — pubblica una versione consentita
+- `POST /api/v1/modules/{key}/revoke` — revoca modulo e versioni
+- `POST /api/v1/investigations/{id}/jobs` — crea job (richiede `Idempotency-Key`)
+- `GET /api/v1/investigations/{id}/jobs` e `GET /api/v1/jobs/{id}` — monitoraggio e risultato
+- `POST /api/v1/jobs/{id}/cancel` — annulla job in coda/assegnato
+- `POST /api/v1/workers`, `GET /api/v1/workers`, `POST /api/v1/workers/{id}/revoke` — gestione worker
+- API interne `/internal/v1/worker/*` — heartbeat, polling, avvio, completamento e fallimento autenticati con token macchina
+
+## PostgreSQL runtime role e isolamento
+
+Dopo le migrazioni, creare un ruolo `mosaic_runtime` non-owner, non-superuser e `NOBYPASSRLS` tramite `backend/sql/provision-runtime-role.sql`. Il servizio API non deve usare il ruolo amministrativo/migration. Il ruolo runtime riceve solo USAGE e SELECT/INSERT/UPDATE sugli schemi applicativi; niente DELETE o ownership. I trigger append-only proteggono inoltre gli eventi di audit e custody.
+
+La CI provisiona il ruolo su PostgreSQL e verifica che due installazioni non possano leggere o modificare le righe dell'altra. L'assenza del contesto tenant produce zero righe/deny, mai accesso globale.
+
+## Limiti aggiuntivi
+
+- Il runner dimostrativo non sostituisce un orchestrator distribuito completo, broker durevole, sandbox container o isolamento di rete del worker.
+- Non sono ancora implementate attestazione/signature dei pacchetti modulo, KMS/HSM, storage S3, egress allowlist reale, scheduler multi-regione o recupero lease dei job dopo crash.
+- Prima di moduli che interrogano fonti esterne servono decisioni approvate su fonti, licenze, condizioni d'uso, rate limit, isolamento e threat review.
