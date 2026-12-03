@@ -501,6 +501,111 @@ export default function PostgresApp() {
     }
   }
 
+  const loadCollaboration = useCallback(async (id: string) => {
+    if (!id || !token) {
+      setParticipants([])
+      setInvitations([])
+      return
+    }
+    try {
+      const participantItems = await api<ParticipantItem[]>(`/api/v1/investigations/${id}/participants`)
+      setParticipants(participantItems)
+      try {
+        const invitationItems = await api<InvitationItem[]>(`/api/v1/investigations/${id}/invitations`)
+        setInvitations(invitationItems)
+      } catch {
+        // La consultazione degli inviti è riservata a Owner/Admin.
+        setInvitations([])
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile caricare i partecipanti.')
+    }
+  }, [api, token])
+
+  useEffect(() => {
+    if (view === 'Collaboration' && selectedInvestigationId && token) {
+      void loadCollaboration(selectedInvestigationId)
+    }
+  }, [view, selectedInvestigationId, token, loadCollaboration])
+
+  async function createInvitation(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId) return
+    try {
+      const result = await api<{ token: string; expires_at: string }>(
+        `/api/v1/investigations/${selectedInvestigationId}/invitations`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: invitationEmail,
+            role_code: invitationRole,
+            expires_at: new Date(invitationExpiry).toISOString()
+          })
+        }
+      )
+      setInvitationToken(result.token)
+      setInvitationEmail('')
+      await loadCollaboration(selectedInvestigationId)
+      setNotice('Invito creato. Il token è mostrato una sola volta: consegnalo al destinatario tramite un canale sicuro.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Creazione invito non riuscita.')
+    }
+  }
+
+  async function copyInvitationToken() {
+    try {
+      await navigator.clipboard.writeText(invitationToken)
+      setNotice('Token invito copiato negli appunti.')
+    } catch {
+      setError('Copia automatica non disponibile: seleziona e copia il token mostrato.')
+    }
+  }
+
+  async function revokeInvitation(id: string) {
+    if (!selectedInvestigationId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/invitations/${id}/revoke`, { method: 'POST' })
+      await loadCollaboration(selectedInvestigationId)
+      setNotice('Invito revocato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Revoca invito non riuscita.')
+    }
+  }
+
+  async function changeParticipantStatus(userId: string, status: 'suspended' | 'revoked' | 'active') {
+    if (!selectedInvestigationId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/participants/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      })
+      await loadCollaboration(selectedInvestigationId)
+      setNotice('Stato del partecipante aggiornato.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aggiornamento partecipante non riuscito.')
+    }
+  }
+
+  async function transferOwnership(userId: string) {
+    if (!selectedInvestigationId) return
+    const accepted = window.confirm('Trasferire definitivamente la proprietà dell’indagine al partecipante selezionato? Il tuo ruolo diventerà Admin.')
+    if (!accepted) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/transfer-ownership`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_owner_user_id: userId })
+      })
+      await loadWorkspace()
+      await loadCollaboration(selectedInvestigationId)
+      setNotice('Proprietà dell’indagine trasferita.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Trasferimento proprietà non riuscito.')
+    }
+  }
+
   async function runInvestigationSearch(event: FormEvent) {
     event.preventDefault()
     if (!selectedInvestigationId || searchText.trim().length < 2) {
