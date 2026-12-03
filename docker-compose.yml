@@ -132,6 +132,30 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  audit-checkpoint-scheduler:
+    build: ./backend
+    container_name: mosaic-audit-checkpoint-scheduler
+    profiles: ["operations"]
+    command:
+      - python
+      - -m
+      - app.security.audit_checkpoint_scheduler
+      - --loop
+      - --interval-seconds
+      - ${MOSAIC_AUDIT_SCHEDULER_INTERVAL_SECONDS:-60}
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_AUDIT_INSTALLATION_ID: ${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}
+      MOSAIC_AUDIT_SIGNING_KEY: ${MOSAIC_AUDIT_SIGNING_KEY:?Impostare MOSAIC_AUDIT_SIGNING_KEY}
+      MOSAIC_AUDIT_VERIFY_KEY: ${MOSAIC_AUDIT_VERIFY_KEY:-}
+      MOSAIC_AUDIT_KEY_ID: ${MOSAIC_AUDIT_KEY_ID:-default}
+      MOSAIC_SQL_ECHO: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   bootstrap:
     build: ./backend
     container_name: mosaic-bootstrap
