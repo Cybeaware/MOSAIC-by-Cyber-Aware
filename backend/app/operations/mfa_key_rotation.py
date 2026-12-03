@@ -21,6 +21,22 @@ from app.security.audit_chain import lock_installation_audit_chain
 from app.security.mfa import _load_keyring, decrypt_totp_secret, encrypt_totp_secret
 
 
+def _rotation_audit_body(event_id: UUID, installation_id: UUID, occurred_at: datetime, previous_hash: str | None) -> dict:
+    """Usa esattamente il formato API legacy ricostruito dal verificatore audit."""
+    return {
+        "event_id": str(event_id),
+        "installation_id": str(installation_id),
+        "actor_type": "system",
+        "actor_reference": "mfa-key-rotation",
+        "action": "security.mfa_key_rotation",
+        "result": "success",
+        "reason": "Rotazione MFA completata per il batch richiesto.",
+        "source": "api",
+        "occurred_at": occurred_at.isoformat(),
+        "previous_hash": previous_hash,
+    }
+
+
 def _event_hash(body: dict, previous_hash: str | None) -> str:
     payload = (previous_hash or "").encode("ascii") + json.dumps(
         body, sort_keys=True, separators=(",", ":")
@@ -91,18 +107,7 @@ def rotate_batch(installation_id: UUID, *, apply: bool, limit: int = 250) -> dic
             )
             previous_hash = previous.event_hash if previous else None
             event_id = uuid4()
-            body = {
-                "event_id": str(event_id),
-                "installation_id": str(installation_id),
-                "actor_type": "system",
-                "actor_reference": "mfa-key-rotation",
-                "action": "security.mfa_key_rotation",
-                "result": "success",
-                "reason": "Rotazione MFA completata per il batch richiesto.",
-                "source": "operations_cli",
-                "occurred_at": now.isoformat(),
-                "previous_hash": previous_hash,
-            }
+            body = _rotation_audit_body(event_id, installation_id, now, previous_hash)
             db.add(SecurityAuditEvent(
                 id=event_id,
                 installation_id=installation_id,
@@ -111,7 +116,7 @@ def rotate_batch(installation_id: UUID, *, apply: bool, limit: int = 250) -> dic
                 action="security.mfa_key_rotation",
                 result="success",
                 reason="Rotazione MFA completata per il batch richiesto.",
-                source="operations_cli",
+                source="api",
                 occurred_at=now,
                 previous_hash=previous_hash,
                 event_hash=_event_hash(body, previous_hash),
