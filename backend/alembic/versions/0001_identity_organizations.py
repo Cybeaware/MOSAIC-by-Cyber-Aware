@@ -48,6 +48,12 @@ def upgrade() -> None:
         sa.Column("status", sa.String(24), nullable=False, server_default="pending"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["identity_installation_id"],
+            ["organizations.installations.id"],
+            ondelete="RESTRICT",
+            name="fk_users_identity_installation",
+        ),
         sa.UniqueConstraint("id", "identity_installation_id", name="uq_users_id_installation"),
         schema="identity",
     )
