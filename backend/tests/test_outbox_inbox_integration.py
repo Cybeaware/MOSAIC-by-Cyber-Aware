@@ -74,6 +74,7 @@ def test_outbox_lifecycle_and_inbox_deduplication():
         claimed_again = claim_outbox_batch(
             db,
             installation_id=installation_id,
+            dispatcher_id="test-dispatcher",
             batch_size=10,
             now=now.replace(year=now.year + 1),
         )
