@@ -263,3 +263,14 @@ La creazione di un job inserisce il record `operations.jobs`, l'attività invest
 ### Limiti operativi
 
 Questa milestone consegna persistenza, deduplicazione, lease, retry e Dead Letter, non un trasporto broker. Non è ancora implementato un dispatcher che pubblichi verso NATS, RabbitMQ, SQS o altro provider, né una garanzia end-to-end di consegna. La scelta del broker resta APERTA e il job worker alpha continua a interrogare il database direttamente. La migrazione `0015_outbox_delivery_hardening` non ricrea le tabelle già introdotte da `0014`: aggiunge vincoli per event_key, schema_version, hash e lease identificabili, e riporta a pending i lease legacy che non avevano token/owner recuperabili. Un dispatcher futuro dovrà inviare fuori dalla transazione DB, attendere ACK del broker e solo dopo marcare pubblicato con il lease token.
+
+
+### Monitor automatico dei worker e recupero lease
+
+Ogni heartbeat ricevuto dal worker attivo avvia anche una riconciliazione limitata alla propria installazione:
+- i worker in stato `online`, `busy` o `degraded` senza heartbeat negli ultimi 120 secondi vengono marcati `offline`;
+- il cambio di stato viene registrato nella Security Audit Chain;
+- i job `assigned` o `running` assegnati a worker offline/scaduti vengono recuperati: il tentativo diventa `timed_out`, il job torna `queued` con backoff oppure passa a `dead_letter` dopo il limite dei tentativi;
+- le query usano scope installazione, lock e `SKIP LOCKED` per ridurre le collisioni fra processi.
+
+Il timeout di 120 secondi è un parametro iniziale dell'alpha, non uno SLA approvato. Il monitor viene eseguito quando almeno un worker valido invia heartbeat o richiede un job: non è ancora un daemon autonomo, quindi non rileva nuove scadenze se tutti i worker sono spenti. Per tale scenario resta da realizzare un reconciler schedulato per installazione. 
