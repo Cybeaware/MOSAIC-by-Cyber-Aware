@@ -24,7 +24,7 @@ type Investigation = {
 type EvidenceItem = {
   id: string; title: string; description: string; status: string
   classification_level: string; created_at: string; filename?: string
-  size_bytes?: number; sha256?: string
+  size_bytes?: number; sha256?: string; storage_backend?: 'filesystem' | 's3' | null
 }
 type EntityItem = {
   id: string; entity_type: string; display_label: string
@@ -1076,8 +1076,8 @@ export default function PostgresApp() {
             </div>
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Reperti archiviati</h2><p>{selectedInvestigation?.title || 'Seleziona un’indagine'}</p></div><button className="pg-secondary" onClick={() => void loadInvestigationData(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button></div>
               {evidence.length === 0 ? <div className="pg-empty"><Archive size={25}/><b>Nessun reperto</b><p>Carica un file nell’indagine selezionata.</p></div> :
-                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE</th><th>SHA-256</th><th>STATO</th><th>DIMENSIONE</th><th>AZIONI</th></tr></thead><tbody>
-                  {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE</th><th>STORAGE</th><th>SHA-256</th><th>STATO</th><th>DIMENSIONE</th><th>AZIONI</th></tr></thead><tbody>
+                  {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><span className="pg-status">{item.storage_backend === 's3' ? 'S3' : 'FILESYSTEM'}</span></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
                 </tbody></table></div>}
             </section>
             <p className="pg-disclaimer">La corrispondenza SHA-256 prova l’integrità dei byte rispetto all’impronta registrata, non l’autenticità della fonte o la veridicità del contenuto.</p>
