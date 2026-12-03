@@ -1,7 +1,8 @@
-"""Upload, verifica, lista e download delle evidenze originali.
+"""Acquisizione, verifica integrità, provenienza e download delle evidenze.
 
-Storage locale: modalità di sviluppo. L'adapter S3-compatible e le policy di
-cifratura/retention sono milestone successive, non simulate qui.
+Filesystem è previsto per sviluppo; il provider S3-compatible versionato è
+supportato tramite configurazione. Object Lock/WORM e retention restano da
+configurare e verificare sul provider, non sono simulati dall'API.
 """
 from __future__ import annotations
 
