@@ -37,6 +37,11 @@ def _configuration() -> tuple[str, int, str, str, str, str]:
     return host, port, username, password, sender, public_url
 
 
+def validate_email_delivery_configuration() -> None:
+    """Fail-fast prima di creare token quando il provider non è configurato."""
+    _configuration()
+
+
 def send_account_action_email(
     *,
     recipient: str,
