@@ -107,9 +107,18 @@ def build_restore_gate_report(
     for item in external_snapshot["active_legal_holds"]:
         hold_id = str(UUID(item["id"]))
         external_hold_ids.add(hold_id)
-        if hold_id not in db_holds:
+        restored_hold = db_holds.get(hold_id)
+        if restored_hold is None or restored_hold["status"] != "active":
             blockers.append({
                 "type": "active_legal_hold_missing_after_restore",
+                "legal_hold_id": hold_id,
+            })
+        elif (
+            restored_hold["scope_type"] != item["scope_type"]
+            or restored_hold["scope_id"] != str(UUID(item["scope_id"]))
+        ):
+            blockers.append({
+                "type": "legal_hold_identity_divergence",
                 "legal_hold_id": hold_id,
             })
 
