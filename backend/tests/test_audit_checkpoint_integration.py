@@ -24,6 +24,7 @@ from app.models import (
     SecurityAuditEvent,
     User,
 )
+from app.security.integrity import security_audit_body, security_audit_ensure_ascii
 
 
 @pytest.mark.skipif(
@@ -96,26 +97,7 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
         db.flush()
 
         event_id = uuid4()
-        event_body = {
-            "event_id": str(event_id),
-            "installation_id": str(installation_id),
-            "actor_type": "user",
-            "actor_reference": str(owner_user_id),
-            "action": "test.checkpoint.seed",
-            "result": "success",
-            "reason": "Synthetic integration event",
-            "source": "api",
-            "occurred_at": now.isoformat(),
-            "previous_hash": None,
-        }
-        event_hash = sha256(
-            json.dumps(
-                event_body,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
-        db.add(SecurityAuditEvent(
+        first_event = SecurityAuditEvent(
             id=event_id,
             installation_id=installation_id,
             actor_type="user",
@@ -130,9 +112,20 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
             policy_version=None,
             occurred_at=now,
             previous_hash=None,
-            event_hash=event_hash,
+            event_hash="",
             details={},
-        ))
+        )
+        event_body = security_audit_body(first_event)
+        event_hash = sha256(
+            json.dumps(
+                event_body,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=security_audit_ensure_ascii(first_event),
+            ).encode("utf-8")
+        ).hexdigest()
+        first_event.event_hash = event_hash
+        db.add(first_event)
         db.commit()
 
         actor = CurrentActor(
@@ -165,26 +158,7 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
         # Inserisce un secondo evento linked e crea un secondo checkpoint.
         second_event_id = uuid4()
         second_time = now + timedelta(seconds=1)
-        second_body = {
-            "event_id": str(second_event_id),
-            "installation_id": str(installation_id),
-            "actor_type": "user",
-            "actor_reference": str(owner_user_id),
-            "action": "test.checkpoint.second",
-            "result": "success",
-            "reason": "Second synthetic integration event",
-            "source": "api",
-            "occurred_at": second_time.isoformat(),
-            "previous_hash": event_hash,
-        }
-        second_hash = sha256(
-            json.dumps(
-                second_body,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
-        db.add(SecurityAuditEvent(
+        second_event = SecurityAuditEvent(
             id=second_event_id,
             installation_id=installation_id,
             actor_type="user",
@@ -199,9 +173,20 @@ def test_postgres_checkpoint_is_signed_immutable_and_verifiable(monkeypatch):
             policy_version=None,
             occurred_at=second_time,
             previous_hash=event_hash,
-            event_hash=second_hash,
+            event_hash="",
             details={},
-        ))
+        )
+        second_body = security_audit_body(second_event)
+        second_hash = sha256(
+            json.dumps(
+                second_body,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=security_audit_ensure_ascii(second_event),
+            ).encode("utf-8")
+        ).hexdigest()
+        second_event.event_hash = second_hash
+        db.add(second_event)
         db.commit()
 
         # Avanza solo l'orologio applicativo per simulare la soglia temporale
