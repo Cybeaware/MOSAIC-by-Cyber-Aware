@@ -53,9 +53,15 @@ Configurare nel secret manager o nell'ambiente del servizio:
 
 Boto3 usa la propria credential chain (preferire workload identity/ruolo del servizio; per test locali si possono usare `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`). Non inserire chiavi reali nel repository o nei log. Gli endpoint S3 devono usare HTTPS fuori da `development` e `test`.
 
-Upload invia i byte al provider dopo aver calcolato SHA-256 localmente; il provider riceve anche metadata `sha256` e l'opzione SSE configurata. Il `VersionId` restituito viene salvato nell'EvidenceFile immutabile. Verifica e download richiedono espressamente quella versione. Le letture sono in streaming e non caricano l'intero oggetto in memoria.
+Upload invia i byte al provider dopo aver calcolato SHA-256 localmente; il provider riceve anche metadata `sha256` e l'opzione SSE configurata. Il `VersionId` restituito (fino a 1.024 byte secondo le specifiche S3) viene salvato nell'EvidenceFile immutabile. Verifica e download richiedono espressamente quella versione. Le letture sono in streaming e non caricano l'intero oggetto in memoria. Il valore `null` o assente viene rifiutato quando il versioning è richiesto.
 
-**Limite importante:** versioning S3 e Server-Side Encryption non equivalgono a Object Lock/WORM. L'adapter non attiva né verifica una retention Object Lock, non configura una policy legale di conservazione e non sostituisce KMS/HSM, backup immutabili o prove indipendenti. Prima dell'uso operativo bisogna configurare tali controlli nel provider e verificare le policy/permessi del bucket. Disabilitare `MOSAIC_S3_REQUIRE_VERSIONING` riduce la protezione del riferimento storico e non è raccomandato per evidenze.
+### Privilegi del ruolo runtime
+
+Concedere al ruolo API solo i permessi strettamente necessari: `s3:GetBucketVersioning`, `s3:PutObject` e `s3:GetObjectVersion` sul bucket/prefix MOSAIC. **Non concedere `s3:DeleteObject` o `s3:DeleteObjectVersion`** al servizio runtime e non concedere `s3:PutBucketVersioning`: il versioning è configurato separatamente dall'amministratore del bucket. Per SSE-KMS, assegnare alla service identity i permessi KMS minimi per scrivere/leggere con la specifica key. La policy finale dipende dal provider e deve essere verificata nel deployment.
+
+Se il caricamento S3 riesce ma la transazione PostgreSQL fallisce, l'oggetto non viene cancellato dal servizio runtime: viene segnalato come possibile orfano da riconciliare con un processo amministrativo separato. Questo processo di riconciliazione non è ancora implementato. La scelta evita di attribuire al ruolo API il potere di cancellare versioni di evidenze già acquisite.
+
+**Limite importante:** versioning S3 e Server-Side Encryption non equivalgono a Object Lock/WORM. L'adapter non attiva né verifica una retention Object Lock, non configura una policy legale di conservazione e non sostituisce KMS/HSM gestito, backup immutabili o prove indipendenti. Prima dell'uso operativo bisogna configurare tali controlli nel provider e verificare le policy/permessi del bucket. Disabilitare `MOSAIC_S3_REQUIRE_VERSIONING` riduce la protezione del riferimento storico, è consentito solo in development/test e non è raccomandato per evidenze.
 
 ## Endpoint iniziali
 
