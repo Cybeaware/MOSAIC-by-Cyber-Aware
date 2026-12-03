@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
-from app.models import Membership, Organization, SecurityAuditEvent
+from app.models import Membership, Organization, SecurityAuditEvent, TeamMembership
 from app.security.audit_chain import lock_installation_audit_chain
 from app.security.classification import parse_level
 
@@ -272,6 +272,21 @@ def update_membership(
     }
     for key, value in changes.items():
         setattr(target, key, value)
+
+    affected_team_memberships = 0
+    if target.status in {"suspended", "revoked"}:
+        team_rows = db.scalars(
+            select(TeamMembership).where(
+                TeamMembership.organization_id == organization_id,
+                TeamMembership.installation_id == actor.installation_id,
+                TeamMembership.user_id == user_id,
+                TeamMembership.status == "active",
+            ).with_for_update()
+        ).all()
+        for team_membership in team_rows:
+            team_membership.status = target.status
+            affected_team_memberships += 1
+
     _append_security_event(
         db,
         actor,
@@ -281,6 +296,7 @@ def update_membership(
             "organization_id": str(organization_id),
             "target_user_id": str(user_id),
             "previous": previous,
+            "team_memberships_revoked_or_suspended": affected_team_memberships,
             "new": {
                 "role_code": target.role_code,
                 "status": target.status,
