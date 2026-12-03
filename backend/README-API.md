@@ -59,11 +59,11 @@ Upload invia i byte al provider dopo aver calcolato SHA-256 localmente; il provi
 
 Usare due service identity distinte:
 - **Runtime API** — solo `s3:GetBucketVersioning`, `s3:PutObject` e `s3:GetObjectVersion` sul bucket/prefix MOSAIC. Non concedere `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion` o `s3:PutBucketVersioning`.
-- **Reconciler** — solo `s3:GetBucketVersioning` e `s3:ListBucketVersions` sul bucket/prefix richiesto. Non concedere `s3:GetObjectVersion`, `s3:PutObject` o permessi di delete: il report richiede solo i metadati delle versioni.
+- **Reconciler** — `s3:GetBucketVersioning`, `s3:ListBucketVersions` e `s3:GetObjectVersion` sul solo bucket/prefix necessario. Non concedere `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion` o modifiche al bucket. Il reconciler legge i byte in streaming per ricalcolare i digest registrati; non scrive né elimina oggetti.
 
 In Docker Compose le due credenziali sono configurate separatamente tramite `MOSAIC_S3_RUNTIME_*` e `MOSAIC_S3_RECONCILE_*`. In ambienti gestiti preferire IAM roles/workload identity distinti anziché chiavi statiche. Per SSE-KMS, assegnare alla service identity runtime i permessi KMS minimi per scrivere/leggere con la specifica key; il reconciler non deve avere accesso ai byte o alla key KMS. La policy finale dipende dal provider e deve essere verificata nel deployment.
 
-Se il caricamento S3 riesce ma la transazione PostgreSQL fallisce, l'oggetto non viene cancellato dal servizio runtime: viene segnalato come possibile orfano da riconciliare con un processo amministrativo separato. Questo processo di riconciliazione non è ancora implementato. La scelta evita di attribuire al ruolo API il potere di cancellare versioni di evidenze già acquisite.
+Se il caricamento S3 riesce ma la transazione PostgreSQL fallisce, l'oggetto non viene cancellato dal servizio runtime: viene segnalato come possibile orfano dal report di riconciliazione amministrativa. Il report è read-only e non esegue cleanup automatico. La scelta evita di attribuire al ruolo API il potere di cancellare versioni di evidenze già acquisite.
 
 **Limite importante:** versioning S3 e Server-Side Encryption non equivalgono a Object Lock/WORM. L'adapter non attiva né verifica una retention Object Lock, non configura una policy legale di conservazione e non sostituisce KMS/HSM gestito, backup immutabili o prove indipendenti. Prima dell'uso operativo bisogna configurare tali controlli nel provider e verificare le policy/permessi del bucket. Disabilitare `MOSAIC_S3_REQUIRE_VERSIONING` riduce la protezione del riferimento storico, è consentito solo in development/test e non è raccomandato per evidenze.
 
@@ -274,3 +274,20 @@ Ogni heartbeat ricevuto dal worker attivo avvia anche una riconciliazione limita
 - le query usano scope installazione, lock e `SKIP LOCKED` per ridurre le collisioni fra processi.
 
 Il timeout di 120 secondi è un parametro iniziale dell'alpha, non uno SLA approvato. Il monitor viene eseguito quando almeno un worker valido invia heartbeat o richiede un job: non è ancora un daemon autonomo, quindi non rileva nuove scadenze se tutti i worker sono spenti. Per tale scenario resta da realizzare un reconciler schedulato per installazione. 
+
+## Riconciliazione e verifica integrità dello storage
+
+Il comando amministrativo read-only è:
+
+`python -m app.security.storage_reconciliation --installation-id <UUID>`
+
+Eseguirlo da `backend` con `MOSAIC_DATABASE_URL` configurato su un ruolo DB con accesso RLS limitato all'installazione richiesta e con le credenziali storage dedicate al reconciler. Per S3 configurare `MOSAIC_S3_BUCKET`, endpoint/regione e credenziali read-only. Il reconciler deve poter listare le versioni e leggere la versione esatta per verificarne i byte; non deve poter caricare o cancellare oggetti.
+
+Il report JSON:
+- confronta i riferimenti `EvidenceFile` con le versioni osservate e segnala `missing`, `orphaned` e delete marker;
+- per ogni versione referenziata e disponibile, legge i byte a blocchi e ricalcola SHA-256 o SHA-384 secondo `hash_algorithm`;
+- confronta anche la dimensione effettiva con `size_bytes`;
+- marca il provider `review_required` in caso di mismatch, algoritmo non supportato, dimensione diversa o errore di lettura;
+- restituisce solo metadati/digest, mai i byte del file.
+
+Codice di uscita: `0` se lo stato è `ok`, `2` se è richiesta revisione o il provider non è verificabile. Conservare il report in un archivio amministrativo protetto, associandolo all'Installation ID e al timestamp. Non considerare un digest corrispondente come prova di autenticità della fonte, veridicità o completezza storica. Il comando non esegue backup, restore, cancellazioni o verifica Object Lock/WORM.
