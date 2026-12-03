@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from uuid import UUID, uuid4
@@ -156,6 +156,74 @@ def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker) -> tuple[J
         raise HTTPException(status_code=409, detail="Nessun tentativo attivo per il worker.")
     return job, attempt
 
+LEASE_TIMEOUT = timedelta(seconds=120)
+
+
+def _recover_stale_jobs(db: Session, installation_id: UUID, now: datetime) -> int:
+    """Recupera lease scadute e registra il tentativo come timed_out.
+
+    Il runtime demo è locale e deve inviare heartbeat almeno ogni 120 secondi.
+    Un worker revocato/quarantinato/offline perde immediatamente l'assegnazione.
+    """
+    cutoff = now - LEASE_TIMEOUT
+    rows = db.execute(
+        select(Job, Worker)
+        .join(
+            Worker,
+            (Worker.id == Job.assigned_worker_id)
+            & (Worker.installation_id == Job.installation_id),
+        )
+        .where(
+            Job.installation_id == installation_id,
+            Job.status.in_({"assigned", "running"}),
+            (
+                Worker.last_heartbeat_at.is_(None)
+                | (Worker.last_heartbeat_at < cutoff)
+                | Worker.status.in_({"revoked", "offline", "quarantined"})
+            ),
+        )
+        .order_by(Job.created_at.asc())
+        .limit(100)
+        .with_for_update(of=Job, skip_locked=True)
+    ).all()
+
+    recovered = 0
+    for job, stale_worker in rows:
+        attempt = db.scalar(
+            select(JobAttempt).where(
+                JobAttempt.job_id == job.id,
+                JobAttempt.installation_id == installation_id,
+                JobAttempt.worker_id == stale_worker.id,
+                JobAttempt.status.in_({"assigned", "running"}),
+            ).order_by(JobAttempt.attempt_number.desc()).with_for_update()
+        )
+        if attempt is not None:
+            attempt.status = "timed_out"
+            attempt.completed_at = now
+            attempt.error_code = "WORKER_HEARTBEAT_TIMEOUT"
+
+        stale_worker.status = "offline"
+        if job.attempt_count >= MAX_ATTEMPTS:
+            job.status = "dead_letter"
+            job.completed_at = now
+        else:
+            job.status = "queued"
+            job.assigned_worker_id = None
+            job.next_attempt_at = now + timedelta(seconds=min(2 ** job.attempt_count, 60))
+
+        _audit(db, CurrentWorker(
+            id=stale_worker.id,
+            installation_id=installation_id,
+            worker=stale_worker,
+        ), "worker.job.lease_expired", job.id, {
+            "previous_worker_id": str(stale_worker.id),
+            "attempt_number": attempt.attempt_number if attempt else job.attempt_count,
+            "next_status": job.status,
+        })
+        recovered += 1
+    return recovered
+
+
 
 @router.post("/heartbeat")
 def heartbeat(
@@ -183,9 +251,12 @@ def claim_next_job(
 ):
     now = _now()
     db.refresh(worker.worker)
+    recovered = _recover_stale_jobs(db, worker.installation_id, now)
     if worker.worker.status in {"revoked", "quarantined", "offline"}:
         raise HTTPException(status_code=403, detail="Worker non abilitato all'esecuzione.")
     if worker.worker.status == "busy":
+        if recovered:
+            db.commit()
         return {"job": None, "reason": "worker_busy"}
 
     candidates = db.execute(
