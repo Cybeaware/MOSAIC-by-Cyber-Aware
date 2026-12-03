@@ -173,7 +173,7 @@ def send_organization_invitation_email(
         f"Sei stato invitato a entrare nell'organizzazione \"{organization_name}\" "
         f"con il ruolo {role_labels[role_code]}.\\n\\n"
         f"Per accettare l'invito accedi a MOSAIC e apri questo collegamento:\\n{action_url}\\n\\n"
-        "Il collegamento è monouso e scade alla data indicata nell'invito. "
+        f"Il collegamento è monouso. Scadenza: {expires_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}. "
         "Se non riconosci l'invito, ignora questo messaggio.\\n\\nMOSAIC by Cyber Aware"
     )
     try:
