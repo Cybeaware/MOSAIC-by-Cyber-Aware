@@ -42,6 +42,12 @@ Il bootstrap crea installazione, organizzazione, Owner, email verificata dall'op
 - `GET /api/v1/investigations/{id}/evidence` — elenco evidenze autorizzato
 - `POST /api/v1/evidence/{id}/verify` — ricalcolo hash e registrazione validazione
 - `GET /api/v1/evidence/{id}/download` — download autorizzato dell'originale
+- `GET /api/v1/investigations/{id}/graph` — vista graph limitata all'indagine
+- `POST /api/v1/investigations/{id}/graph/entities` — crea entità da revisionare
+- `POST /api/v1/investigations/{id}/graph/entities/{entity_id}/identifiers` e `.../attributes` — aggiunge identificativi/attributi con provenienza
+- `POST /api/v1/investigations/{id}/graph/entities/{entity_id}/observations` — collega un'osservazione a evidenza della stessa indagine
+- `POST /api/v1/investigations/{id}/graph/relationships` — crea una relazione in stato suggerito
+- `POST /api/v1/investigations/{id}/graph/relationships/{relationship_id}/verify` — conferma manuale consentita al solo Owner
 
 Ogni richiesta, incluso login, deve includere `X-MOSAIC-Installation-ID`. Gli endpoint protetti usano `Authorization: Bearer <token>`. Il token in chiaro viene restituito una sola volta; nel database è conservato soltanto SHA-256 del token.
 
