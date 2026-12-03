@@ -17,7 +17,7 @@ MOSAIC è una piattaforma modulare per organizzare indagini, acquisizioni autori
 | Indagini e collaborazione | Creazione/gestione indagini, inviti monouso per account esistenti, partecipanti e trasferimento Owner |
 | Evidenze | Upload, SHA-256, verifica, download streaming, acquisizione e custody; record `evidence_files` immutabili con provider e VersionId registrati |
 | Knowledge graph | Entità, identificatori, attributi, osservazioni e relazioni con verifica |
-| Moduli e worker | Manifest versionati, job idempotenti, worker machine-token e fixture locale senza rete |
+| Moduli e worker | Manifest versionati, job idempotenti, worker machine-token e fixture locale senza rete; Outbox/Inbox transazionali, lease, retry/backoff e Dead Letter persistente; dispatcher broker esterno non ancora implementato |
 | Ricerca e report | Ricerca per indagine, report JSON e pacchetto ZIP con manifest e hash |
 | Audit | Catene hash per security/activity/custody, verificatore e checkpoint Merkle firmati Ed25519 |
 | Interfaccia | React workspace PostgreSQL con aree indagini, evidenze, graph, job, report, collaborazione, classificazione e audit |
