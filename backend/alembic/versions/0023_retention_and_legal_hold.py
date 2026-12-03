@@ -1,13 +1,13 @@
 """Retention policies, legal holds and deletion registry.
 
-Revision ID: 0023_retention_and_legal_hold
+Revision ID: 0023_retention_legal_hold
 """
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "0023_retention_and_legal_hold"
-down_revision = "0022_evidence_annotations_append_only"
+revision = "0023_retention_legal_hold"
+down_revision = "0022_evidence_annotations"
 branch_labels = None
 depends_on = None
 
