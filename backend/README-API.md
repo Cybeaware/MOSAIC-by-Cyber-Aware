@@ -27,6 +27,36 @@ Mai committare file `.env` o valori reali.
 
 Il bootstrap crea installazione, organizzazione, Owner, email verificata dall'operatore, password Argon2id e MFA TOTP cifrata AES-256-GCM. Il ruolo DB del provisioning deve essere amministrativo e non va usato dal servizio runtime.
 
+
+## Storage delle evidenze: filesystem e S3-compatible
+
+Ogni record `evidence.evidence_files` conserva `storage_backend`, `storage_key` e, per provider versionati, `storage_version_id`. Il provider viene registrato al momento dell'acquisizione: verifica e download riaprono la stessa versione e non dipendono dal backend predefinito corrente. Il record è immutabile a livello PostgreSQL.
+
+### Filesystem (default sviluppo)
+
+- `MOSAIC_EVIDENCE_STORAGE_BACKEND=filesystem`
+- `MOSAIC_EVIDENCE_STORAGE_DIR`: root persistente dei file.
+- `MOSAIC_EVIDENCE_STAGING_DIR`: directory temporanea locale per upload in streaming.
+
+Il file viene scritto in staging, calcolato SHA-256 e spostato atomicamente nella directory definitiva. Il filesystem locale non è storage WORM e richiede backup/ACL/monitoraggio del volume da parte del deployment.
+
+### S3-compatible
+
+Configurare nel secret manager o nell'ambiente del servizio:
+- `MOSAIC_EVIDENCE_STORAGE_BACKEND=s3`
+- `MOSAIC_S3_BUCKET`
+- `MOSAIC_S3_ENDPOINT_URL` (opzionale per AWS; per provider compatibili, URL endpoint)
+- `MOSAIC_S3_REGION` (default applicativo `us-east-1`)
+- `MOSAIC_S3_ADDRESSING_STYLE=path|virtual|auto` (default `path` quando è presente endpoint custom)
+- `MOSAIC_S3_REQUIRE_VERSIONING=true` (default: richiesto; il bucket deve restituire `Status=Enabled`)
+- `MOSAIC_S3_SSE=AES256` oppure `aws:kms`; per SSE-KMS indicare `MOSAIC_S3_KMS_KEY_ID`.
+
+Boto3 usa la propria credential chain (preferire workload identity/ruolo del servizio; per test locali si possono usare `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`). Non inserire chiavi reali nel repository o nei log. Gli endpoint S3 devono usare HTTPS fuori da `development` e `test`.
+
+Upload invia i byte al provider dopo aver calcolato SHA-256 localmente; il provider riceve anche metadata `sha256` e l'opzione SSE configurata. Il `VersionId` restituito viene salvato nell'EvidenceFile immutabile. Verifica e download richiedono espressamente quella versione. Le letture sono in streaming e non caricano l'intero oggetto in memoria.
+
+**Limite importante:** versioning S3 e Server-Side Encryption non equivalgono a Object Lock/WORM. L'adapter non attiva né verifica una retention Object Lock, non configura una policy legale di conservazione e non sostituisce KMS/HSM, backup immutabili o prove indipendenti. Prima dell'uso operativo bisogna configurare tali controlli nel provider e verificare le policy/permessi del bucket. Disabilitare `MOSAIC_S3_REQUIRE_VERSIONING` riduce la protezione del riferimento storico e non è raccomandato per evidenze.
+
 ## Endpoint iniziali
 
 - `POST /api/v1/auth/login` — email, password e OTP se MFA attiva/obbligatoria
@@ -56,7 +86,7 @@ Ogni richiesta, incluso login, deve includere `X-MOSAIC-Installation-ID`. Gli en
 - Questa è una API alpha per ambiente di sviluppo controllato.
 - Registrazione pubblica, verifica email automatizzata, inviti, recovery, passkey, OIDC, SAML e SCIM non sono ancora implementati.
 - MFA TOTP è supportata per login; flussi di recupero e rotazione chiavi richiedono ulteriori implementazioni e test.
-- Il filesystem locale non equivale ancora allo storage S3-compatible previsto.
+- Sono disponibili adapter filesystem (sviluppo) e S3-compatible con versioning e Server-Side Encryption; Object Lock/WORM, KMS/HSM gestito, retention e backup indipendente restano da configurare/implementare.
 - Non usare dati investigativi reali né esporre questa API su Internet prima di threat review, test di sicurezza e hardening.
 
 
