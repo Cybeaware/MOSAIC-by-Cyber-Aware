@@ -94,6 +94,31 @@ class UserSession(UUIDPrimaryKey, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
     mfa_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    mfa_recovery_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class UserMfaRecoveryCode(UUIDPrimaryKey, Base):
+    __tablename__ = "user_mfa_recovery_codes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id", "identity_installation_id"],
+            ["identity.users.id", "identity.users.identity_installation_id"],
+            ondelete="CASCADE",
+            name="fk_user_mfa_recovery_codes_user_installation",
+        ),
+        UniqueConstraint(
+            "user_id", "identity_installation_id", "code_hash",
+            name="uq_user_mfa_recovery_codes_user_hash",
+        ),
+        {"schema": "identity"},
+    )
+
+    user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    identity_installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ExternalIdentityLink(UUIDPrimaryKey, TimestampMixin, Base):
