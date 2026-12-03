@@ -1,34 +1,48 @@
-"""Utility TOTP con segreto cifrato e protezione dal replay."""
+"""Utility TOTP con segreto cifrato AES-256-GCM e protezione dal replay.
+
+La chiave è fornita dall'ambiente/secret manager e non dal database.
+L'integrazione con KMS/HSM e la rotazione sono ancora da completare/validare.
+"""
 from __future__ import annotations
 
+from base64 import urlsafe_b64decode
 from datetime import datetime, timezone
 import hmac
+import os
 
 import pyotp
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-def _fernet(key: str) -> Fernet:
-    if not key:
-        raise RuntimeError("MOSAIC_MFA_FERNET_KEY non configurata.")
+def _key(encoded_key: str) -> bytes:
+    if not encoded_key:
+        raise RuntimeError("MOSAIC_MFA_ENCRYPTION_KEY non configurata.")
     try:
-        return Fernet(key.encode("ascii"))
+        key = urlsafe_b64decode(encoded_key.encode("ascii"))
     except (ValueError, UnicodeEncodeError) as exc:
-        raise RuntimeError("MOSAIC_MFA_FERNET_KEY non è una chiave Fernet valida.") from exc
+        raise RuntimeError("MOSAIC_MFA_ENCRYPTION_KEY non è Base64 URL-safe valida.") from exc
+    if len(key) != 32:
+        raise RuntimeError("MOSAIC_MFA_ENCRYPTION_KEY deve rappresentare esattamente 32 byte.")
+    return key
 
 
 def generate_totp_secret() -> str:
     return pyotp.random_base32()
 
 
-def encrypt_totp_secret(secret: str, key: str) -> bytes:
-    return _fernet(key).encrypt(secret.encode("ascii"))
+def encrypt_totp_secret(secret: str, encoded_key: str, associated_data: bytes) -> bytes:
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(_key(encoded_key)).encrypt(nonce, secret.encode("ascii"), associated_data)
+    return nonce + ciphertext
 
 
-def decrypt_totp_secret(ciphertext: bytes, key: str) -> str:
+def decrypt_totp_secret(ciphertext: bytes, encoded_key: str, associated_data: bytes) -> str:
+    if len(ciphertext) < 12 + 16:
+        raise RuntimeError("Ciphertext MFA non valido.")
     try:
-        return _fernet(key).decrypt(ciphertext).decode("ascii")
-    except (InvalidToken, UnicodeDecodeError) as exc:
+        plaintext = AESGCM(_key(encoded_key)).decrypt(ciphertext[:12], ciphertext[12:], associated_data)
+        return plaintext.decode("ascii")
+    except (ValueError, UnicodeDecodeError) as exc:
         raise RuntimeError("Impossibile decifrare il segreto MFA.") from exc
 
 
