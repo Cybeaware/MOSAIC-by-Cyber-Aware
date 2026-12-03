@@ -26,6 +26,9 @@ type TeamMemberItem = {
 type InvestigationTeamGrant = {
   team_id: string; team_name: string; role_code: string; status: string; expires_at?: string | null
 }
+type InvestigationOrganizationShare = {
+  organization_id: string; organization_name: string; role_code: string; status: string; expires_at?: string | null
+}
 type OrganizationInvitationItem = {
   id: string; invited_user_id: string; role_code: string; status: string
   created_at: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null
@@ -149,6 +152,10 @@ export default function PostgresApp() {
   const [teams, setTeams] = useState<TeamItem[]>([])
   const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([])
   const [investigationTeamGrants, setInvestigationTeamGrants] = useState<InvestigationTeamGrant[]>([])
+  const [investigationOrganizationShares, setInvestigationOrganizationShares] = useState<InvestigationOrganizationShare[]>([])
+  const [shareOrganizationId, setShareOrganizationId] = useState('')
+  const [shareOrganizationRole, setShareOrganizationRole] = useState('viewer')
+  const [shareOrganizationExpiry, setShareOrganizationExpiry] = useState('')
   const [grantTeamId, setGrantTeamId] = useState('')
   const [grantTeamRole, setGrantTeamRole] = useState('viewer')
   const [grantTeamExpiry, setGrantTeamExpiry] = useState('')
@@ -835,6 +842,52 @@ export default function PostgresApp() {
     }
   }, [api, token])
 
+  const loadInvestigationOrganizationShares = useCallback(async (investigationId: string) => {
+    if (!investigationId || !token) {
+      setInvestigationOrganizationShares([])
+      return
+    }
+    try {
+      const items = await api<InvestigationOrganizationShare[]>(`/api/v1/investigations/${investigationId}/organizations`)
+      setInvestigationOrganizationShares(items)
+    } catch (e) {
+      setInvestigationOrganizationShares([])
+      setError(e instanceof Error ? e.message : 'Impossibile caricare le condivisioni organizzative.')
+    }
+  }, [api, token])
+
+  async function grantInvestigationOrganization(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !shareOrganizationId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/organizations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          destination_organization_id: shareOrganizationId,
+          role_code: shareOrganizationRole,
+          expires_at: shareOrganizationExpiry ? new Date(shareOrganizationExpiry).toISOString() : null
+        })
+      })
+      setShareOrganizationExpiry('')
+      await loadInvestigationOrganizationShares(selectedInvestigationId)
+      setNotice('Condivisione con l’organizzazione concessa e registrata nella cronologia.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Condivisione tra organizzazioni non riuscita.')
+    }
+  }
+
+  async function revokeInvestigationOrganization(organizationId: string) {
+    if (!selectedInvestigationId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/organizations/${organizationId}`, { method: 'DELETE' })
+      await loadInvestigationOrganizationShares(selectedInvestigationId)
+      setNotice('Condivisione organizzativa revocata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Revoca condivisione organizzativa non riuscita.')
+    }
+  }
+
   async function grantTeamInvestigationAccess(event: FormEvent) {
     event.preventDefault()
     if (!selectedInvestigationId || !grantTeamId) return
@@ -1077,6 +1130,12 @@ export default function PostgresApp() {
       void loadInvestigationTeamGrants(selectedInvestigationId)
     }
   }, [view, selectedInvestigationId, token, loadInvestigationTeamGrants])
+
+  useEffect(() => {
+    if (view === 'Teams & Units' && selectedInvestigationId && token) {
+      void loadInvestigationOrganizationShares(selectedInvestigationId)
+    }
+  }, [view, selectedInvestigationId, token, loadInvestigationOrganizationShares])
 
   async function grantMembershipClearance(event: FormEvent) {
     event.preventDefault()
@@ -1850,6 +1909,20 @@ export default function PostgresApp() {
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>TEAM</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th>AZIONE</th></tr></thead><tbody>
                   {investigationTeamGrants.map(item=><tr key={item.team_id}><td><b>{item.team_name}</b></td><td>{item.role_code}</td><td>{item.status}</td><td>{item.expires_at?formatDate(item.expires_at):'Nessuna'}</td><td>{item.status==='active'&&<button className="pg-secondary" onClick={()=>void revokeTeamInvestigationAccess(item.team_id)}>Revoca</button>}</td></tr>)}
                 </tbody></table></div>}
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Condivisione tra organizzazioni</h2><p>Condivisione esplicita con un’altra organizzazione della stessa installazione. Il grant non trasferisce la proprietà dell’indagine.</p></div><ShieldCheck size={18}/></div>
+              <form className="pg-stack-form" onSubmit={grantInvestigationOrganization}>
+                <label>Organizzazione destinataria<select required value={shareOrganizationId} onChange={event=>setShareOrganizationId(event.target.value)}><option value="">Seleziona organizzazione</option>{organizations.filter(item=>item.id!==investigations.find(inv=>inv.id===selectedInvestigationId)?.organization_id).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label>Ruolo concesso<select value={shareOrganizationRole} onChange={event=>setShareOrganizationRole(event.target.value)}><option value="viewer">Viewer – sola lettura</option><option value="operator">Operator – attività autorizzate</option></select></label>
+                <label>Scadenza (facoltativa)<input type="datetime-local" value={shareOrganizationExpiry} onChange={event=>setShareOrganizationExpiry(event.target.value)}/></label>
+                <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !shareOrganizationId}><Plus size={15}/> Condividi con organizzazione</button>
+              </form>
+              {investigationOrganizationShares.length===0 ? <div className="pg-empty"><Users size={22}/><p>Nessuna condivisione organizzativa attiva o registrata.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>ORGANIZZAZIONE</th><th>RUOLO</th><th>STATO</th><th>SCADENZA</th><th>AZIONE</th></tr></thead><tbody>
+                  {investigationOrganizationShares.map(item=><tr key={item.organization_id}><td><b>{item.organization_name}</b></td><td>{item.role_code}</td><td>{item.status}</td><td>{item.expires_at?formatDate(item.expires_at):'Nessuna'}</td><td>{item.status==='active'&&<button className="pg-secondary" onClick={()=>void revokeInvestigationOrganization(item.organization_id)}>Revoca</button>}</td></tr>)}
+                </tbody></table></div>}
+              <p className="pg-disclaimer">Nella versione attuale la condivisione è limitata a organizzazioni della stessa installazione. Le membership e la clearance dell’organizzazione destinataria vengono verificate ad ogni accesso.</p>
             </section>
             <p className="pg-disclaimer">Le membership di team non sostituiscono le membership organizzative: la revoca dell'accesso all'organizzazione prevale sempre. I controlli di autorizzazione restano applicati dal backend.</p>
           </>}
