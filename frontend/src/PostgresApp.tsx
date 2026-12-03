@@ -2396,6 +2396,24 @@ export default function PostgresApp() {
               <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>TIPO</th><th>RISORSA</th><th>SCADENZA</th><th>STATO</th><th>MOTIVO</th></tr></thead><tbody>{deletionEntries.map(row=><tr key={row.id}><td>{row.target_type}</td><td><code>{row.target_id}</code></td><td>{formatDate(row.due_at)}</td><td>{row.status}</td><td>{row.reason}</td></tr>)}</tbody></table></div>
             </div>
           </>}
+          {view === 'Operations DLQ' && <>
+            <section className="pg-welcome"><div><div className="pg-eyebrow">OPERATIONS / DELIVERY RELIABILITY</div><h1>Dead Letter Queue<span>.</span></h1><p>Eventi email che hanno esaurito i tentativi. Azioni riservate a Owner con MFA verificata.</p></div><div className="pg-counter"><AlertTriangle size={18}/><b>{deadLetters.length}</b><small>eventi irrisolti</small></div></section>
+            <div className="pg-toolbar">
+              <label className="pg-select-label">Riferimento operativo / ticket
+                <input value={deadLetterResolutionReference} onChange={event=>setDeadLetterResolutionReference(event.target.value)} minLength={3} maxLength={160} placeholder="Es. INC-2026-0042"/>
+              </label>
+              <button className="pg-secondary" onClick={()=>void loadDeadLetters()} disabled={deadLettersBusy}><RefreshCw size={14}/> Aggiorna</button>
+            </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Eventi non risolti</h2><p>Il payload e i token non vengono mostrati. Il replay verifica hash, invito pendente e disponibilità della chiave storica.</p></div><AlertTriangle size={18}/></div>
+              {deadLettersBusy && deadLetters.length===0 ? <div className="pg-empty">Caricamento coda…</div> :
+                deadLetters.length===0 ? <div className="pg-empty"><CheckCircle2 size={24}/><b>Nessun evento in Dead Letter</b><p>Non risultano consegne email in attesa di intervento.</p></div> :
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>TIPO EVENTO</th><th>CODICE ERRORE</th><th>TENTATIVI</th><th>FALLITO IL</th><th>HASH PAYLOAD</th><th>AZIONI</th></tr></thead><tbody>
+                  {deadLetters.map(item=><tr key={item.id}><td><b>{item.event_type}</b><small>{item.id.slice(0,12)}</small></td><td><span className="pg-status pg-status-bad">{item.error_code}</span></td><td>{item.attempt_count}</td><td>{formatDate(item.failed_at)}</td><td><code>{item.payload_hash ? item.payload_hash.slice(0,18) : '—'}…</code></td><td><div className="pg-collab-actions"><button className="pg-primary compact" onClick={()=>void replayDeadLetter(item.id)} disabled={deadLettersBusy || deadLetterResolutionReference.trim().length<3}><RotateCcw size={14}/> Riaccoda</button><button className="pg-secondary compact" onClick={()=>void resolveDeadLetter(item.id)} disabled={deadLettersBusy || deadLetterResolutionReference.trim().length<3}>Chiudi</button></div></td></tr>)}
+                </tbody></table></div>}
+            </section>
+            <section className="pg-panel pg-worker-instructions"><div className="pg-panel-head"><div><h2>Comportamento del replay</h2><p>Non crea un nuovo invito e non cambia destinatario o ruolo.</p></div><ShieldCheck size={18}/></div><ul className="pg-classification-rules"><li>Il token deve essere ancora decifrabile con una chiave storica presente nel keyring.</li><li>La copia DLQ e l'evento Outbox devono avere payload e hash identici.</li><li>L'invito deve essere ancora pendente e non scaduto; altrimenti va creato un nuovo invito.</li><li>Ogni replay/chiusura viene registrato nel Security Audit con il riferimento operativo indicato.</li></ul></section>
+          </>}
           {view === 'Audit Integrity' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">FORENSIC CONTROLS / CHAIN VERIFICATION</div><h1>Audit Integrity<span>.</span></h1><p>Ricalcolo SHA-256 e verifica dei collegamenti delle catene append-only registrate.</p></div><div className="pg-counter"><ShieldCheck size={18}/><b>{auditReport ? (auditReport.is_valid ? 'OK' : 'CHECK') : '—'}</b><small>stato ultima verifica</small></div></section>
             <div className="pg-toolbar">
