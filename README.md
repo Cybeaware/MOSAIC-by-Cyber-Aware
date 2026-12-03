@@ -42,7 +42,12 @@ From the repository root: `docker compose up --build`.
 - `desktop/` — Windows desktop shell planning
 - `docs/` — architecture and security notes
 
-## Security status
+## Project documentation
+
+- [Detailed specification index](docs/specification/README.md) — technical decomposition of all sections 1–26.
+- [Detailed sections 1–10](docs/specification/sections-01-10-detailed.md).
+- [Detailed sections 11–18](docs/specification/sections-11-18-detailed.md).
+- [Detailed sections 19–26](docs/specification/sections-19-26-detailed.md).\n\n- [Requirements inventory](docs/requirements/requirements-inventory.md) — all 26 specification sections and implementation status.\n- [Target architecture](docs/architecture/architecture.md) — logical architecture and deployment profiles.\n- [Conceptual data model](docs/architecture/data-model.md) — domains, relationships and invariants.\n- [Threat model](docs/security/threat-model.md) — assets, trust boundaries and initial threats.\n- [Architecture decision register](docs/adr/README.md) — approved decisions, proposals and open items.\n- [Milestone roadmap](docs/roadmap/milestones.md) — integrated F0–F7 delivery plan.\n\n## Security status
 This is an early MVP, not a production-ready case-management system. Do not upload sensitive, classified, personal, or legally restricted data. Authentication, authorization, tenant isolation, hardened evidence storage, key management, backup/restore, and a tamper-evident audit trail must be implemented and independently reviewed before production use.
 
 ## Roadmap
