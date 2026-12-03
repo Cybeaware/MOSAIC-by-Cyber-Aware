@@ -5,7 +5,6 @@ services:
     environment:
       POSTGRES_DB: mosaic
       POSTGRES_USER: mosaic_dev
-      # Solo per ambiente locale: definire nel file .env non versionato.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD nel file .env locale}
     ports:
       - "127.0.0.1:5432:5432"
@@ -15,22 +14,90 @@ services:
       test: ["CMD-SHELL", "pg_isready -U mosaic_dev -d mosaic"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
     restart: unless-stopped
+
+  migrate:
+    build: ./backend
+    container_name: mosaic-migrate
+    command:
+      - /bin/sh
+      - -c
+      - |
+        alembic upgrade head
+        psql "$$MOSAIC_ADMIN_PSQL_URL" \
+          -v mosaic_database=mosaic \
+          -v mosaic_runtime_password="$$MOSAIC_RUNTIME_PASSWORD" \
+          -f sql/provision-runtime-role.sql
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_ADMIN_PSQL_URL: postgresql://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_RUNTIME_PASSWORD: ${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD nel file .env locale}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   api:
     build: ./backend
+    container_name: mosaic-api
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_SQL_ECHO: "false"
+      MOSAIC_AUTH_RATE_LIMIT_PEPPER: ${MOSAIC_AUTH_RATE_LIMIT_PEPPER:?Impostare MOSAIC_AUTH_RATE_LIMIT_PEPPER nel file .env locale}
+      MOSAIC_MFA_ENCRYPTION_KEY: ${MOSAIC_MFA_ENCRYPTION_KEY:?Impostare MOSAIC_MFA_ENCRYPTION_KEY nel file .env locale}
+      MOSAIC_AUDIT_SIGNING_KEY: ${MOSAIC_AUDIT_SIGNING_KEY:?Impostare MOSAIC_AUDIT_SIGNING_KEY nel file .env locale}
+      MOSAIC_AUDIT_VERIFY_KEY: ${MOSAIC_AUDIT_VERIFY_KEY:?Impostare MOSAIC_AUDIT_VERIFY_KEY nel file .env locale}
+      MOSAIC_AUDIT_KEY_ID: ${MOSAIC_AUDIT_KEY_ID:-default}
+      MOSAIC_EVIDENCE_STORAGE_DIR: /app/app/storage/evidence-v1
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - mosaic-data:/app/data
-  web:
-    build: ./frontend
-    ports:
-      - "5173:80"
+      - mosaic_evidence_data:/app/app/storage/evidence-v1
     depends_on:
-      - api
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  bootstrap:
+    build: ./backend
+    container_name: mosaic-bootstrap
+    profiles: ["setup"]
+    command: ["python", "-m", "app.bootstrap"]
+    stdin_open: true
+    tty: true
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_MFA_ENCRYPTION_KEY: ${MOSAIC_MFA_ENCRYPTION_KEY:?Impostare MOSAIC_MFA_ENCRYPTION_KEY nel file .env locale}
+      MOSAIC_BOOTSTRAP_OWNER_CLEARANCE: ${MOSAIC_BOOTSTRAP_OWNER_CLEARANCE:-internal}
+      MOSAIC_DEPLOYMENT_PROFILE: self_hosted
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_MOSAIC_API_MODE: postgresql
+        VITE_MOSAIC_API_URL: http://localhost:8000
+        VITE_MOSAIC_INSTALLATION_ID: 00000000-0000-0000-0000-000000000000
+    container_name: mosaic-web
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
-  mosaic-data:
   mosaic_postgres_data:
+  mosaic_evidence_data:
