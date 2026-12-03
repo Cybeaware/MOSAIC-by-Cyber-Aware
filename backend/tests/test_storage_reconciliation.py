@@ -1,7 +1,11 @@
 from datetime import datetime, timezone
 import hashlib
 
-from app.security.storage_reconciliation import compare_object_inventory, verify_content_digest
+from app.security.storage_reconciliation import (
+    _verify_expected_contents,
+    compare_object_inventory,
+    verify_content_digest,
+)
 from app.storage.evidence import (
     EvidenceObjectVersion,
     FilesystemEvidenceStorage,
@@ -143,3 +147,69 @@ def test_streaming_digest_verification_detects_tampering():
 def test_streaming_digest_verification_fails_closed_for_unsupported_or_invalid_hash():
     assert verify_content_digest([b"data"], "00", "md5")["status"] == "unsupported_algorithm"
     assert verify_content_digest([b"data"], "00", "sha256")["status"] == "invalid_expected_digest"
+
+
+
+class ChunkStorage:
+    def __init__(self, objects):
+        self.objects = objects
+
+    def iter_chunks(self, key, version_id=None):
+        yield from self.objects[(key, version_id)]
+
+
+def test_reconciliation_verifies_digest_and_size_for_referenced_objects():
+    payload = b"immutable original evidence"
+    key = "installation-a/case-1/original.bin"
+    expected = [{
+        "evidence_file_id": "file-1",
+        "key": key,
+        "version_id": "v1",
+        "content_hash": hashlib.sha256(payload).hexdigest(),
+        "hash_algorithm": "sha256",
+        "size_bytes": len(payload),
+    }]
+    observed = [EvidenceObjectVersion(
+        key=key, version_id="v1", size_bytes=len(payload), last_modified=None,
+    )]
+
+    result = _verify_expected_contents(ChunkStorage({(key, "v1"): [payload]}), expected, observed)
+
+    assert result[0]["status"] == "match"
+    assert result[0]["actual_size_bytes"] == len(payload)
+
+
+def test_reconciliation_flags_tampered_content_and_size_mismatch():
+    key = "installation-a/case-1/original.bin"
+    expected = [{
+        "evidence_file_id": "file-2",
+        "key": key,
+        "version_id": "v2",
+        "content_hash": hashlib.sha256(b"original").hexdigest(),
+        "hash_algorithm": "sha256",
+        "size_bytes": 8,
+    }]
+    observed = [EvidenceObjectVersion(
+        key=key, version_id="v2", size_bytes=9, last_modified=None,
+    )]
+
+    result = _verify_expected_contents(ChunkStorage({(key, "v2"): [b"tampered"]}), expected, observed)
+
+    assert result[0]["status"] == "size_mismatch"
+    assert result[0]["actual_hash"] != expected[0]["content_hash"]
+
+
+def test_reconciliation_does_not_read_objects_missing_from_inventory():
+    key = "installation-a/case-1/missing.bin"
+    expected = [{
+        "evidence_file_id": "file-3",
+        "key": key,
+        "version_id": "v3",
+        "content_hash": hashlib.sha256(b"missing").hexdigest(),
+        "hash_algorithm": "sha256",
+        "size_bytes": 7,
+    }]
+
+    result = _verify_expected_contents(ChunkStorage({}), expected, [])
+
+    assert result == []
