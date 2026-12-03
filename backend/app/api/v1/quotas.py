@@ -19,8 +19,6 @@ DEFAULT_QUOTAS = {
     "max_queued_jobs": 100,
     "max_concurrent_jobs": 10,
     "max_jobs_per_day": 1000,
-    "max_worker_cpu": 64,
-    "max_worker_memory_mb": 262144,
 }
 
 
@@ -28,8 +26,6 @@ class QuotaUpdate(BaseModel):
     max_queued_jobs: int = Field(ge=1, le=100000)
     max_concurrent_jobs: int = Field(ge=1, le=10000)
     max_jobs_per_day: int = Field(ge=1, le=10000000)
-    max_worker_cpu: int = Field(ge=1, le=100000)
-    max_worker_memory_mb: int = Field(ge=256, le=1099511627776)
     reason: str = Field(min_length=8, max_length=2000)
 
 
