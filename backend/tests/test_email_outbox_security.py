@@ -132,3 +132,5 @@ def test_organization_invitation_email_uses_fragment_and_role_label(monkeypatch)
     assert "token=organization-invitation-secret" in body
     assert "Operatore" in body
     assert "2030-01-01 00:00 UTC" in body
+    assert "\\n" not in body
+    assert "\n" in body
