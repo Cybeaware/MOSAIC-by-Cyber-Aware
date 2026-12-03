@@ -36,6 +36,10 @@ class Investigation(UUIDPrimaryKey, TimestampMixin, Base):
             name="fk_investigations_owner_membership",
         ),
         UniqueConstraint("id", "installation_id", name="uq_investigations_id_installation"),
+        UniqueConstraint(
+            "id", "organization_id", "installation_id",
+            name="uq_investigations_id_org_installation",
+        ),
         CheckConstraint("status IN ('open', 'in_progress', 'closed', 'archived')", name="valid_status"),
         CheckConstraint("autonomy_mode IN ('manual', 'assisted', 'automatic')", name="valid_autonomy_mode"),
         CheckConstraint(
@@ -63,8 +67,12 @@ class InvestigationParticipant(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "investigation_participants"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["investigation_id", "installation_id"],
-            ["investigations.investigations.id", "investigations.investigations.installation_id"],
+            ["investigation_id", "organization_id", "installation_id"],
+            [
+                "investigations.investigations.id",
+                "investigations.investigations.organization_id",
+                "investigations.investigations.installation_id",
+            ],
             ondelete="CASCADE",
             name="fk_investigation_participants_investigation_installation",
         ),
