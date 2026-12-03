@@ -27,6 +27,10 @@ type OrganizationInvitationItem = {
   id: string; invited_user_id: string; role_code: string; status: string
   created_at: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null
 }
+type OrganizationQuota = {
+  organization_id: string; source: string
+  max_queued_jobs: number; max_concurrent_jobs: number; max_jobs_per_day: number
+}
 type Investigation = {
   id: string; organization_id: string; title: string; description: string
   status: string; autonomy_mode: string; classification_level: string
@@ -148,6 +152,8 @@ export default function PostgresApp() {
   const [teamMemberUserId, setTeamMemberUserId] = useState('')
   const [teamMemberRole, setTeamMemberRole] = useState('member')
   const [organizationInvitations, setOrganizationInvitations] = useState<OrganizationInvitationItem[]>([])
+  const [organizationQuota, setOrganizationQuota] = useState<OrganizationQuota | null>(null)
+  const [quotaReason, setQuotaReason] = useState('')
   const [organizationInviteEmail, setOrganizationInviteEmail] = useState('')
   const [organizationInviteRole, setOrganizationInviteRole] = useState('viewer')
   const [organizationInviteExpiry, setOrganizationInviteExpiry] = useState(() => new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16))
@@ -656,6 +662,42 @@ export default function PostgresApp() {
     }
   }, [api, token, user])
 
+  const loadOrganizationQuota = useCallback(async (id: string) => {
+    if (!id || !token) {
+      setOrganizationQuota(null)
+      return
+    }
+    try {
+      const result = await api<OrganizationQuota>(`/api/v1/organizations/${id}/quotas`)
+      setOrganizationQuota(result)
+    } catch (e) {
+      setOrganizationQuota(null)
+      setError(e instanceof Error ? e.message : 'Quote organizzative non disponibili.')
+    }
+  }, [api, token])
+
+  async function saveOrganizationQuota(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedOrganizationId || !organizationQuota) return
+    try {
+      const updated = await api<OrganizationQuota>(`/api/v1/organizations/${selectedOrganizationId}/quotas`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          max_queued_jobs: organizationQuota.max_queued_jobs,
+          max_concurrent_jobs: organizationQuota.max_concurrent_jobs,
+          max_jobs_per_day: organizationQuota.max_jobs_per_day,
+          reason: quotaReason
+        })
+      })
+      setOrganizationQuota(updated)
+      setQuotaReason('')
+      setNotice('Quote operative aggiornate e registrate nel security audit.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aggiornamento quote non riuscito.')
+    }
+  }
+
   const loadOrganizationInvitations = useCallback(async (id: string) => {
     if (!id || !token) {
       setOrganizationInvitations([])
@@ -930,6 +972,12 @@ export default function PostgresApp() {
       void loadOrganizationInvitations(selectedOrganizationId)
     }
   }, [view, selectedOrganizationId, token, loadOrganizationInvitations])
+
+  useEffect(() => {
+    if (view === 'Organization Security' && selectedOrganizationId && token) {
+      void loadOrganizationQuota(selectedOrganizationId)
+    }
+  }, [view, selectedOrganizationId, token, loadOrganizationQuota])
 
   useEffect(() => {
     if (view === 'Teams & Units' && selectedOrganizationId && token) {
@@ -1603,6 +1651,17 @@ export default function PostgresApp() {
                 </label>
                 <button className="pg-primary compact" type="submit" disabled={!selectedOrganizationId || !targetMemberUserId || clearanceReason.trim().length < 8}><ShieldCheck size={15}/> Aggiorna clearance</button>
               </form>
+            </section>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Quote operative</h2><p>Limiti server-side per la coda e l'esecuzione dei job. Valori iniziali provvisori, non piani commerciali.</p></div><Activity size={18}/></div>
+              {organizationQuota && <form className="pg-stack-form" onSubmit={saveOrganizationQuota}>
+                <div className="pg-classification-level"><span>Origine configurazione</span><b>{organizationQuota.source==='defaults'?'Valori iniziali':'Override organizzazione'}</b></div>
+                <label>Massimo job in coda<input type="number" min={1} max={100000} required value={organizationQuota.max_queued_jobs} onChange={event=>setOrganizationQuota({...organizationQuota,max_queued_jobs:Number(event.target.value)})}/></label>
+                <label>Massimo job simultanei<input type="number" min={1} max={10000} required value={organizationQuota.max_concurrent_jobs} onChange={event=>setOrganizationQuota({...organizationQuota,max_concurrent_jobs:Number(event.target.value)})}/></label>
+                <label>Massimo job creati al giorno (UTC)<input type="number" min={1} max={10000000} required value={organizationQuota.max_jobs_per_day} onChange={event=>setOrganizationQuota({...organizationQuota,max_jobs_per_day:Number(event.target.value)})}/></label>
+                <label>Motivazione audit<textarea minLength={8} maxLength={2000} required value={quotaReason} onChange={event=>setQuotaReason(event.target.value)} placeholder="Motiva la modifica dei limiti…"/></label>
+                <button className="pg-primary compact" type="submit" disabled={quotaReason.trim().length<8}>Salva quote</button>
+              </form>}
             </section>
             <section className="pg-panel">
               <div className="pg-panel-head"><div><h2>Ruolo, sospensione e scadenza membership</h2><p>Owner/Admin con MFA. Il ruolo Owner non è modificabile da questo endpoint.</p></div><Users size={18}/></div>
