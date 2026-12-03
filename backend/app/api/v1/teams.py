@@ -61,6 +61,13 @@ class TeamMemberUpdate(BaseModel):
     expires_at: datetime | None = None
     reason: str = Field(min_length=8, max_length=2000)
 
+    @field_validator("expires_at")
+    @classmethod
+    def validate_expiry(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("La scadenza deve includere il fuso orario.")
+        return value
+
 
 def _team(db: Session, actor: CurrentActor, organization_id: UUID, team_id: UUID, lock=False) -> Team:
     query = select(Team).where(
