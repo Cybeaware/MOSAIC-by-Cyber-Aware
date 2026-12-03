@@ -40,3 +40,13 @@ def test_accept_payload_requires_a_nontrivial_token():
     with pytest.raises(ValidationError):
         OrganizationInvitationAccept(token="short")
     assert len(OrganizationInvitationAccept(token="x" * 40).token) == 40
+
+
+def test_organization_invitation_response_schema_never_exposes_bearer_token():
+    schema = app.openapi()["components"]["schemas"]["OrganizationInvitationQueuedResponse"]
+    properties = schema["properties"]
+    assert set(properties) == {
+        "invitation_id", "organization_id", "invited_user_id",
+        "role_code", "expires_at", "delivery_status",
+    }
+    assert "token" not in properties
