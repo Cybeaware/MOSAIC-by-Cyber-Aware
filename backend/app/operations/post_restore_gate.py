@@ -30,7 +30,9 @@ def _load_snapshot(path: str) -> dict:
     if not isinstance(data, dict) or data.get("format") != SNAPSHOT_FORMAT:
         raise ValueError("Formato export registro esterno non supportato.")
     UUID(data["installation_id"])
-    datetime.fromisoformat(data["exported_at"].replace("Z", "+00:00"))
+    exported_at = datetime.fromisoformat(data["exported_at"].replace("Z", "+00:00"))
+    if exported_at.tzinfo is None:
+        raise ValueError("exported_at deve includere il fuso orario.")
     if not isinstance(data.get("entries"), list) or not isinstance(data.get("active_legal_holds"), list):
         raise ValueError("Snapshot incompleto: entries e active_legal_holds devono essere array.")
     for item in data["entries"]:
@@ -75,11 +77,29 @@ def build_restore_gate_report(
                 "external_status": item["status"],
             })
             continue
+        identity_fields = ("target_type", "target_id", "scope_id")
+        changed_identity = any(
+            str(restored.get(field)) != (str(item.get(field)) if item.get(field) is not None else None)
+            for field in identity_fields
+        )
+        if changed_identity:
+            blockers.append({
+                "type": "deletion_entry_identity_divergence",
+                "registry_entry_id": entry_id,
+            })
         if restored["status"] != item["status"]:
             blockers.append({
                 "type": "deletion_entry_status_divergence",
                 "registry_entry_id": entry_id,
                 "external_status": item["status"],
+                "restored_status": restored["status"],
+            })
+
+    for entry_id, restored in db_entries.items():
+        if entry_id not in external_entry_ids:
+            blockers.append({
+                "type": "restored_deletion_entry_not_in_external_snapshot",
+                "registry_entry_id": entry_id,
                 "restored_status": restored["status"],
             })
 
