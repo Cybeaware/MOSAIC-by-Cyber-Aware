@@ -1836,7 +1836,7 @@ export default function PostgresApp() {
                 <label className="pg-select-label">Indagine
                   <select value={selectedInvestigationId} onChange={event=>setSelectedInvestigationId(event.target.value)}>
                     <option value="">Seleziona un’indagine</option>
-                    {investigations.filter(item=>item.role==='owner'||item.role==='admin').map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
+                    {investigations.filter(item=>item.organization_id===selectedOrganizationId && (item.role==='owner'||item.role==='admin')).map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
                   </select>
                 </label>
               </div>
