@@ -193,6 +193,9 @@ def _mark_stale_workers_offline(
     installation_id: UUID,
     now: datetime,
     observer: CurrentWorker,
+    *,
+    audit_actor_type: str = "worker",
+    audit_source: str = "worker-monitor",
 ) -> int:
     """Rileva worker senza heartbeat recente e ne registra il cambio di stato."""
     cutoff = now - LEASE_TIMEOUT
@@ -229,7 +232,7 @@ def _mark_stale_workers_offline(
         body = {
             "event_id": str(event_id),
             "installation_id": str(installation_id),
-            "actor_type": "worker",
+            "actor_type": audit_actor_type,
             "actor_reference": str(observer.id),
             "action": "worker.heartbeat.expired",
             "resource_type": "worker",
@@ -246,14 +249,14 @@ def _mark_stale_workers_offline(
         db.add(SecurityAuditEvent(
             id=event_id,
             installation_id=installation_id,
-            actor_type="worker",
+            actor_type=audit_actor_type,
             actor_reference=str(observer.id),
             action="worker.heartbeat.expired",
             resource_type="worker",
             resource_id=stale.id,
             result="success",
             reason=None,
-            source="worker-monitor",
+            source=audit_source,
             correlation_id=None,
             policy_version="worker-monitor-1",
             occurred_at=now,
