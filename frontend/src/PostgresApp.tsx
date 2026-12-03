@@ -553,7 +553,7 @@ export default function PostgresApp() {
     try {
       const snapshot = await api<ClassificationSnapshot>(`/api/v1/investigations/${id}/classification`)
       setClassification(snapshot)
-      setClassificationEvidenceId(current => current || snapshot.evidence[0]?.id || '')
+      setClassificationEvidenceId(current => snapshot.evidence.some(item => item.id === current) ? current : (snapshot.evidence[0]?.id || ''))
       try {
         const requests = await api<ClassificationRequestItem[]>(`/api/v1/investigations/${id}/classification/declassification-requests`)
         setDeclassificationRequests(requests)
@@ -634,6 +634,78 @@ export default function PostgresApp() {
       setNotice('Stato del partecipante aggiornato.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Aggiornamento partecipante non riuscito.')
+    }
+  }
+
+  async function raiseClassification(resourceType: 'investigation' | 'evidence', resourceId: string) {
+    if (!selectedInvestigationId || !resourceId) return
+    try {
+      await api(`/api/v1/investigations/${selectedInvestigationId}/classification/raise`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resource_type: resourceType,
+          resource_id: resourceId,
+          new_level: classificationTarget,
+          reason: 'Innalzamento richiesto dall’analista tramite console di classificazione.'
+        })
+      })
+      await loadClassification(selectedInvestigationId)
+      await loadWorkspace()
+      setNotice('Classificazione innalzata. La protezione ereditata è stata aggiornata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Innalzamento classificazione non riuscito.')
+    }
+  }
+
+  async function createDeclassificationRequest(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !declassificationResourceId) return
+    try {
+      const result = await api<{ request_id: string; status: string }>(
+        `/api/v1/investigations/${selectedInvestigationId}/classification/declassification-requests`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            resource_type: declassificationResourceType,
+            resource_id: declassificationResourceId,
+            requested_level: declassificationTarget,
+            reason: declassificationReason
+          })
+        }
+      )
+      setDeclassificationReason('')
+      await loadClassification(selectedInvestigationId)
+      setNotice(`Richiesta ${result.request_id.slice(0, 8)} registrata. La classificazione non è stata ridotta.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Richiesta di declassificazione non riuscita.')
+    }
+  }
+
+  async function decideDeclassification(requestId: string, decision: 'approve' | 'reject') {
+    if (!selectedInvestigationId) return
+    try {
+      await api(
+        `/api/v1/investigations/${selectedInvestigationId}/classification/declassification-requests/${requestId}/${decision}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            approval_reference: approvalReference,
+            decision_reason: decisionReason
+          })
+        }
+      )
+      setApprovalReference('')
+      setDecisionReason('')
+      await loadClassification(selectedInvestigationId)
+      await loadWorkspace()
+      setNotice(decision === 'approve'
+        ? 'Declassificazione approvata da un soggetto distinto e applicata secondo la policy.'
+        : 'Richiesta di declassificazione respinta.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Decisione sulla declassificazione non riuscita.')
     }
   }
 
