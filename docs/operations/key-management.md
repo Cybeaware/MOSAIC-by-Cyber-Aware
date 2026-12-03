@@ -82,3 +82,32 @@ La verifica usa il \`signing_key_id\` registrato nel checkpoint. Un ID mancante 
 - Protezione da esposizione dei segreti tramite process environment, crash dump, diagnostica e strumenti di osservabilità.
 
 Finché questi gap non sono chiusi e verificati, i keyring applicativi costituiscono una base tecnica per la rotazione manuale controllata, non una soluzione completa di key management enterprise.
+
+
+## Inventario MFA prima della rotazione
+
+Prima di rimuovere o disattivare una chiave MFA storica, eseguire l'inventario
+read-only per ogni installazione autorizzata:
+
+```bash
+cd backend
+python -m app.operations.mfa_key_inventory --installation-id <INSTALLATION_UUID>
+```
+
+Il comando richiede un installation ID esplicito, usa il contesto tenant/RLS
+e restituisce soltanto conteggi aggregati per key ID, record legacy e record
+malformati. Non decifra né modifica i segreti e non attraversa altre
+installazioni.
+
+Criteri operativi:
+- ogni key ID con conteggio maggiore di zero deve restare disponibile;
+- i record legacy richiedono ancora `MOSAIC_MFA_ENCRYPTION_KEY`;
+- record malformati bloccano la preparazione alla rotazione e richiedono
+  indagine controllata;
+- un inventario senza record per una chiave non autorizza da solo la sua
+  distruzione: verificare backup, repliche, restore point e copie offline;
+- non è ancora implementata la ricifratura automatica o una procedura di
+  eliminazione sicura delle chiavi.
+
+L'inventario è una fotografia al momento della lettura: sospendere le
+operazioni di rotazione concorrenti e ripeterlo prima della dismissione.
