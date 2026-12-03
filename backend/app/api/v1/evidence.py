@@ -272,6 +272,15 @@ def list_evidence(
             Evidence.installation_id == actor.installation_id,
         ).order_by(Evidence.created_at.desc())
     ).all()
+    evidence_ids = [item.id for item in rows]
+    files = db.scalars(
+        select(EvidenceFile).where(
+            EvidenceFile.evidence_id.in_(evidence_ids) if evidence_ids else False,
+            EvidenceFile.installation_id == actor.installation_id,
+            EvidenceFile.file_role == "original",
+        )
+    ).all()
+    original_by_evidence = {item.evidence_id: item for item in files}
     return [
         {
             "id": str(item.id),
@@ -281,6 +290,9 @@ def list_evidence(
             "classification_level": item.classification_level,
             "version": item.version,
             "created_at": item.created_at,
+            "filename": original_by_evidence[item.id].original_filename if item.id in original_by_evidence else None,
+            "size_bytes": original_by_evidence[item.id].size_bytes if item.id in original_by_evidence else None,
+            "sha256": original_by_evidence[item.id].content_hash if item.id in original_by_evidence else None,
         }
         for item in rows
     ]
