@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from hashlib import sha256
 
+from app.modules.url_inspect import inspect_url
+
 
 def run_builtin(module_key: str, parameters: dict) -> dict:
     if module_key == "fixture.text_metrics":
@@ -15,4 +17,6 @@ def run_builtin(module_key: str, parameters: dict) -> dict:
             "line_count": len(text.splitlines()) if text else 0,
             "sha256": sha256(text.encode("utf-8")).hexdigest(),
         }
+    if module_key == "fixture.url_inspect":
+        return inspect_url(parameters)
     raise ValueError("MODULE_NOT_ALLOWLISTED")

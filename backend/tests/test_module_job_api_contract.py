@@ -1,8 +1,13 @@
+from hashlib import sha256
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
+import pytest
 
 from app.postgres_main import app
 from app.modules.builtin import run_builtin
 from app.modules.manifest import ModuleManifest
+from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST, inspect_url
 
 
 def test_module_worker_job_routes_are_registered():
@@ -27,8 +32,43 @@ def test_fixture_text_metrics_runs_without_external_sources():
     assert len(result["sha256"]) == 64
 
 
+def test_fixture_url_inspect_extracts_metadata_without_query_values():
+    raw = "https://Example.COM:8443/a/b?token=secret&view=full#section"
+    result = run_builtin("fixture.url_inspect", {"url": raw})
+    assert result == {
+        "scheme": "https",
+        "hostname": "example.com",
+        "port": 8443,
+        "is_ip_literal": False,
+        "path_segments": ["a", "b"],
+        "query_parameter_names": ["token", "view"],
+        "query_parameter_count": 2,
+        "has_fragment": True,
+        "sha256": sha256(raw.encode("utf-8")).hexdigest(),
+    }
+    assert "secret" not in str(result)
+
+
+def test_fixture_url_inspect_does_not_perform_dns_or_network_calls():
+    with patch("socket.getaddrinfo", side_effect=AssertionError("DNS non consentito")), \
+         patch("socket.create_connection", side_effect=AssertionError("Rete non consentita")):
+        result = inspect_url({"url": "https://example.org/path"})
+    assert result["hostname"] == "example.org"
+
+
+@pytest.mark.parametrize("raw", [
+    "ftp://example.org/file",
+    "https://user:password@example.org/",
+    "https://example.org:99999/",
+    "https://example.org/\\\\evil",
+    "https://example.org/\\nheader",
+])
+def test_fixture_url_inspect_rejects_unsafe_or_invalid_input(raw):
+    with pytest.raises(ValueError):
+        inspect_url({"url": raw})
+
+
 def test_fixture_runner_rejects_unknown_modules_and_invalid_input():
-    import pytest
     with pytest.raises(ValueError, match="MODULE_NOT_ALLOWLISTED"):
         run_builtin("arbitrary.python", {})
     with pytest.raises(ValueError, match="INVALID_INPUT"):
@@ -43,16 +83,13 @@ def test_manifest_for_local_fixture_is_valid():
     assert manifest.sources[0].source_type == "local_fixture"
 
 
+def test_url_inspect_manifest_is_valid_and_network_disabled():
+    manifest = ModuleManifest.model_validate(URL_INSPECT_MANIFEST)
+    assert manifest.module_key == "fixture.url_inspect"
+    assert manifest.network_policy == "none"
+    assert manifest.sources[0].source_type == "local_fixture"
+
+
 def test_api_health_remains_available():
     response = TestClient(app).get("/api/health")
     assert response.status_code == 200
-
-
-
-def test_module_manifest_accepts_explicit_local_fixture_only_source():
-    from app.seed_demo_module import MANIFEST
-    source = MANIFEST["sources"][0]
-    assert source["source_type"] == "local_fixture"
-    manifest = ModuleManifest.model_validate(MANIFEST)
-    assert manifest.network_policy == "none"
-    assert manifest.network_allowlist == []

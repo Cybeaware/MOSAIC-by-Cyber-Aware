@@ -1,4 +1,4 @@
-"""Inserisce il modulo fixture.text_metrics per test locali non invasivi."""
+"""Inserisce moduli fixture locali per test non invasivi."""
 from __future__ import annotations
 
 from hashlib import sha256
@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.db.session import SessionLocal
 from app.models import ModuleDefinition, ModuleVersion
+from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST
 
 
 MANIFEST = {
@@ -58,50 +59,61 @@ MANIFEST = {
     "includes_exfiltration": False,
 }
 
+MANIFESTS = (MANIFEST, URL_INSPECT_MANIFEST)
+
+
+def _seed_manifest(db, manifest: dict) -> None:
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    digest = sha256(canonical.encode("utf-8")).hexdigest()
+    definition = db.scalar(
+        select(ModuleDefinition).where(ModuleDefinition.module_key == manifest["module_key"])
+    )
+    if definition is None:
+        definition = ModuleDefinition(
+            id=uuid4(),
+            module_key=manifest["module_key"],
+            display_name=manifest["module_key"].replace(".", " ").replace("_", " ").title(),
+            category=manifest["category"],
+            description=manifest["description"],
+            status="active",
+        )
+        db.add(definition)
+        db.flush()
+    else:
+        definition.status = "active"
+        definition.category = manifest["category"]
+        definition.description = manifest["description"]
+
+    version = db.scalar(
+        select(ModuleVersion).where(
+            ModuleVersion.module_id == definition.id,
+            ModuleVersion.version == manifest["version"],
+        )
+    )
+    if version is None:
+        db.add(ModuleVersion(
+            id=uuid4(),
+            module_id=definition.id,
+            version=manifest["version"],
+            manifest=manifest,
+            manifest_hash=digest,
+            signature=None,
+            license_expression=manifest["license_expression"],
+            terms_reference=manifest["terms_reference"],
+            timeout_seconds=manifest["timeout_seconds"],
+            status="active",
+        ))
+    else:
+        version.manifest = manifest
+        version.manifest_hash = digest
+        version.status = "active"
+
 
 def main() -> None:
-    canonical = json.dumps(MANIFEST, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    digest = sha256(canonical.encode("utf-8")).hexdigest()
     with SessionLocal.begin() as db:
-        definition = db.scalar(
-            select(ModuleDefinition).where(ModuleDefinition.module_key == MANIFEST["module_key"])
-        )
-        if definition is None:
-            definition = ModuleDefinition(
-                id=uuid4(),
-                module_key=MANIFEST["module_key"],
-                display_name="Text Metrics (Synthetic)",
-                category=MANIFEST["category"],
-                description=MANIFEST["description"],
-                status="active",
-            )
-            db.add(definition)
-            db.flush()
-        version = db.scalar(
-            select(ModuleVersion).where(
-                ModuleVersion.module_id == definition.id,
-                ModuleVersion.version == MANIFEST["version"],
-            )
-        )
-        if version is None:
-            db.add(ModuleVersion(
-                id=uuid4(),
-                module_id=definition.id,
-                version=MANIFEST["version"],
-                manifest=MANIFEST,
-                manifest_hash=digest,
-                signature=None,
-                license_expression=MANIFEST["license_expression"],
-                terms_reference=MANIFEST["terms_reference"],
-                timeout_seconds=MANIFEST["timeout_seconds"],
-                status="active",
-            ))
-        else:
-            version.manifest = MANIFEST
-            version.manifest_hash = digest
-            version.status = "active"
-        db.flush()
-    print("Modulo fixture.text_metrics@1.0.0 disponibile (solo elaborazione locale, nessuna rete).")
+        for manifest in MANIFESTS:
+            _seed_manifest(db, manifest)
+    print("Moduli fixture.text_metrics e fixture.url_inspect disponibili (nessuna rete).")
 
 
 if __name__ == "__main__":
