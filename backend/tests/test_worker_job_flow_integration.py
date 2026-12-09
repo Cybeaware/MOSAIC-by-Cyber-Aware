@@ -322,6 +322,10 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             db,
         )
         assert completed["status"] == "succeeded"
+        # Una risposta tardiva che riutilizza il lease concluso non può riaprire il job.
+        with pytest.raises(HTTPException) as stale_lease:
+            start_job(UUID(first["id"]), attempt_id, current_worker, db)
+        assert stale_lease.value.status_code == 409
         assert completed["output_hash"] == sha256(
             json.dumps(output, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         ).hexdigest()

@@ -90,3 +90,19 @@ def test_url_inspect_manifest_is_valid_and_network_disabled():
 def test_api_health_remains_available():
     response = TestClient(app).get("/api/health")
     assert response.status_code == 200
+
+
+def test_worker_lifecycle_requires_attempt_fencing_header():
+    from app.main import app
+
+    schema = app.openapi()
+    for action in ("start", "complete", "fail"):
+        operation = schema["paths"][f"/internal/v1/worker/jobs/{{job_id}}/{action}"]["post"]
+        parameters = operation.get("parameters", [])
+        attempt_header = next(
+            (item for item in parameters if item.get("name") == "X-MOSAIC-Attempt-ID"),
+            None,
+        )
+        assert attempt_header is not None
+        assert attempt_header["in"] == "header"
+        assert attempt_header["required"] is True
