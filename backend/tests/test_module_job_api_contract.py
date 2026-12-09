@@ -22,10 +22,7 @@ def test_module_worker_job_routes_are_registered():
 
 
 def test_fixture_text_metrics_runs_without_external_sources():
-    result = run_builtin(
-        "fixture.text_metrics",
-        {"text": "MOSAIC\nCyber Aware"},
-    )
+    result = run_builtin("fixture.text_metrics", {"text": "MOSAIC\nCyber Aware"})
     assert result["character_count"] == 18
     assert result["word_count"] == 3
     assert result["line_count"] == 2
@@ -60,8 +57,8 @@ def test_fixture_url_inspect_does_not_perform_dns_or_network_calls():
     "ftp://example.org/file",
     "https://user:password@example.org/",
     "https://example.org:99999/",
-    "https://example.org/\\\\evil",
-    "https://example.org/\\nheader",
+    "https://example.org/\\evil",
+    "https://example.org/\nheader",
 ])
 def test_fixture_url_inspect_rejects_unsafe_or_invalid_input(raw):
     with pytest.raises(ValueError):

@@ -62,7 +62,7 @@ MANIFEST = {
     "includes_exfiltration": False,
 }
 
-_CONTROL_CHARS = re.compile(r"[\\x00-\\x20\\x7f]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x20\x7f]")
 
 
 def inspect_url(parameters: dict) -> dict:
@@ -70,7 +70,7 @@ def inspect_url(parameters: dict) -> dict:
     raw = parameters.get("url") if isinstance(parameters, dict) else None
     if not isinstance(raw, str) or not 8 <= len(raw) <= 4096:
         raise ValueError("INVALID_URL_INPUT")
-    if raw != raw.strip() or _CONTROL_CHARS.search(raw) or "\\\\" in raw:
+    if raw != raw.strip() or _CONTROL_CHARS.search(raw) or "\\" in raw:
         raise ValueError("INVALID_URL_FORMAT")
 
     try:
