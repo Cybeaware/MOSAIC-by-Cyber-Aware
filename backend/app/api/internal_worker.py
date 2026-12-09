@@ -611,7 +611,7 @@ def complete_job(
     worker: CurrentWorker = Depends(get_current_worker),
     db: Session = Depends(get_db),
 ):
-    job, attempt = _active_attempt(db, job_id, worker)
+    job, attempt = _active_attempt(db, job_id, worker, attempt_id)
     if job.status != "running" or attempt.status != "running":
         raise HTTPException(status_code=409, detail="Il job non è in esecuzione.")
     version = db.get(ModuleVersion, job.module_version_id)
@@ -654,7 +654,7 @@ def fail_job(
     worker: CurrentWorker = Depends(get_current_worker),
     db: Session = Depends(get_db),
 ):
-    job, attempt = _active_attempt(db, job_id, worker)
+    job, attempt = _active_attempt(db, job_id, worker, attempt_id)
     now = _now()
     attempt.status = "failed"
     attempt.completed_at = now
