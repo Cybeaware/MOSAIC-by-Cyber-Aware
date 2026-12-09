@@ -1,9 +1,4 @@
-"""Worker agent MOSAIC per moduli locali allowlist.
-
-Avvio: python -m app.worker_agent
-Le credenziali devono provenire da configurazione protetta/secret manager.
-Il worker esegue esclusivamente moduli builtin esplicitamente allowlisted.
-"""
+"""Worker agent MOSAIC per moduli locali allowlist."""
 from __future__ import annotations
 
 import os
@@ -49,11 +44,68 @@ def _safe_error_code(exc: Exception) -> str:
     return f"MODULE_{type(exc).__name__.upper()}"[:120]
 
 
-def _execute_job(client: httpx.Client, job: dict) -> None:
+def _heartbeat_loop(
+    base_url: str,
+    headers: dict[str, str],
+    timeout: httpx.Timeout,
+    interval_seconds: float,
+    stop_event: threading.Event,
+    fatal_error: list[str],
+) -> None:
+    """Mantiene vivo il lease durante moduli che richiedono più del timeout."""
+    with httpx.Client(base_url=base_url, headers=headers, timeout=timeout) as heartbeat_client:
+        while not stop_event.wait(interval_seconds):
+            try:
+                heartbeat_client.post("/internal/v1/worker/heartbeat").raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in {401, 403}:
+                    fatal_error.append(f"HTTP_{exc.response.status_code}")
+                    stop_event.set()
+                    return
+                print(
+                    f"Heartbeat temporaneamente non riuscito (HTTP {exc.response.status_code}).",
+                    file=sys.stderr,
+                )
+            except httpx.TransportError as exc:
+                print(
+                    f"Heartbeat temporaneamente non riuscito ({type(exc).__name__}).",
+                    file=sys.stderr,
+                )
+
+
+def _execute_job(
+    client: httpx.Client,
+    job: dict,
+    *,
+    base_url: str,
+    headers: dict[str, str],
+    timeout: httpx.Timeout,
+    heartbeat_interval_seconds: float,
+) -> None:
     job_id = job["id"]
+    heartbeat_stop = threading.Event()
+    heartbeat_fatal: list[str] = []
+    heartbeat_thread = threading.Thread(
+        target=_heartbeat_loop,
+        args=(
+            base_url,
+            headers,
+            timeout,
+            heartbeat_interval_seconds,
+            heartbeat_stop,
+            heartbeat_fatal,
+        ),
+        name=f"mosaic-heartbeat-{job_id}",
+        daemon=True,
+    )
     try:
         client.post(f"/internal/v1/worker/jobs/{job_id}/start").raise_for_status()
+        heartbeat_thread.start()
         result = run_builtin(job["module_key"], job["input_parameters"])
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=timeout.connect or 5.0)
+        if heartbeat_fatal:
+            raise RuntimeError("WORKER_CREDENTIAL_REJECTED")
         client.post(
             f"/internal/v1/worker/jobs/{job_id}/complete",
             json={"output": result},
@@ -69,6 +121,10 @@ def _execute_job(client: httpx.Client, job: dict) -> None:
         except httpx.HTTPError:
             print(f"Job {job_id}: impossibile registrare l'errore.", file=sys.stderr)
         print(f"Job {job_id}: esecuzione non riuscita ({code}).", file=sys.stderr)
+    finally:
+        heartbeat_stop.set()
+        if heartbeat_thread.is_alive():
+            heartbeat_thread.join(timeout=2.0)
 
 
 def main() -> None:
@@ -76,8 +132,11 @@ def main() -> None:
     installation_id = _required("MOSAIC_WORKER_INSTALLATION_ID")
     token = _required("MOSAIC_WORKER_TOKEN")
     poll_seconds = float(os.environ.get("MOSAIC_WORKER_POLL_SECONDS", "3"))
+    heartbeat_interval = float(os.environ.get("MOSAIC_WORKER_HEARTBEAT_SECONDS", "30"))
     if not 1 <= poll_seconds <= 60:
         raise RuntimeError("MOSAIC_WORKER_POLL_SECONDS deve essere compreso tra 1 e 60.")
+    if not 5 <= heartbeat_interval <= 60:
+        raise RuntimeError("MOSAIC_WORKER_HEARTBEAT_SECONDS deve essere compreso tra 5 e 60.")
 
     headers = {
         "Authorization": f"Bearer {token}",
@@ -101,7 +160,14 @@ def main() -> None:
                 response.raise_for_status()
                 job = response.json().get("job")
                 if job:
-                    _execute_job(client, job)
+                    _execute_job(
+                        client,
+                        job,
+                        base_url=base_url,
+                        headers=headers,
+                        timeout=timeout,
+                        heartbeat_interval_seconds=heartbeat_interval,
+                    )
                     retry_attempt = 0
                     continue
                 retry_attempt = 0
@@ -122,7 +188,7 @@ def main() -> None:
                     file=sys.stderr,
                 )
                 stopping.wait(delay)
-            except (httpx.TransportError, httpx.TimeoutException) as exc:
+            except httpx.TransportError as exc:
                 retry_attempt += 1
                 delay = _retry_delay_seconds(retry_attempt)
                 print(
