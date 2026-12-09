@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+import pytest
+
+from app.worker_agent import _retry_delay_seconds, _safe_error_code
+
+
+def test_retry_delay_grows_exponentially_and_is_capped():
+    assert _retry_delay_seconds(1, random_value=1.0) == 2.0
+    assert _retry_delay_seconds(2, random_value=1.0) == 4.0
+    assert _retry_delay_seconds(3, random_value=1.0) == 8.0
+    assert _retry_delay_seconds(10, random_value=1.0) == 60.0
+
+
+def test_retry_delay_applies_bounded_jitter():
+    assert _retry_delay_seconds(1, random_value=0.8) == pytest.approx(1.6)
+    assert _retry_delay_seconds(1, random_value=1.2) == pytest.approx(2.4)
+
+
+@pytest.mark.parametrize("attempt", [0, -1])
+def test_retry_delay_rejects_invalid_attempt(attempt):
+    with pytest.raises(ValueError):
+        _retry_delay_seconds(attempt)
+
+
+def test_retry_delay_rejects_invalid_jitter():
+    with pytest.raises(ValueError):
+        _retry_delay_seconds(1, random_value=2.0)
+
+
+def test_safe_error_code_never_includes_exception_message():
+    secret_input = "https://private.example/path?token=do-not-log"
+    code = _safe_error_code(ValueError(secret_input))
+    assert code == "MODULE_INPUT_OR_EXECUTION_ERROR"
+    assert secret_input not in code
+
+
+def test_safe_error_code_uses_exception_type_only():
+    code = _safe_error_code(RuntimeError("sensitive details"))
+    assert code == "MODULE_RUNTIMEERROR"
+    assert "sensitive details" not in code
