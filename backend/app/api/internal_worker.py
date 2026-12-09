@@ -206,7 +206,7 @@ def _audit(
     ))
 
 
-def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker) -> tuple[Job, JobAttempt]:
+def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker, attempt_id: UUID) -> tuple[Job, JobAttempt]:
     job = db.scalar(
         select(Job).where(
             Job.id == job_id,
@@ -224,8 +224,8 @@ def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker) -> tuple[J
             JobAttempt.status.in_({"assigned", "running"}),
         ).order_by(JobAttempt.attempt_number.desc()).with_for_update()
     )
-    if attempt is None:
-        raise HTTPException(status_code=409, detail="Nessun tentativo attivo per il worker.")
+    if attempt is None or attempt.id != attempt_id:
+        raise HTTPException(status_code=409, detail="Lease del job non valido o superato.")
     return job, attempt
 
 LEASE_TIMEOUT = timedelta(seconds=120)
@@ -573,6 +573,7 @@ def claim_next_job(
                 "input_parameters": job.input_parameters,
                 "timeout_seconds": job.timeout_seconds,
                 "attempt_number": attempt_number,
+                "attempt_id": str(attempt.id),
             }
         }
 
@@ -584,10 +585,11 @@ def claim_next_job(
 @router.post("/jobs/{job_id}/start")
 def start_job(
     job_id: UUID,
+    attempt_id: UUID = Header(alias="X-MOSAIC-Attempt-ID"),
     worker: CurrentWorker = Depends(get_current_worker),
     db: Session = Depends(get_db),
 ):
-    job, attempt = _active_attempt(db, job_id, worker)
+    job, attempt = _active_attempt(db, job_id, worker, attempt_id)
     if job.status == "running" and attempt.status == "running":
         return {"job_id": str(job.id), "status": "running", "started_at": attempt.started_at}
     if job.status != "assigned" or attempt.status != "assigned":
@@ -605,6 +607,7 @@ def start_job(
 def complete_job(
     job_id: UUID,
     payload: JobOutput,
+    attempt_id: UUID = Header(alias="X-MOSAIC-Attempt-ID"),
     worker: CurrentWorker = Depends(get_current_worker),
     db: Session = Depends(get_db),
 ):
@@ -647,6 +650,7 @@ def complete_job(
 def fail_job(
     job_id: UUID,
     payload: JobFailure,
+    attempt_id: UUID = Header(alias="X-MOSAIC-Attempt-ID"),
     worker: CurrentWorker = Depends(get_current_worker),
     db: Session = Depends(get_db),
 ):

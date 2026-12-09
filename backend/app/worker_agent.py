@@ -83,6 +83,8 @@ def _execute_job(
     heartbeat_interval_seconds: float,
 ) -> None:
     job_id = job["id"]
+    attempt_id = job["attempt_id"]
+    attempt_headers = {"X-MOSAIC-Attempt-ID": attempt_id}
     heartbeat_stop = threading.Event()
     heartbeat_fatal: list[str] = []
     heartbeat_thread = threading.Thread(
@@ -99,7 +101,7 @@ def _execute_job(
         daemon=True,
     )
     try:
-        client.post(f"/internal/v1/worker/jobs/{job_id}/start").raise_for_status()
+        client.post(f"/internal/v1/worker/jobs/{job_id}/start", headers=attempt_headers).raise_for_status()
         heartbeat_thread.start()
         result = run_builtin(job["module_key"], job["input_parameters"])
         heartbeat_stop.set()
@@ -109,6 +111,7 @@ def _execute_job(
         client.post(
             f"/internal/v1/worker/jobs/{job_id}/complete",
             json={"output": result},
+            headers=attempt_headers,
         ).raise_for_status()
         print(f"Job {job_id}: completato.")
     except Exception as exc:
@@ -117,6 +120,7 @@ def _execute_job(
             client.post(
                 f"/internal/v1/worker/jobs/{job_id}/fail",
                 json={"error_code": code},
+                headers=attempt_headers,
             ).raise_for_status()
         except httpx.HTTPError:
             print(f"Job {job_id}: impossibile registrare l'errore.", file=sys.stderr)

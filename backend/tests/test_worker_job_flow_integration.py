@@ -309,13 +309,15 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
         assert claimed["job"]["module_key"] == MANIFEST["module_key"]
         assert claimed["job"]["attempt_number"] == 1
 
-        started = start_job(UUID(first["id"]), current_worker, db)
+        attempt_id = UUID(claimed["job"]["attempt_id"])
+        started = start_job(UUID(first["id"]), attempt_id, current_worker, db)
         assert started["status"] == "running"
 
         output = run_builtin(MANIFEST["module_key"], params)
         completed = complete_job(
             UUID(first["id"]),
             JobOutput(output=output),
+            attempt_id,
             current_worker,
             db,
         )
