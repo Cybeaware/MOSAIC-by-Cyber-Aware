@@ -163,3 +163,20 @@
 .pg-check-row{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border:1px solid var(--pg-border,#29313d);border-radius:8px;font-size:13px;overflow-wrap:anywhere}
 .pg-check-row input{width:auto;min-width:16px;margin-top:3px;accent-color:var(--pg-accent,#8b9cff)}
 .pg-check-row small{display:block;color:var(--pg-muted,#929aaa);font-size:11px;margin-left:auto}
+
+
+/* Knowledge graph: responsive entity map and relationship ledger */
+.pg-network-panel{margin-bottom:16px}
+.pg-network-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:11px}
+.pg-network-node{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:14px;text-align:left;background:#0d1523;border:1px solid #29364d;border-radius:9px;color:#dce5f4;cursor:pointer;transition:border-color .15s,background .15s}
+.pg-network-node:hover,.pg-network-node.selected{border-color:#8b78ff;background:#171b32}
+.pg-network-node b{font-size:12px;overflow-wrap:anywhere}
+.pg-network-node small{font-size:9px;color:#8998b0}
+.pg-network-node-type{font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:#a89aff}
+.pg-network-node-links{display:flex;align-items:center;gap:5px;margin-top:3px;color:#aab6cb;font-size:9px}
+.pg-network-legend{display:flex;flex-wrap:wrap;gap:14px;margin:13px 0;color:#8492aa;font-size:9px}
+.pg-network-legend span{display:inline-flex;align-items:center;gap:6px}
+.pg-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#68758b}
+.pg-dot.active{background:#a89aff}
+@media(max-width:700px){.pg-network-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.pg-network-grid{grid-template-columns:1fr}}
