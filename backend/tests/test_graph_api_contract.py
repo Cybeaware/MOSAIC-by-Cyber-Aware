@@ -48,3 +48,12 @@ def test_graph_entity_merge_route_is_registered():
     assert merge_path in paths
     schema = paths[merge_path]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert schema
+
+
+
+def test_graph_entity_split_route_is_registered():
+    paths = app.openapi()["paths"]
+    split_path = "/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/split"
+    assert split_path in paths
+    schema = paths[split_path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert schema
