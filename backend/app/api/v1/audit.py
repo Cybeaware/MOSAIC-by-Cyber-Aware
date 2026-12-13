@@ -5,8 +5,8 @@ import base64
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -106,6 +106,48 @@ def verify_security_audit(
         "security_audit",
         {"installation_id": str(actor.installation_id)},
     )
+
+
+@router.get("/api/v1/investigations/{investigation_id}/audit/events")
+def list_investigation_audit_events(
+    investigation_id: str,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=100000),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Elenca gli eventi append-only dell'indagine, dal più recente, senza alterare la catena."""
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "audit.read")
+    base = select(InvestigationActivity).where(
+        InvestigationActivity.investigation_id == investigation.id,
+        InvestigationActivity.installation_id == actor.installation_id,
+    )
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = db.scalars(
+        base.order_by(
+            InvestigationActivity.occurred_at.desc(),
+            InvestigationActivity.id.desc(),
+        ).offset(offset).limit(limit)
+    ).all()
+    return {
+        "investigation_id": str(investigation.id),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "events": [{
+            "id": str(item.id),
+            "actor_type": item.actor_type,
+            "actor_reference": item.actor_reference,
+            "action": item.action,
+            "resource_type": item.resource_type,
+            "resource_id": str(item.resource_id) if item.resource_id else None,
+            "result": item.result,
+            "occurred_at": item.occurred_at,
+            "details": item.details,
+            "previous_hash": item.previous_hash,
+            "event_hash": item.event_hash,
+        } for item in rows],
+    }
 
 
 @router.get("/api/v1/investigations/{investigation_id}/audit/integrity")
