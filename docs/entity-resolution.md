@@ -14,6 +14,16 @@ Ogni fusione crea un evento `EntityResolutionEvent` append-only con motivazione,
 
 La migrazione `0030_entity_resolution_merge_pointer` aggiunge il puntatore canonico con FK composita nella stessa indagine/installazione, vincoli sullo stato e indice per la risoluzione degli alias.
 
+## Separazione selettiva
+
+`POST /api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/split`
+
+Richiede `graph.verify`. Crea una nuova entità dello stesso tipo e consente di selezionare fino a 100 identificativi, 100 attributi e 100 osservazioni da riassegnare. È obbligatorio fornire una motivazione e selezionare almeno un record. Ogni ID deve appartenere all'entità sorgente e alla stessa indagine/installazione.
+
+Per le osservazioni viene verificato anche il permesso `evidence.read` su ogni evidenza collegata prima della riassegnazione. Gli ID delle evidenze, le fonti e i riferimenti di provenienza non vengono modificati. L'operazione crea un evento append-only `split` e un'attività investigativa.
+
+Relazioni e correlazioni non vengono spostate automaticamente: possono rappresentare fatti che coinvolgono ancora l'entità originale e richiedono una revisione umana. L'entità sorgente resta presente e la sua versione viene incrementata.
+
 ## Limiti attuali
 
-La risoluzione ricorsiva di catene di alias è deliberatamente evitata: una destinazione già unita viene rifiutata. I dati collegati all'entità sorgente non vengono riscritti automaticamente. L'operazione split selettiva e la UI di revisione saranno implementate separatamente.
+La risoluzione ricorsiva di catene di alias è deliberatamente evitata: una destinazione già unita viene rifiutata. La UI per la revisione e la visualizzazione della cronologia degli eventi deve ancora essere completata. Gli hash degli eventi consentono di rilevare alterazioni del contenuto registrato, ma non costituiscono una firma digitale dell'identità dell'operatore né un ancoraggio esterno.
