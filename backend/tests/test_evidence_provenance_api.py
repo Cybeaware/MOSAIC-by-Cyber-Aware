@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from app.postgres_main import app
-from app.api.v1.evidence import _custody_chain_integrity
+from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events
 
 
 def _event(evidence_id, event_id, previous_hash, event_type, occurred_at):
@@ -54,3 +54,40 @@ def test_evidence_provenance_route_is_registered_and_requires_authentication():
         headers={"X-MOSAIC-Installation-ID": str(uuid4())},
     )
     assert response.status_code == 401
+
+
+
+def test_custody_chain_order_uses_hash_links_not_timestamp_or_uuid():
+    evidence_id = uuid4()
+    instant = datetime.now(timezone.utc)
+    first = _event(evidence_id, uuid4(), None, "acquired", instant)
+    second = _event(evidence_id, uuid4(), first.event_hash, "verified", instant)
+    # Passa gli eventi in ordine casuale: timestamp uguali e UUID non definiscono la catena.
+    ordered, links_valid = _order_custody_events([second, first])
+    assert links_valid is True
+    assert [item.event_hash for item in ordered] == [first.event_hash, second.event_hash]
+    assert _custody_chain_integrity(ordered, evidence_id) is True
+
+
+def test_custody_chain_order_rejects_forks_and_disconnected_events():
+    evidence_id = uuid4()
+    instant = datetime.now(timezone.utc)
+    root = _event(evidence_id, uuid4(), None, "acquired", instant)
+    branch_a = _event(evidence_id, uuid4(), root.event_hash, "annotation", instant)
+    branch_b = _event(evidence_id, uuid4(), root.event_hash, "download", instant)
+    ordered, links_valid = _order_custody_events([root, branch_a, branch_b])
+    assert ordered == []
+    assert links_valid is False
+
+    orphan = _event(evidence_id, uuid4(), "f" * 64, "orphan", instant)
+    ordered, links_valid = _order_custody_events([root, orphan])
+    assert ordered == []
+    assert links_valid is False
+
+
+def test_custody_chain_order_rejects_duplicate_event_hashes():
+    evidence_id = uuid4()
+    event = _event(evidence_id, uuid4(), None, "acquired", datetime.now(timezone.utc))
+    ordered, links_valid = _order_custody_events([event, event])
+    assert ordered == []
+    assert links_valid is False
