@@ -238,6 +238,10 @@ def _execute_job(
     try:
         client.post(f"/internal/v1/worker/jobs/{job_id}/start", headers=attempt_headers).raise_for_status()
         heartbeat_thread.start()
+        isolation_required = bool(job.get("isolation_required", False))
+        execution_mode = os.environ.get("MOSAIC_MODULE_EXECUTION_MODE", "process").strip().lower()
+        if isolation_required and execution_mode != "container":
+            raise RuntimeError("MODULE_CONTAINER_ISOLATION_REQUIRED")
         result = _run_builtin_with_timeout(
             job["module_key"],
             job["input_parameters"],
