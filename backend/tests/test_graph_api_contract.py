@@ -27,3 +27,15 @@ def test_graph_correlation_suggestion_and_review_routes_are_registered():
     assert "/api/v1/investigations/{investigation_id}/graph/correlations/{correlation_id}/review" in paths
     suggest_parameters = {item["name"]: item for item in paths["/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/correlations/suggest"]["post"]["parameters"]}
     assert suggest_parameters["limit"]["schema"]["maximum"] == 50
+
+
+
+def test_graph_relationship_review_and_json_export_routes_are_registered():
+    paths = app.openapi()["paths"]
+    review_path = "/api/v1/investigations/{investigation_id}/graph/relationships/{relationship_id}/review"
+    export_path = "/api/v1/investigations/{investigation_id}/graph/export"
+    assert review_path in paths
+    assert export_path in paths
+    review_schema = paths[review_path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert review_schema
+    assert paths[export_path]["get"]["responses"]["200"]
