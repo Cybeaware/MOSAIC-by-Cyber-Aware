@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
@@ -185,6 +185,176 @@ def search_identifiers(
             for identifier, entity in matches
         ],
     }
+
+
+
+class CorrelationReview(BaseModel):
+    review_status: str = Field(pattern="^(accepted|rejected)$")
+
+
+def _correlation_json(item: Correlation) -> dict:
+    return {
+        "id": str(item.id),
+        "source_entity_id": str(item.source_entity_id),
+        "candidate_entity_id": str(item.candidate_entity_id),
+        "method": item.method,
+        "score": float(item.score),
+        "review_status": item.review_status,
+        "rationale": item.rationale,
+        "created_at": item.created_at,
+    }
+
+
+@router.post("/entities/{entity_id}/correlations/suggest")
+def suggest_entity_correlations(
+    investigation_id: str,
+    entity_id: UUID,
+    limit: int = Query(default=20, ge=1, le=50),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Genera correlazioni candidate usando identificativi esatti condivisi."""
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.edit")
+    source = db.scalar(
+        select(Entity).where(
+            Entity.id == entity_id,
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+
+    source_identifiers = db.scalars(
+        select(Identifier).where(
+            Identifier.entity_id == source.id,
+            Identifier.investigation_id == investigation.id,
+            Identifier.installation_id == actor.installation_id,
+        )
+    ).all()
+    if not source_identifiers:
+        return {"source_entity_id": str(source.id), "created_count": 0, "correlations": []}
+
+    source_keys = {(item.identifier_type, item.normalized_value) for item in source_identifiers}
+    CandidateIdentifier = aliased(Identifier)
+    CandidateEntity = aliased(Entity)
+    rows = db.execute(
+        select(
+            CandidateIdentifier.entity_id,
+            CandidateIdentifier.identifier_type,
+            CandidateIdentifier.normalized_value,
+        )
+        .join(
+            CandidateEntity,
+            (CandidateEntity.id == CandidateIdentifier.entity_id)
+            & (CandidateEntity.investigation_id == CandidateIdentifier.investigation_id)
+            & (CandidateEntity.installation_id == CandidateIdentifier.installation_id),
+        )
+        .where(
+            CandidateIdentifier.investigation_id == investigation.id,
+            CandidateIdentifier.installation_id == actor.installation_id,
+            CandidateIdentifier.entity_id != source.id,
+            CandidateEntity.investigation_id == investigation.id,
+            CandidateEntity.installation_id == actor.installation_id,
+        )
+        .order_by(CandidateIdentifier.entity_id, CandidateIdentifier.identifier_type)
+    ).all()
+
+    shared_by_candidate: dict[UUID, set[str]] = {}
+    for candidate_id, identifier_type, normalized_value in rows:
+        if (identifier_type, normalized_value) in source_keys:
+            shared_by_candidate.setdefault(candidate_id, set()).add(identifier_type)
+
+    ranked = sorted(
+        shared_by_candidate.items(),
+        key=lambda pair: (-len(pair[1]), str(pair[0])),
+    )[:limit]
+    created = []
+    for candidate_id, shared_types in ranked:
+        existing = db.scalar(
+            select(Correlation).where(
+                Correlation.investigation_id == investigation.id,
+                Correlation.installation_id == actor.installation_id,
+                Correlation.review_status.in_(["pending", "accepted"]),
+                (
+                    ((Correlation.source_entity_id == source.id) & (Correlation.candidate_entity_id == candidate_id))
+                    | ((Correlation.source_entity_id == candidate_id) & (Correlation.candidate_entity_id == source.id))
+                ),
+            ).limit(1)
+        )
+        if existing is not None:
+            continue
+        shared_count = sum(
+            1 for item in source_identifiers
+            if item.identifier_type in shared_types
+        )
+        # Punteggio euristico deterministico, non una probabilità statistica.
+        score = min(Decimal("0.95"), Decimal("0.50") + Decimal("0.10") * Decimal(str(len(shared_types))))
+        rationale = (
+            f"Identificativi esatti condivisi: {len(shared_types)} tipo/i "
+            f"({', '.join(sorted(shared_types))}). Verifica manuale necessaria."
+        )
+        item = Correlation(
+            id=uuid4(),
+            source_entity_id=source.id,
+            candidate_entity_id=candidate_id,
+            investigation_id=investigation.id,
+            installation_id=actor.installation_id,
+            method="shared_identifier_exact_v1",
+            model_version="deterministic-1",
+            score=score,
+            review_status="pending",
+            rationale=rationale,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(item)
+        created.append(item)
+    if created:
+        _activity(db, investigation, str(actor.user_id), "graph.correlations.suggested", {
+            "source_entity_id": str(source.id),
+            "candidate_count": len(created),
+            "method": "shared_identifier_exact_v1",
+        })
+        db.commit()
+        for item in created:
+            db.refresh(item)
+    return {
+        "source_entity_id": str(source.id),
+        "created_count": len(created),
+        "correlations": [_correlation_json(item) for item in created],
+    }
+
+
+@router.post("/correlations/{correlation_id}/review")
+def review_entity_correlation(
+    investigation_id: str,
+    correlation_id: UUID,
+    payload: CorrelationReview,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.verify")
+    item = db.scalar(
+        select(Correlation).where(
+            Correlation.id == correlation_id,
+            Correlation.investigation_id == investigation.id,
+            Correlation.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Correlazione non trovata.")
+    if item.review_status != "pending":
+        raise HTTPException(status_code=409, detail="La correlazione è già stata esaminata.")
+    item.review_status = payload.review_status
+    _activity(db, investigation, str(actor.user_id), "graph.correlation.reviewed", {
+        "correlation_id": str(item.id),
+        "review_status": item.review_status,
+        "source_entity_id": str(item.source_entity_id),
+        "candidate_entity_id": str(item.candidate_entity_id),
+    })
+    db.commit()
+    db.refresh(item)
+    return _correlation_json(item)
 
 
 @router.get("/entities/{entity_id}")
