@@ -263,6 +263,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 ### Evidenze: provenienza e verifica della catena di custodia — 03/12/2026
 - L'endpoint `GET /api/v1/evidence/{evidence_id}/provenance` espone, dopo autorizzazione server-side, acquisizioni, file originali/derivati e relative versioni, impronte, validazioni e cronologia della catena di custodia.
+- Aggiunto `GET /api/v1/evidence/{evidence_id}/files/{file_id}/download`: consente di scaricare una specifica versione/file originale o derivato, vincolando `file_id`, `evidence_id` e installazione; registra l'accesso e restituisce il digest SHA-256 registrato nell'header `X-Content-SHA256`. Il client deve verificare i byte ricevuti prima di salvarli. La creazione/normalizzazione automatica dei derivati resta separata e non è simulata da questo endpoint.
 - La risposta include una verifica ricalcolata dei collegamenti e degli hash degli eventi di custodia. Il risultato attesta solo la coerenza crittografica degli eventi registrati: non prova autenticità della fonte, veridicità o completezza della cronologia.
 - La lettura della provenienza genera un evento di audit; la UI Evidence Vault consente di aprire il dettaglio per ogni reperto.
 - Corretto il controllo accessi delle evidenze per riutilizzare la decisione completa dell'indagine: membership diretta, grant team e condivisione cross-organizzazione esplicita. Per gli utenti destinatari cross-org viene applicata la clearance dell'organizzazione destinataria anche ai reperti.
