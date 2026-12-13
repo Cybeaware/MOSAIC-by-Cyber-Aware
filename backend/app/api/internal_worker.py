@@ -552,6 +552,7 @@ def claim_next_job(
         .with_for_update(of=Job, skip_locked=True)
     ).all()
 
+    integrity_failures = 0
     for job, module_version, module_definition in candidates:
         # Serializza i claim della stessa organizzazione prima di contare i job attivi.
         organization = db.scalar(
@@ -592,6 +593,7 @@ def claim_next_job(
                 "module_version": module_version.version,
                 "module_version_id": str(module_version.id),
             }, actor_type="service", source="module-integrity-check")
+            integrity_failures += 1
             continue
         investigation_region = db.scalar(
             select(Investigation.data_region).where(
@@ -657,7 +659,7 @@ def claim_next_job(
             }
         }
 
-    if recovered or expired:
+    if recovered or expired or integrity_failures:
         db.commit()
     return {"job": None, "reason": "no_compatible_job"}
 
