@@ -391,6 +391,7 @@ def _recover_stale_jobs(
         _audit(db, audit_actor, "worker.job.lease_expired", job.id, {
             "previous_worker_id": str(stale_worker.id),
             "attempt_number": attempt.attempt_number if attempt else job.attempt_count,
+            "attempt_id": str(attempt.id) if attempt else None,
             "next_status": job.status,
         }, actor_type=audit_actor_type, source=audit_source)
         recovered += 1
@@ -563,6 +564,7 @@ def claim_next_job(
             "module_key": module_definition.module_key,
             "module_version": module_version.version,
             "attempt_number": attempt_number,
+            "attempt_id": str(attempt.id),
         })
         db.commit()
         return {
@@ -598,7 +600,10 @@ def start_job(
     job.status = "running"
     attempt.status = "running"
     attempt.started_at = now
-    _audit(db, worker, "worker.job.started", job.id, {"attempt_number": attempt.attempt_number})
+    _audit(db, worker, "worker.job.started", job.id, {
+        "attempt_number": attempt.attempt_number,
+        "attempt_id": str(attempt.id),
+    })
     db.commit()
     return {"job_id": str(job.id), "status": "running", "started_at": now}
 
@@ -640,6 +645,7 @@ def complete_job(
     worker.worker.last_heartbeat_at = now
     _audit(db, worker, "worker.job.completed", job.id, {
         "attempt_number": attempt.attempt_number,
+        "attempt_id": str(attempt.id),
         "output_hash": digest,
     })
     db.commit()
@@ -673,6 +679,7 @@ def fail_job(
     worker.worker.last_heartbeat_at = now
     _audit(db, worker, "worker.job.failed", job.id, {
         "attempt_number": attempt.attempt_number,
+        "attempt_id": str(attempt.id),
         "error_code": payload.error_code,
         "terminal": job.status == "dead_letter",
         "retry_at": job.next_attempt_at.isoformat() if job.next_attempt_at else None,

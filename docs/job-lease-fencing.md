@@ -10,3 +10,5 @@ Le richieste di start, complete e fail devono includere l'header `X-MOSAIC-Attem
 Un worker che riprende dopo una scadenza, oppure che invia una risposta tardiva dopo una nuova assegnazione, riceve HTTP 409 e non può modificare lo stato del job. L'UUID del tentativo opera come token di fencing applicativo.
 
 I client worker devono aggiornarsi insieme al control plane: le richieste prive dell'header sono rifiutate da FastAPI.
+
+L'identificativo del tentativo viene inoltre incluso nei dettagli degli eventi di audit di assegnazione, avvio, completamento, fallimento e recupero lease. Questo consente di ricostruire la sequenza dei tentativi senza registrare i payload di input.
