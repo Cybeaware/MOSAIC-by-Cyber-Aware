@@ -55,6 +55,8 @@ type RelationshipItem = {
   id: string; source_entity_id: string; target_entity_id: string
   relationship_type: string; confidence: number; verification_status: string
 }
+type GraphCorrelationItem = { id: string; source_entity_id: string; candidate_entity_id: string; method: string; score: number; review_status: string; rationale: string }
+type TemporalCorrelationItem = { entity: EntityItem; score: number; closest_delta_seconds: number; matching_observation_pairs: number; rationale: string; method: string }
 type ModuleItem = {
   id: string; module_key: string; display_name: string; category: string
   description: string; version: string; version_id: string; version_status: string
@@ -211,6 +213,11 @@ export default function PostgresApp() {
   const [annotationContent, setAnnotationContent] = useState('')
   const [entities, setEntities] = useState<EntityItem[]>([])
   const [relationships, setRelationships] = useState<RelationshipItem[]>([])
+  const [selectedGraphEntityId, setSelectedGraphEntityId] = useState('')
+  const [graphCorrelations, setGraphCorrelations] = useState<GraphCorrelationItem[]>([])
+  const [temporalCorrelations, setTemporalCorrelations] = useState<TemporalCorrelationItem[]>([])
+  const [temporalWindowHours, setTemporalWindowHours] = useState('24')
+  const [graphAnalysisBusy, setGraphAnalysisBusy] = useState(false)
   const [modules, setModules] = useState<ModuleItem[]>([])
   const [jobs, setJobs] = useState<JobItem[]>([])
   const [workers, setWorkers] = useState<WorkerItem[]>([])
@@ -362,6 +369,9 @@ export default function PostgresApp() {
       setEvidence([])
       setEntities([])
       setRelationships([])
+      setSelectedGraphEntityId('')
+      setGraphCorrelations([])
+      setTemporalCorrelations([])
       return
     }
     try {
@@ -372,7 +382,10 @@ export default function PostgresApp() {
       ])
       setEvidence(proofs)
       setEntities(graph.entities)
+      setSelectedGraphEntityId(current => graph.entities.some(item => item.id === current) ? current : (graph.entities[0]?.id || ''))
       setRelationships(graph.relationships)
+      setGraphCorrelations([])
+      setTemporalCorrelations([])
       setJobs(jobItems)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Errore nel caricamento dell’indagine.')
@@ -698,6 +711,7 @@ export default function PostgresApp() {
         }
       )
       setEntities(items => [...items, created])
+      setSelectedGraphEntityId(created.id)
       setEntityLabel('')
       setNotice('Entità creata nello stato “under review”.')
     } catch (e) {
@@ -741,6 +755,53 @@ export default function PostgresApp() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Verifica relazione non riuscita.')
     }
+  }
+
+  async function suggestGraphCorrelations() {
+    if (!selectedInvestigationId || !selectedGraphEntityId) return
+    setGraphAnalysisBusy(true)
+    try {
+      const result = await api<{ correlations: GraphCorrelationItem[] }>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${selectedGraphEntityId}/correlations/suggest?limit=20`,
+        { method: 'POST' }
+      )
+      setGraphCorrelations(result.correlations || [])
+      setNotice(`Analisi completata: ${result.correlations?.length || 0} correlazioni candidate.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Analisi degli identificativi non riuscita.')
+    } finally { setGraphAnalysisBusy(false) }
+  }
+
+  async function reviewGraphCorrelation(id: string, review_status: 'accepted' | 'rejected') {
+    try {
+      const updated = await api<GraphCorrelationItem>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/correlations/${id}/review`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ review_status }) }
+      )
+      setGraphCorrelations(items => items.map(item => item.id === id ? updated : item))
+      setNotice(review_status === 'accepted' ? 'Correlazione accettata.' : 'Correlazione rifiutata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Revisione della correlazione non riuscita.')
+    }
+  }
+
+  async function loadTemporalCorrelations() {
+    if (!selectedInvestigationId || !selectedGraphEntityId) return
+    const hours = Number(temporalWindowHours)
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
+      setError('La finestra temporale deve essere compresa tra 1 e 720 ore.')
+      return
+    }
+    setGraphAnalysisBusy(true)
+    try {
+      const result = await api<{ correlations: TemporalCorrelationItem[] }>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${selectedGraphEntityId}/temporal-correlations?window_hours=${hours}&limit=20`
+      )
+      setTemporalCorrelations(result.correlations || [])
+      setNotice(`Analisi temporale completata: ${result.correlations?.length || 0} candidati.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Analisi temporale non riuscita.')
+    } finally { setGraphAnalysisBusy(false) }
   }
 
   async function createDemoJob(event: FormEvent) {
@@ -1964,7 +2025,17 @@ export default function PostgresApp() {
             <div className="pg-toolbar"><label className="pg-select-label">Indagine<select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)}><option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="pg-secondary" onClick={() => void loadInvestigationData(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button></div>
             <div className="pg-graph-grid">
               <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova entità</h2><p>Le nuove entità restano sotto revisione.</p></div><Users size={18}/></div><form className="pg-stack-form" onSubmit={createEntity}><label>Tipo<select value={entityType} onChange={event => setEntityType(event.target.value)}><option value="person">Persona</option><option value="organization">Organizzazione</option><option value="domain">Dominio</option><option value="ip_address">Indirizzo IP</option><option value="account">Account</option><option value="location">Luogo</option><option value="other">Altro</option></select></label><label>Etichetta<input required value={entityLabel} onChange={event => setEntityLabel(event.target.value)} placeholder="Nome o identificativo"/></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId}><Plus size={15}/> Crea entità</button></form></section>
-              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
+              <section className="pg-panel">
+               <div className="pg-panel-head"><div><h2>Analisi e correlazioni</h2><p>Seleziona un'entità per cercare identificativi condivisi o prossimità temporali.</p></div><Search size={18}/></div>
+               <div className="pg-stack-form">
+                 <label>Entità da analizzare<select value={selectedGraphEntityId} onChange={event => { setSelectedGraphEntityId(event.target.value); setGraphCorrelations([]); setTemporalCorrelations([]) }}><option value="">Seleziona entità</option>{entities.filter(item => item.resolution_status !== 'merged').map(item => <option key={item.id} value={item.id}>{item.display_label} · {item.entity_type}</option>)}</select></label>
+                 <div className="pg-row-actions"><button className="pg-primary compact" onClick={() => void suggestGraphCorrelations()} disabled={!selectedGraphEntityId || graphAnalysisBusy}>Identificativi condivisi</button><label className="pg-select-label">Finestra (ore)<input type="number" min="1" max="720" value={temporalWindowHours} onChange={event => setTemporalWindowHours(event.target.value)}/></label><button className="pg-secondary" onClick={() => void loadTemporalCorrelations()} disabled={!selectedGraphEntityId || graphAnalysisBusy}>Analisi temporale</button></div>
+               </div>
+               {graphCorrelations.length > 0 && <div className="pg-table-wrap" style={{marginTop:14}}><table className="pg-table"><thead><tr><th>ENTITÀ CANDIDATA</th><th>PUNTEGGIO</th><th>METODO</th><th>STATO</th><th>REVISIONE</th></tr></thead><tbody>{graphCorrelations.map(item => <tr key={item.id}><td><b>{entities.find(entity => entity.id === item.candidate_entity_id)?.display_label || item.candidate_entity_id.slice(0, 12)}</b><small>{item.rationale}</small></td><td>{Math.round(item.score * 100)}%</td><td>{item.method}</td><td><span className="pg-status">{item.review_status}</span></td><td>{item.review_status === 'pending' ? <div className="pg-row-actions"><button title="Accetta" onClick={() => void reviewGraphCorrelation(item.id, 'accepted')}><CheckCircle2 size={14}/></button><button title="Rifiuta" onClick={() => void reviewGraphCorrelation(item.id, 'rejected')}><X size={14}/></button></div> : '—'}</td></tr>)}</tbody></table></div>}
+               {temporalCorrelations.length > 0 && <div className="pg-module-list" style={{marginTop:14}}>{temporalCorrelations.map(item => <div className="pg-module" key={item.entity.id}><div><b>{item.entity.display_label}</b><small>{item.method} · {Math.round(item.score * 100)}% · {item.closest_delta_seconds}s di distanza · {item.matching_observation_pairs} coppie</small><p>{item.rationale}</p></div></div>)}</div>}
+               <p className="pg-disclaimer">I punteggi sono euristici, non probabilità. La prossimità temporale non dimostra causalità, identità o relazione. Ogni correlazione richiede verifica umana.</p>
+             </section>
+             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
             </div>
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Entità</h2><p>Gli identificativi e gli attributi sono collegati alla loro provenienza.</p></div><span className="pg-status">{entities.length} record</span></div>
               {entities.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessuna entità</b><p>Aggiungi la prima entità all’indagine.</p></div> : <div className="pg-entity-grid">{entities.map(item => <div className="pg-entity" key={item.id}><span>{item.entity_type}</span><b>{item.display_label}</b><small>{item.resolution_status}</small></div>)}</div>}
