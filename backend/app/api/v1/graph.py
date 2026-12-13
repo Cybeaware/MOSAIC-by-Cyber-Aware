@@ -1,7 +1,7 @@
 """API knowledge graph con scope e autorizzazione per indagine."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from decimal import Decimal
@@ -420,6 +420,120 @@ def search_identifiers(
         ],
     }
 
+
+@router.get("/entities/{entity_id}/temporal-correlations")
+def temporal_entity_correlations(
+    investigation_id: str,
+    entity_id: UUID,
+    window_hours: int = Query(default=24, ge=1, le=720),
+    limit: int = Query(default=20, ge=1, le=100),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Trova osservazioni temporalmente vicine, senza inferire causalità o identità."""
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.read")
+    source = db.scalar(select(Entity).where(
+        Entity.id == entity_id,
+        Entity.investigation_id == investigation.id,
+        Entity.installation_id == actor.installation_id,
+    ))
+    if source is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+
+    source_observations = db.scalars(
+        select(Observation).where(
+            Observation.entity_id == source.id,
+            Observation.investigation_id == investigation.id,
+            Observation.installation_id == actor.installation_id,
+        ).order_by(Observation.observed_at.desc()).limit(200)
+    ).all()
+
+    visible_source = []
+    for item in source_observations:
+        try:
+            _evidence_context(db, actor, str(item.evidence_id), "evidence.read")
+            visible_source.append(item)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404):
+                raise
+
+    if not visible_source:
+        return {
+            "source_entity_id": str(source.id),
+            "window_hours": window_hours,
+            "count": 0,
+            "correlations": [],
+            "method": "temporal_proximity_v1",
+            "interpretation": "La vicinanza temporale non dimostra causalità, identità o relazione.",
+        }
+
+    window = timedelta(hours=window_hours)
+    earliest = min(item.observed_at for item in visible_source) - window
+    latest = max(item.observed_at for item in visible_source) + window
+    candidate_rows = db.execute(
+        select(Observation, Entity)
+        .join(Entity, Entity.id == Observation.entity_id)
+        .where(
+            Observation.entity_id != source.id,
+            Observation.investigation_id == investigation.id,
+            Observation.installation_id == actor.installation_id,
+            Observation.observed_at >= earliest,
+            Observation.observed_at <= latest,
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+            Entity.resolution_status != "merged",
+        )
+        .order_by(Observation.observed_at.desc())
+        .limit(5000)
+    ).all()
+
+    candidates: dict[UUID, dict] = {}
+    for candidate_observation, candidate_entity in candidate_rows:
+        try:
+            _evidence_context(db, actor, str(candidate_observation.evidence_id), "evidence.read")
+        except HTTPException as exc:
+            if exc.status_code in (403, 404):
+                continue
+            raise
+        for source_observation in visible_source:
+            delta = abs((candidate_observation.observed_at - source_observation.observed_at).total_seconds())
+            if delta > window.total_seconds():
+                continue
+            current = candidates.get(candidate_entity.id)
+            if current is None:
+                current = {
+                    "entity": _entity_json(candidate_entity),
+                    "closest_delta_seconds": int(delta),
+                    "source_observation_id": str(source_observation.id),
+                    "candidate_observation_id": str(candidate_observation.id),
+                    "matching_observation_pairs": 0,
+                }
+                candidates[candidate_entity.id] = current
+            current["matching_observation_pairs"] += 1
+            if delta < current["closest_delta_seconds"]:
+                current["closest_delta_seconds"] = int(delta)
+                current["source_observation_id"] = str(source_observation.id)
+                current["candidate_observation_id"] = str(candidate_observation.id)
+
+    results = []
+    for item in candidates.values():
+        score = max(0.0, 1.0 - item["closest_delta_seconds"] / window.total_seconds())
+        item["score"] = round(score, 4)
+        item["method"] = "temporal_proximity_v1"
+        item["rationale"] = (
+            f"Osservazioni accessibili separate da {item['closest_delta_seconds']} secondi "
+            f"entro una finestra di {window_hours} ore; sola prossimità temporale."
+        )
+        results.append(item)
+    results.sort(key=lambda item: (-item["score"], item["entity"]["display_label"], item["entity"]["id"]))
+    return {
+        "source_entity_id": str(source.id),
+        "window_hours": window_hours,
+        "count": min(len(results), limit),
+        "correlations": results[:limit],
+        "method": "temporal_proximity_v1",
+        "interpretation": "La vicinanza temporale non dimostra causalità, identità o relazione; verificare fonti e contesto.",
+    }
 
 
 class CorrelationReview(BaseModel):
