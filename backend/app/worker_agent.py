@@ -1,6 +1,7 @@
 """Worker agent MOSAIC per moduli locali allowlist."""
 from __future__ import annotations
 
+import multiprocessing
 import os
 import random
 import signal
@@ -73,6 +74,59 @@ def _heartbeat_loop(
                 )
 
 
+def _run_builtin_process(module_key: str, input_parameters: dict, sender) -> None:
+    """Esegue il modulo in un processo isolato e restituisce solo dati serializzabili."""
+    try:
+        sender.send({"ok": True, "output": run_builtin(module_key, input_parameters)})
+    except Exception as exc:
+        sender.send({"ok": False, "error_type": type(exc).__name__})
+    finally:
+        sender.close()
+
+
+def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_seconds: int) -> dict:
+    """Applica un limite hard al modulo: un thread Python non può essere terminato in sicurezza."""
+    if not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 60:
+        raise ValueError("JOB_TIMEOUT_OUT_OF_RANGE")
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_run_builtin_process,
+        args=(module_key, input_parameters, sender),
+        name="mosaic-module-execution",
+        daemon=True,
+    )
+    process.start()
+    sender.close()
+    try:
+        if not receiver.poll(timeout_seconds):
+            process.terminate()
+            process.join(timeout=2)
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=2)
+            raise TimeoutError("MODULE_EXECUTION_TIMEOUT")
+        try:
+            response = receiver.recv()
+        except EOFError as exc:
+            raise RuntimeError("MODULE_PROCESS_EXITED_WITHOUT_RESULT") from exc
+        process.join(timeout=2)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=2)
+        if not response.get("ok"):
+            raise RuntimeError(f"MODULE_{response.get('error_type', 'EXECUTION_ERROR').upper()}")
+        output = response.get("output")
+        if not isinstance(output, dict):
+            raise RuntimeError("MODULE_OUTPUT_NOT_OBJECT")
+        return output
+    finally:
+        receiver.close()
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=2)
+
+
 def _execute_job(
     client: httpx.Client,
     job: dict,
@@ -103,7 +157,11 @@ def _execute_job(
     try:
         client.post(f"/internal/v1/worker/jobs/{job_id}/start", headers=attempt_headers).raise_for_status()
         heartbeat_thread.start()
-        result = run_builtin(job["module_key"], job["input_parameters"])
+        result = _run_builtin_with_timeout(
+            job["module_key"],
+            job["input_parameters"],
+            job["timeout_seconds"],
+        )
         heartbeat_stop.set()
         heartbeat_thread.join(timeout=timeout.connect or 5.0)
         if heartbeat_fatal:

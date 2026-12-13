@@ -39,3 +39,11 @@ def test_safe_error_code_uses_exception_type_only():
     code = _safe_error_code(RuntimeError("sensitive details"))
     assert code == "MODULE_RUNTIMEERROR"
     assert "sensitive details" not in code
+
+
+@pytest.mark.parametrize("timeout_seconds", [0, -1, 61, 120])
+def test_module_timeout_rejects_values_outside_server_policy(timeout_seconds):
+    from app.worker_agent import _run_builtin_with_timeout
+
+    with pytest.raises(ValueError, match="JOB_TIMEOUT_OUT_OF_RANGE"):
+        _run_builtin_with_timeout("fixture.text_metrics", {"text": "safe"}, timeout_seconds)
