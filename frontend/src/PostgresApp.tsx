@@ -219,7 +219,7 @@ export default function PostgresApp() {
   const [mergeTargetEntityId, setMergeTargetEntityId] = useState('')
   const [mergeReason, setMergeReason] = useState('')
   const [resolutionHistory, setResolutionHistory] = useState<Array<{id:string;operation:string;actor_reference:string;occurred_at:string;details:Record<string, unknown>;event_hash:string}>>([])
-  const [entityDetail, setEntityDetail] = useState<{identifiers:Array<{id:string;identifier_type:string;value:string;provenance_reference:string}>;attributes:Array<{id:string;attribute_key:string;value:unknown;provenance_reference:string}>;observations:Array<{id:string;observation_kind:string;observed_at:string;value:unknown;source_reference:string}>} | null>(null)
+  const [entityDetail, setEntityDetail] = useState<{identifiers:Array<{id:string;identifier_type:string;value:string;provenance_reference:string}>;attributes:Array<{id:string;attribute_key:string;value:unknown;provenance_reference:string}>;observations:Array<{id:string;evidence_id:string;observation_kind:string;observed_at:string;confidence:number;value:unknown;source_reference:string}>} | null>(null)
   const [splitIdentifierIds, setSplitIdentifierIds] = useState<string[]>([])
   const [splitAttributeIds, setSplitAttributeIds] = useState<string[]>([])
   const [splitObservationIds, setSplitObservationIds] = useState<string[]>([])
@@ -231,6 +231,12 @@ export default function PostgresApp() {
   const [newAttributeKey, setNewAttributeKey] = useState('')
   const [newAttributeValue, setNewAttributeValue] = useState('')
   const [newAttributeProvenance, setNewAttributeProvenance] = useState('')
+  const [observationEvidenceId, setObservationEvidenceId] = useState('')
+  const [observationKind, setObservationKind] = useState<'raw' | 'interpretation' | 'suggestion'>('raw')
+  const [observationValue, setObservationValue] = useState('')
+  const [observationSource, setObservationSource] = useState('')
+  const [observationConfidence, setObservationConfidence] = useState('1')
+  const [observationDate, setObservationDate] = useState('')
   const [identifierSearchValue, setIdentifierSearchValue] = useState('')
   const [identifierSearchType, setIdentifierSearchType] = useState('')
   const [identifierSearchResults, setIdentifierSearchResults] = useState<Array<{identifier_id:string;identifier_type:string;value:string;provenance_reference:string;entity:EntityItem}>>([])
@@ -843,6 +849,40 @@ export default function PostgresApp() {
       setNotice('Attributo aggiunto con riferimento di provenienza.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Aggiunta attributo non riuscita.')
+    }
+  }
+
+  async function addEntityObservation(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !selectedGraphEntityId) return
+    if (!observationEvidenceId || !observationValue.trim() || !observationSource.trim()) {
+      setError('Seleziona un reperto e compila descrizione e riferimento della fonte.')
+      return
+    }
+    const confidence = Number(observationConfidence)
+    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+      setError('La confidenza deve essere compresa tra 0 e 1.')
+      return
+    }
+    try {
+      await api(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${selectedGraphEntityId}/observations`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          evidence_id: observationEvidenceId,
+          observation_kind: observationKind,
+          source_reference: observationSource.trim(),
+          confidence,
+          value: { text: observationValue.trim() },
+          ...(observationDate ? { observed_at: new Date(observationDate).toISOString() } : {})
+        }) }
+      )
+      setObservationValue('')
+      setObservationSource('')
+      setObservationDate('')
+      await loadEntityDetail(selectedGraphEntityId)
+      setNotice('Osservazione collegata al reperto. La provenienza è stata registrata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Registrazione osservazione non riuscita.')
     }
   }
 
@@ -2276,6 +2316,18 @@ export default function PostgresApp() {
                  <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !selectedGraphEntityId}><Plus size={14}/> Aggiungi attributo</button>
                </form>
                {entityDetail && <div className="pg-module-list">{entityDetail.attributes.map(item => <div className="pg-module" key={item.id}><div><b>{item.attribute_key}: {JSON.stringify(item.value)}</b><small>Provenienza: {item.provenance_reference}</small></div></div>)}</div>}
+               <div className="pg-divider"/>
+               <div className="pg-panel-head"><div><h2>Osservazioni forensi</h2><p>Registra un’osservazione collegandola a un reperto già acquisito e accessibile.</p></div><Activity size={18}/></div>
+               <form className="pg-stack-form" onSubmit={addEntityObservation}>
+                 <label>Reperto di riferimento<select required value={observationEvidenceId} onChange={event => setObservationEvidenceId(event.target.value)}><option value="">Seleziona reperto</option>{evidence.map(item => <option key={item.id} value={item.id}>{item.title} · {item.status} · {item.id.slice(0,8)}</option>)}</select></label>
+                 <label>Classificazione<select value={observationKind} onChange={event => setObservationKind(event.target.value as 'raw' | 'interpretation' | 'suggestion)}><option value="raw">Dato osservato</option><option value="interpretation">Interpretazione</option><option value="suggestion">Ipotesi / suggerimento</option></select></label>
+                 <label>Descrizione<textarea required rows={3} maxLength={12000} value={observationValue} onChange={event => setObservationValue(event.target.value)} placeholder="Descrivi ciò che è stato rilevato, separando fatti e interpretazioni…"/></label>
+                 <label>Riferimento puntuale alla fonte<input required maxLength={512} value={observationSource} onChange={event => setObservationSource(event.target.value)} placeholder="Pagina, timestamp, percorso, sezione o ID annotazione"/></label>
+                 <label>Confidenza (0–1)<input required type="number" min="0" max="1" step="0.05" value={observationConfidence} onChange={event => setObservationConfidence(event.target.value)}/></label>
+                 <label>Data e ora dell’osservazione (facoltativa)<input type="datetime-local" value={observationDate} onChange={event => setObservationDate(event.target.value)}/></label>
+                 <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !selectedGraphEntityId || evidence.length === 0}><Plus size={14}/> Registra osservazione</button>
+               </form>
+               {entityDetail && <div className="pg-module-list">{entityDetail.observations.map(item => <div className="pg-module" key={item.id}><div><b>{item.observation_kind.toUpperCase()} · {formatDate(item.observed_at)}</b><small>Reperto {item.evidence_id.slice(0,8)} · Fonte: {item.source_reference} · Confidenza {Math.round(item.confidence*100)}%</small><p>{JSON.stringify(item.value)}</p></div></div>)}</div>}
                <div className="pg-divider"/>
                <div className="pg-panel-head"><div><h2>Separazione selettiva</h2><p>Carica i record dell’entità e scegli soltanto quelli da trasferire in una nuova entità.</p></div><Users size={18}/></div>
                <div className="pg-stack-form">
