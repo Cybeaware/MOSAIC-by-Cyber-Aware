@@ -1,6 +1,7 @@
 """Worker agent MOSAIC per moduli locali allowlist."""
 from __future__ import annotations
 
+import json
 import multiprocessing
 import os
 import random
@@ -11,6 +12,10 @@ import threading
 import httpx
 
 from app.modules.builtin import run_builtin
+
+
+MAX_MODULE_INPUT_BYTES = 1_048_576
+MAX_MODULE_OUTPUT_BYTES = 1_048_576
 
 
 def _required(name: str) -> str:
@@ -79,7 +84,13 @@ def _heartbeat_loop(
 def _run_builtin_process(module_key: str, input_parameters: dict, sender) -> None:
     """Esegue il modulo in un processo isolato e restituisce solo dati serializzabili."""
     try:
-        sender.send({"ok": True, "output": run_builtin(module_key, input_parameters)})
+        output = run_builtin(module_key, input_parameters)
+        if not isinstance(output, dict):
+            raise ValueError("MODULE_OUTPUT_NOT_OBJECT")
+        encoded = json.dumps(output, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > MAX_MODULE_OUTPUT_BYTES:
+            raise ValueError("MODULE_OUTPUT_TOO_LARGE")
+        sender.send({"ok": True, "output_json": encoded})
     except Exception as exc:
         sender.send({"ok": False, "error_type": type(exc).__name__})
     finally:
@@ -90,6 +101,14 @@ def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_s
     """Applica un limite hard al modulo: un thread Python non può essere terminato in sicurezza."""
     if not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 60:
         raise ValueError("JOB_TIMEOUT_OUT_OF_RANGE")
+    if not isinstance(input_parameters, dict):
+        raise ValueError("MODULE_INPUT_NOT_OBJECT")
+    try:
+        encoded_input = json.dumps(input_parameters, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MODULE_INPUT_NOT_SERIALIZABLE") from exc
+    if len(encoded_input.encode("utf-8")) > MAX_MODULE_INPUT_BYTES:
+        raise ValueError("MODULE_INPUT_TOO_LARGE")
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
@@ -118,7 +137,12 @@ def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_s
             process.join(timeout=2)
         if not response.get("ok"):
             raise RuntimeError(f"MODULE_{response.get('error_type', 'EXECUTION_ERROR').upper()}")
-        output = response.get("output")
+        output_json = response.get("output_json")
+        if not isinstance(output_json, str):
+            raise RuntimeError("MODULE_OUTPUT_NOT_OBJECT")
+        if len(output_json.encode("utf-8")) > MAX_MODULE_OUTPUT_BYTES:
+            raise RuntimeError("MODULE_OUTPUT_TOO_LARGE")
+        output = json.loads(output_json)
         if not isinstance(output, dict):
             raise RuntimeError("MODULE_OUTPUT_NOT_OBJECT")
         return output
