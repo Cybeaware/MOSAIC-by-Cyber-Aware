@@ -507,6 +507,41 @@ def verify_evidence(
     }
 
 
+def _order_custody_events(events: list) -> tuple[list, bool]:
+    """Ricostruisce l'ordine tramite previous_hash, non tramite timestamp o UUID."""
+    if not events:
+        return [], True
+
+    by_previous: dict[str | None, list] = {}
+    hashes: set[str] = set()
+    for event in events:
+        if event.event_hash in hashes:
+            return [], False
+        hashes.add(event.event_hash)
+        by_previous.setdefault(event.previous_hash, []).append(event)
+
+    roots = by_previous.get(None, [])
+    if len(roots) != 1:
+        return [], False
+
+    ordered = []
+    current = roots[0]
+    visited: set[str] = set()
+    while current is not None:
+        if current.event_hash in visited:
+            return [], False
+        visited.add(current.event_hash)
+        ordered.append(current)
+        successors = by_previous.get(current.event_hash, [])
+        if len(successors) > 1:
+            return [], False
+        current = successors[0] if successors else None
+
+    if len(ordered) != len(events):
+        return [], False
+    return ordered, True
+
+
 def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
     """Verifica collegamenti e hash della catena; non certifica veridicità o completezza."""
     previous_hash = None
@@ -658,14 +693,14 @@ def get_evidence_provenance(
         )
         .order_by(EvidenceFile.created_at, EvidenceFile.id)
     ).all()
-    events = db.scalars(
+    stored_events = db.scalars(
         select(CustodyEvent)
         .where(
             CustodyEvent.evidence_id == evidence.id,
             CustodyEvent.installation_id == actor.installation_id,
         )
-        .order_by(CustodyEvent.occurred_at, CustodyEvent.id)
     ).all()
+    events, links_valid = _order_custody_events(stored_events)
     validations = db.scalars(
         select(EvidenceValidation)
         .where(
@@ -674,7 +709,7 @@ def get_evidence_provenance(
         )
         .order_by(EvidenceValidation.validated_at, EvidenceValidation.id)
     ).all()
-    chain_valid = _custody_chain_integrity(events, evidence.id)
+    chain_valid = links_valid and _custody_chain_integrity(events, evidence.id)
     append_resource_access_event(
         db,
         installation_id=actor.installation_id,
