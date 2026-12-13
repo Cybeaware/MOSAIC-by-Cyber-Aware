@@ -2125,6 +2125,24 @@ export default function PostgresApp() {
           {view === 'Knowledge graph' && <>
             <section className="pg-welcome"><div><div className="pg-eyebrow">ENTITY RESOLUTION / KNOWLEDGE GRAPH</div><h1>Knowledge Graph<span>.</span></h1><p>Entità e relazioni rimangono circoscritte alla singola indagine.</p></div><div className="pg-counter"><GitBranch size={18}/><b>{entities.length}</b><small>entità</small></div></section>
             <div className="pg-toolbar"><label className="pg-select-label">Indagine<select value={selectedInvestigationId} onChange={event => setSelectedInvestigationId(event.target.value)}><option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="pg-secondary" onClick={() => void loadInvestigationData(selectedInvestigationId)}><RefreshCw size={14}/> Aggiorna</button></div>
+            <section className="pg-panel pg-network-panel">
+              <div className="pg-panel-head"><div><h2>Mappa delle entità</h2><p>Vista sintetica del grafo: seleziona un nodo per aprire i suoi dati e le connessioni registrate.</p></div><span className="pg-status">{relationships.length} relazioni</span></div>
+              {entities.length === 0 ? <div className="pg-empty"><GitBranch size={22}/><b>Il grafo è vuoto</b><p>Crea la prima entità per iniziare a costruire la mappa dell’indagine.</p></div> : <>
+                <div className="pg-network-grid">
+                  {entities.map(entity => {
+                    const connected = relationships.filter(link => link.source_entity_id === entity.id || link.target_entity_id === entity.id)
+                    return <button type="button" key={entity.id} className={selectedGraphEntityId === entity.id ? 'pg-network-node selected' : 'pg-network-node'} onClick={() => { setSelectedGraphEntityId(entity.id); setGraphCorrelations([]); setTemporalCorrelations([]); void loadEntityDetail(entity.id); void loadResolutionHistory(entity.id) }}>
+                      <span className="pg-network-node-type">{entity.entity_type.replaceAll('_',' ')}</span><b>{entity.display_label}</b><small>{entity.resolution_status} · v{entity.version}</small><span className="pg-network-node-links"><GitBranch size={12}/>{connected.length} connessioni</span>
+                    </button>
+                  })}
+                </div>
+                <div className="pg-network-legend"><span><i className="pg-dot active"/> Entità selezionata</span><span><i className="pg-dot"/> Entità disponibili</span><span>Le connessioni sono mostrate nel registro sottostante.</span></div>
+                <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>SORGENTE</th><th>RELAZIONE</th><th>DESTINAZIONE</th><th>CONFIDENZA</th><th>STATO</th></tr></thead><tbody>
+                  {relationships.map(link => <tr key={link.id}><td>{entities.find(item => item.id === link.source_entity_id)?.display_label || 'Entità non disponibile'}</td><td>{link.relationship_type}</td><td>{entities.find(item => item.id === link.target_entity_id)?.display_label || 'Entità non disponibile'}</td><td>{Math.round(link.confidence * 100)}%</td><td><span className="pg-status">{link.verification_status}</span></td></tr>)}
+                  {relationships.length === 0 && <tr><td colSpan={5}>Nessuna relazione registrata. Usa il modulo di creazione per collegare due entità.</td></tr>}
+                </tbody></table></div>
+              </>}
+            </section>
             <div className="pg-graph-grid">
               <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova entità</h2><p>Le nuove entità restano sotto revisione.</p></div><Users size={18}/></div><form className="pg-stack-form" onSubmit={createEntity}><label>Tipo<select value={entityType} onChange={event => setEntityType(event.target.value)}><option value="person">Persona</option><option value="organization">Organizzazione</option><option value="domain">Dominio</option><option value="ip_address">Indirizzo IP</option><option value="account">Account</option><option value="location">Luogo</option><option value="other">Altro</option></select></label><label>Etichetta<input required value={entityLabel} onChange={event => setEntityLabel(event.target.value)} placeholder="Nome o identificativo"/></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId}><Plus size={15}/> Crea entità</button></form></section>
               <section className="pg-panel">
