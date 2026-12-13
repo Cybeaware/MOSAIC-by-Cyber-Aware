@@ -184,3 +184,7 @@
 
 .pg-link-button{padding:0;border:0;background:transparent;color:#b9adff;text-align:left;text-decoration:underline;cursor:pointer;font:inherit}
 .pg-link-button:hover{color:#e0d9ff}
+
+
+.pg-review-note{display:flex;flex-direction:column;gap:6px;margin:12px 0;color:#aab6cb;font-size:11px}
+.pg-review-note textarea{width:100%;min-height:54px;padding:10px;border:1px solid #29364d;border-radius:8px;background:#0d1523;color:#dce5f4;resize:vertical;font:inherit}
