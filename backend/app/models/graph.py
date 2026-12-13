@@ -35,7 +35,19 @@ class Entity(UUIDPrimaryKey, TimestampMixin, Base):
             name="fk_entities_investigation_scope",
         ),
         UniqueConstraint("id", "investigation_id", "installation_id", name="uq_entities_investigation_scope"),
-        CheckConstraint("resolution_status IN ('resolved', 'under_review')", name="valid_resolution_status"),
+        ForeignKeyConstraint(
+            ["canonical_entity_id", "investigation_id", "installation_id"],
+            ["graph.entities.id", "graph.entities.investigation_id", "graph.entities.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_entities_canonical_entity_scope",
+        ),
+        CheckConstraint("resolution_status IN ('resolved', 'under_review', 'merged')", name="valid_resolution_status"),
+        CheckConstraint(
+            "(resolution_status = 'merged' AND canonical_entity_id IS NOT NULL) OR "
+            "(resolution_status <> 'merged' AND canonical_entity_id IS NULL)",
+            name="valid_entity_canonical_pointer",
+        ),
+        CheckConstraint("canonical_entity_id IS NULL OR canonical_entity_id <> id", name="no_entity_self_merge"),
         {"schema": "graph"},
     )
 
@@ -44,6 +56,7 @@ class Entity(UUIDPrimaryKey, TimestampMixin, Base):
     installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
     display_label: Mapped[str] = mapped_column(String(255), nullable=False)
+    canonical_entity_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     resolution_status: Mapped[str] = mapped_column(String(24), nullable=False, default="under_review")
     version: Mapped[int] = mapped_column(default=1, nullable=False)
 
