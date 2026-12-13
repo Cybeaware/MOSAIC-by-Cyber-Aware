@@ -208,6 +208,14 @@ def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_s
             process.join(timeout=2)
 
 
+def _validate_module_execution_policy(isolation_required: bool, execution_mode: str) -> None:
+    """Blocca il fallback a processi locali quando il manifest richiede container."""
+    if isolation_required and execution_mode != "container":
+        raise RuntimeError("MODULE_CONTAINER_ISOLATION_REQUIRED")
+    if execution_mode not in {"process", "container"}:
+        raise RuntimeError("MODULE_EXECUTION_MODE_INVALID")
+
+
 def _execute_job(
     client: httpx.Client,
     job: dict,
@@ -240,8 +248,7 @@ def _execute_job(
         heartbeat_thread.start()
         isolation_required = bool(job.get("isolation_required", False))
         execution_mode = os.environ.get("MOSAIC_MODULE_EXECUTION_MODE", "process").strip().lower()
-        if isolation_required and execution_mode != "container":
-            raise RuntimeError("MODULE_CONTAINER_ISOLATION_REQUIRED")
+        _validate_module_execution_policy(isolation_required, execution_mode)
         result = _run_builtin_with_timeout(
             job["module_key"],
             job["input_parameters"],
