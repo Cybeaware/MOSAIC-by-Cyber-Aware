@@ -784,6 +784,76 @@ def get_evidence_provenance(
     }
 
 
+@router.get("/api/v1/evidence/{evidence_id}/files/{file_id}/download")
+def download_evidence_file(
+    evidence_id: str,
+    file_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Scarica una specifica versione/file (originale o derivato) senza ambiguità."""
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.download")
+    evidence_file = db.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.id == file_id,
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+        )
+    )
+    if evidence_file is None:
+        raise HTTPException(status_code=404, detail="File evidenza non trovato.")
+    if evidence_file.hash_algorithm.lower() != "sha256" or not re.fullmatch(
+        r"[a-fA-F0-9]{64}", evidence_file.content_hash or ""
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Digest SHA-256 registrato non valido: download bloccato.",
+        )
+    storage = _storage_or_503(evidence_file.storage_backend)
+    try:
+        object_exists = storage.exists(
+            evidence_file.storage_key, evidence_file.storage_version_id
+        )
+    except Exception as exc:
+        logger.exception("Controllo storage fallito per evidence file %s", evidence_file.id)
+        raise HTTPException(
+            status_code=503, detail="Storage evidenze temporaneamente non disponibile."
+        ) from exc
+    if not object_exists:
+        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+
+    append_resource_access_event(
+        db,
+        installation_id=actor.installation_id,
+        actor_user_id=actor.user_id,
+        action="evidence.file.download",
+        resource_type="evidence_file",
+        resource_id=evidence_file.id,
+        details={
+            "evidence_id": str(evidence.id),
+            "file_role": evidence_file.file_role,
+            "version": evidence_file.version,
+            "content_hash": evidence_file.content_hash,
+            "storage_backend": evidence_file.storage_backend,
+            "storage_version_id": evidence_file.storage_version_id,
+        },
+    )
+    db.commit()
+    encoded_filename = quote(evidence_file.original_filename, safe="")
+    return StreamingResponse(
+        storage.iter_chunks(
+            evidence_file.storage_key,
+            evidence_file.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ),
+        media_type=evidence_file.media_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
+            "X-Content-SHA256": evidence_file.content_hash.lower(),
+        },
+    )
+
+
 @router.get("/api/v1/evidence/{evidence_id}/download")
 def download_evidence(
     evidence_id: str,
