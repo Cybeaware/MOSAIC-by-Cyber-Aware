@@ -121,3 +121,49 @@ def test_worker_lifecycle_requires_attempt_fencing_header():
         assert attempt_header is not None
         assert attempt_header["in"] == "header"
         assert attempt_header["required"] is True
+
+
+
+def test_indicator_normalizer_canonicalizes_ip_domain_email_and_username():
+    from app.modules.indicator_normalize import normalize_indicator
+
+    assert normalize_indicator({"indicator_type": "ip", "value": "2001:0db8::1"})["normalized_value"] == "2001:db8::1"
+    domain = normalize_indicator({"indicator_type": "domain", "value": "BÜCHER.example."})
+    assert domain["normalized_value"] == "xn--bcher-kva.example"
+    assert normalize_indicator({"indicator_type": "email", "value": "Analyst@Example.COM"})["normalized_value"] == "analyst@example.com"
+    assert normalize_indicator({"indicator_type": "username", "value": "@Cyber_Aware"})["normalized_value"] == "cyber_aware"
+
+
+def test_indicator_normalizer_redacts_url_query_values_and_keeps_provenance_hash():
+    from app.modules.indicator_normalize import normalize_indicator
+
+    raw = "https://Example.org/search?token=do-not-leak#top"
+    result = normalize_indicator({"indicator_type": "url", "value": raw})
+    assert result["normalized_value"] == "https://example.org/search?[redacted]"
+    assert "do-not-leak" not in str(result)
+    assert result["metadata"]["query_parameter_count"] == 1
+    assert len(result["original_value_sha256"]) == 64
+
+
+@pytest.mark.parametrize(("kind", "value"), [
+    ("ip", "999.1.1.1"),
+    ("domain", "https://example.org"),
+    ("domain", "*.example.org"),
+    ("email", "not-an-email"),
+    ("url", "file:///etc/passwd"),
+    ("username", "bad name"),
+])
+def test_indicator_normalizer_rejects_malformed_values(kind, value):
+    from app.modules.indicator_normalize import normalize_indicator
+
+    with pytest.raises(ValueError):
+        normalize_indicator({"indicator_type": kind, "value": value})
+
+
+def test_indicator_normalizer_manifest_is_local_and_network_disabled():
+    from app.modules.indicator_normalize import MANIFEST
+    manifest = ModuleManifest.model_validate(MANIFEST)
+    assert manifest.module_key == "fixture.indicator_normalize"
+    assert manifest.network_policy == "none"
+    assert manifest.sources[0].source_type == "local_fixture"
+    assert manifest.required_permissions == ["analysis.execute"]
