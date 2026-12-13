@@ -624,6 +624,53 @@ def review_relationship(
     return _relationship_json(item)
 
 
+
+@router.get("/entities/{entity_id}/resolution-history")
+def entity_resolution_history(
+    investigation_id: str,
+    entity_id: UUID,
+    limit: int = Query(default=100, ge=1, le=500),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Restituisce gli eventi di merge/split che coinvolgono l'entità."""
+    _authorized_investigation(db, actor, investigation_id, "graph.read")
+    entity = db.scalar(select(Entity).where(
+        Entity.id == entity_id,
+        Entity.investigation_id == investigation_id,
+        Entity.installation_id == actor.installation_id,
+    ))
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+    events = db.scalars(
+        select(EntityResolutionEvent).where(
+            EntityResolutionEvent.investigation_id == investigation_id,
+            EntityResolutionEvent.installation_id == actor.installation_id,
+        ).order_by(EntityResolutionEvent.occurred_at.desc(), EntityResolutionEvent.id.desc()).limit(5000)
+    ).all()
+    entity_id_text = str(entity_id)
+    matches = [
+        item for item in events
+        if entity_id_text in {
+            item.details.get("source_entity_id"),
+            item.details.get("canonical_entity_id"),
+            item.details.get("new_entity_id"),
+        }
+    ][:limit]
+    return {
+        "entity_id": entity_id_text,
+        "count": len(matches),
+        "events": [{
+            "id": str(item.id),
+            "operation": item.operation,
+            "actor_reference": item.actor_reference,
+            "occurred_at": item.occurred_at,
+            "details": item.details,
+            "event_hash": item.event_hash,
+        } for item in matches],
+    }
+
+
 @router.get("/export")
 def export_graph_json(
     investigation_id: str,
