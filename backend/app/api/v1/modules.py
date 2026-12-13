@@ -34,6 +34,19 @@ def _validate_json_schema(schema: dict, label: str) -> None:
         raise HTTPException(status_code=422, detail=f"JSON Schema {label} non valido: {message}") from exc
 
 
+def _manifest_hash_matches(manifest: object, expected_hash: object) -> bool:
+    """Confronta l'hash canonico persistito senza accettare JSON non deterministico."""
+    if not isinstance(manifest, dict) or not isinstance(expected_hash, str) or len(expected_hash) != 64:
+        return False
+    try:
+        canonical = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        )
+    except (TypeError, ValueError):
+        return False
+    return sha256(canonical.encode("utf-8")).hexdigest() == expected_hash
+
+
 def _serialize(definition: ModuleDefinition, version: ModuleVersion | None = None) -> dict:
     item = {
         "id": str(definition.id),
@@ -182,6 +195,12 @@ def publish_module(
     )
     if module_version is None or module_version.status == "revoked":
         raise HTTPException(status_code=404, detail="Versione non trovata o revocata.")
+
+    if not _manifest_hash_matches(module_version.manifest, module_version.manifest_hash):
+        raise HTTPException(
+            status_code=409,
+            detail="Integrità del manifest non verificata: pubblicazione bloccata.",
+        )
 
     from app.modules.manifest import ModuleManifest
     try:
