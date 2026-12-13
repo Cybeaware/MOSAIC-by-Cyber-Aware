@@ -280,6 +280,8 @@ export default function PostgresApp() {
   const [relationshipSource, setRelationshipSource] = useState('')
   const [relationshipTarget, setRelationshipTarget] = useState('')
   const [relationshipType, setRelationshipType] = useState('associated_with')
+  const [relationshipConfidence, setRelationshipConfidence] = useState('0.5')
+  const [relationshipProvenance, setRelationshipProvenance] = useState('')
   const [busy, setBusy] = useState(false)
   const [apiOnline, setApiOnline] = useState(false)
   const [error, setError] = useState('')
@@ -732,6 +734,15 @@ export default function PostgresApp() {
   async function createRelationship(event: FormEvent) {
     event.preventDefault()
     if (!selectedInvestigationId) return
+    if (!relationshipSource || !relationshipTarget || relationshipSource === relationshipTarget) {
+      setError('Seleziona due entità distinte per creare una relazione.')
+      return
+    }
+    const confidence = Number(relationshipConfidence)
+    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1 || !relationshipProvenance.trim()) {
+      setError('Inserisci una confidenza tra 0 e 1 e un riferimento di provenienza.')
+      return
+    }
     try {
       const created = await api<RelationshipItem>(
         `/api/v1/investigations/${selectedInvestigationId}/graph/relationships`,
@@ -742,12 +753,13 @@ export default function PostgresApp() {
             source_entity_id: relationshipSource,
             target_entity_id: relationshipTarget,
             relationship_type: relationshipType,
-            confidence: 0.5,
-            provenance_reference: 'manual-analyst-entry'
+            confidence,
+            provenance_reference: relationshipProvenance.trim()
           })
         }
       )
       setRelationships(items => [...items, created])
+      setRelationshipProvenance('')
       setNotice('Relazione salvata come suggerita, non come fatto verificato.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Creazione relazione non riuscita.')
@@ -2179,7 +2191,7 @@ export default function PostgresApp() {
                </div>
                <p className="pg-disclaimer">I punteggi sono euristici, non probabilità. La prossimità temporale non dimostra causalità, identità o relazione. Ogni correlazione richiede verifica umana.</p>
              </section>
-             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
+             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti e richiedono revisione umana.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.filter(item => item.resolution_status !== 'merged').map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required maxLength={100} value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.filter(item => item.resolution_status !== 'merged' && item.id !== relationshipSource).map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Confidenza (0–1)<input required type="number" min="0" max="1" step="0.05" value={relationshipConfidence} onChange={event => setRelationshipConfidence(event.target.value)}/></label><label>Riferimento di provenienza<input required maxLength={512} value={relationshipProvenance} onChange={event => setRelationshipProvenance(event.target.value)} placeholder="ID reperto, fonte o riferimento verificabile"/></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.filter(item => item.resolution_status !== 'merged').length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
             </div>
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Entità</h2><p>Gli identificativi e gli attributi sono collegati alla loro provenienza.</p></div><span className="pg-status">{entities.length} record</span></div>
               {entities.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessuna entità</b><p>Aggiungi la prima entità all’indagine.</p></div> : <div className="pg-entity-grid">{entities.map(item => <div className="pg-entity" key={item.id}><span>{item.entity_type}</span><b>{item.display_label}</b><small>{item.resolution_status}</small></div>)}</div>}
