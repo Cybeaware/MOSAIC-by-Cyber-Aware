@@ -47,6 +47,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-MOSAIC-Installation-ID", "Idempotency-Key"],
+    expose_headers=["X-Content-SHA256", "Content-Disposition"],
 )
 
 app.include_router(auth_router)
