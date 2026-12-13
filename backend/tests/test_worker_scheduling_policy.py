@@ -182,6 +182,19 @@ def test_malformed_allowed_regions_fails_closed(job, manifest, worker):
     manifest["allowed_regions"] = "eu"
     assert not _worker_compatible_with_job(job, manifest, worker)
 
+def test_isolation_required_module_needs_container_capability(job, manifest, worker):
+    manifest["isolation_required"] = True
+    assert not _worker_compatible_with_job(job, manifest, worker)
+    worker.capabilities["capabilities"].append("module_container_runtime")
+    assert _worker_compatible_with_job(job, manifest, worker)
+
+
+@pytest.mark.parametrize("value", ["false", 1, None, []])
+def test_invalid_isolation_policy_fails_closed(job, manifest, worker, value):
+    manifest["isolation_required"] = value
+    assert not _worker_compatible_with_job(job, manifest, worker)
+
+
 
 def test_data_region_inheritance_prefers_investigation_then_organization_then_installation():
     from app.api.internal_worker import _effective_data_region
