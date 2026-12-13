@@ -57,3 +57,12 @@ def test_graph_entity_split_route_is_registered():
     assert split_path in paths
     schema = paths[split_path]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert schema
+
+
+
+def test_graph_entity_resolution_history_route_is_registered():
+    paths = app.openapi()["paths"]
+    history_path = "/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/resolution-history"
+    assert history_path in paths
+    parameters = {item["name"]: item for item in paths[history_path]["get"]["parameters"]}
+    assert parameters["limit"]["schema"]["maximum"] == 500
