@@ -47,3 +47,15 @@ def test_module_timeout_rejects_values_outside_server_policy(timeout_seconds):
 
     with pytest.raises(ValueError, match="JOB_TIMEOUT_OUT_OF_RANGE"):
         _run_builtin_with_timeout("fixture.text_metrics", {"text": "safe"}, timeout_seconds)
+
+
+def test_builtin_module_runs_in_isolated_process_with_result():
+    from app.worker_agent import _run_builtin_with_timeout
+
+    result = _run_builtin_with_timeout(
+        "fixture.text_metrics",
+        {"text": "MOSAIC worker"},
+        10,
+    )
+    assert result["character_count"] == 13
+    assert result["word_count"] == 2
