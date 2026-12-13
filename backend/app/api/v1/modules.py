@@ -224,6 +224,52 @@ def publish_module(
     return _serialize(definition, module_version)
 
 
+@router.post("/{module_key}/{version}/revoke")
+def revoke_module_version(
+    module_key: str,
+    version: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Revoca una singola versione senza disattivare le altre versioni attive."""
+    _require_manager(actor)
+    definition = db.scalar(
+        select(ModuleDefinition).where(ModuleDefinition.module_key == module_key).with_for_update()
+    )
+    if definition is None or definition.status == "revoked":
+        raise HTTPException(status_code=404, detail="Modulo non trovato o già revocato.")
+    module_version = db.scalar(
+        select(ModuleVersion).where(
+            ModuleVersion.module_id == definition.id,
+            ModuleVersion.version == version,
+        ).with_for_update()
+    )
+    if module_version is None:
+        raise HTTPException(status_code=404, detail="Versione non trovata.")
+
+    if module_version.status != "revoked":
+        now = datetime.now(timezone.utc)
+        module_version.status = "revoked"
+        module_version.revoked_at = now
+        remaining_active = db.scalar(
+            select(ModuleVersion.id).where(
+                ModuleVersion.module_id == definition.id,
+                ModuleVersion.status == "active",
+                ModuleVersion.id != module_version.id,
+            ).limit(1)
+        )
+        if remaining_active is None:
+            definition.status = "draft"
+            definition.updated_at = now
+        db.commit()
+    return {
+        "module_key": module_key,
+        "version": version,
+        "status": module_version.status,
+        "module_status": definition.status,
+    }
+
+
 @router.post("/{module_key}/revoke")
 def revoke_module(
     module_key: str,
