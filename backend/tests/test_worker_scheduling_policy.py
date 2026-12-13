@@ -210,3 +210,24 @@ def test_data_region_rejects_blank_explicit_value():
 
     with pytest.raises(ValueError, match="DATA_REGION_INVALID"):
         _effective_data_region("  ", "eu", "eu")
+
+
+def test_module_manifest_integrity_accepts_canonical_sha256():
+    import json
+    from hashlib import sha256
+    from app.api.internal_worker import _module_manifest_hash_is_valid
+
+    manifest = {"module_key": "fixture.demo", "version": "1.0.0"}
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    digest = sha256(canonical.encode("utf-8")).hexdigest()
+    assert _module_manifest_hash_is_valid(manifest, digest)
+
+
+def test_module_manifest_integrity_rejects_tampering_and_invalid_hash():
+    from app.api.internal_worker import _module_manifest_hash_is_valid
+
+    assert not _module_manifest_hash_is_valid(
+        {"module_key": "fixture.demo", "version": "2.0.0"}, "0" * 64
+    )
+    assert not _module_manifest_hash_is_valid({"module_key": "fixture.demo"}, None)
+    assert not _module_manifest_hash_is_valid({"value": float("nan")}, "0" * 64)
