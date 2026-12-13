@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 
-from app.modules.url_inspect import inspect_url
+from app.modules.url_inspect import inspect_url\nfrom app.modules.indicator_normalize import normalize_indicator
 
 
 def run_builtin(module_key: str, parameters: dict) -> dict:
