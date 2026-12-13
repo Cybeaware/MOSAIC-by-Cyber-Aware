@@ -720,13 +720,27 @@ export default function PostgresApp() {
         }
       })
       if (!response.ok) throw new Error('Download non autorizzato o file non disponibile.')
+      const expectedHash = response.headers.get('X-Content-SHA256')?.trim().toLowerCase()
+      if (!expectedHash || !/^[a-f0-9]{64}$/.test(expectedHash)) {
+        throw new Error('Download bloccato: hash SHA-256 atteso assente o non valido.')
+      }
       const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
+      const bytes = await blob.arrayBuffer()
+      const digest = await crypto.subtle.digest('SHA-256', bytes)
+      const actualHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
+      if (actualHash !== expectedHash) {
+        throw new Error('Download bloccato: SHA-256 dei byte ricevuti diverso da quello registrato.')
+      }
+      const verifiedBlob = new Blob([bytes], { type: blob.type || 'application/octet-stream' })
+      const url = URL.createObjectURL(verifiedBlob)
       const anchor = document.createElement('a')
       anchor.href = url
       anchor.download = item.filename || item.title || 'evidence.bin'
+      document.body.appendChild(anchor)
       anchor.click()
-      URL.revokeObjectURL(url)
+      anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setNotice('Download completato: SHA-256 dei byte ricevuti corrispondente al digest registrato.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Download non riuscito.')
     }
