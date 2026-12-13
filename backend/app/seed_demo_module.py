@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.db.session import SessionLocal
 from app.models import ModuleDefinition, ModuleVersion
-from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST
+from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST\nfrom app.modules.indicator_normalize import MANIFEST as INDICATOR_NORMALIZE_MANIFEST
 
 
 MANIFEST = {
@@ -59,7 +59,7 @@ MANIFEST = {
     "includes_exfiltration": False,
 }
 
-MANIFESTS = (MANIFEST, URL_INSPECT_MANIFEST)
+MANIFESTS = (MANIFEST, URL_INSPECT_MANIFEST, INDICATOR_NORMALIZE_MANIFEST)
 
 
 def _seed_manifest(db, manifest: dict) -> None:
@@ -113,7 +113,7 @@ def main() -> None:
     with SessionLocal.begin() as db:
         for manifest in MANIFESTS:
             _seed_manifest(db, manifest)
-    print("Moduli fixture.text_metrics e fixture.url_inspect disponibili (nessuna rete).")
+    print("Moduli fixture.text_metrics, fixture.url_inspect e fixture.indicator_normalize disponibili (nessuna rete).")
 
 
 if __name__ == "__main__":
