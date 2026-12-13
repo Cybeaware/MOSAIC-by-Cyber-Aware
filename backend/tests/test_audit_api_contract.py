@@ -60,3 +60,11 @@ def test_only_owner_and_admin_roles_receive_audit_read_permission():
     assert evaluate(principal("admin"), resource, "audit.read").decision == PolicyDecision.ALLOW
     assert evaluate(principal("operator"), resource, "audit.read").decision == PolicyDecision.DENY
     assert evaluate(principal("viewer"), resource, "audit.read").decision == PolicyDecision.DENY
+
+
+def test_investigation_activity_timeline_requires_authentication():
+    response = TestClient(app).get(
+        f"/api/v1/investigations/{uuid4()}/audit/events",
+        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
+    )
+    assert response.status_code == 401
