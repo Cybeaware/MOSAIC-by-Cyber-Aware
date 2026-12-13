@@ -73,6 +73,22 @@ def _effective_data_region(
     return None
 
 
+def _module_manifest_hash_is_valid(manifest: object, expected_hash: object) -> bool:
+    """Verifica l'integrità del manifest persistito prima di assegnare un job."""
+    if not isinstance(manifest, dict) or not isinstance(expected_hash, str):
+        return False
+    if len(expected_hash) != 64:
+        return False
+    try:
+        canonical = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        )
+    except (TypeError, ValueError):
+        return False
+    actual_hash = sha256(canonical.encode("utf-8")).hexdigest()
+    return actual_hash == expected_hash
+
+
 def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> bool:
     """Valuta in modo fail-closed capacità, versione e limiti del worker."""
     if not isinstance(manifest, dict) or not isinstance(worker.capabilities, dict):
@@ -565,6 +581,18 @@ def claim_next_job(
             continue
 
         manifest = module_version.manifest
+        if not _module_manifest_hash_is_valid(manifest, module_version.manifest_hash):
+            # Un manifest alterato o non serializzabile non deve mai raggiungere un worker.
+            job.status = "dead_letter"
+            job.completed_at = now
+            job.assigned_worker_id = None
+            job.next_attempt_at = None
+            _audit(db, worker, "module.manifest_integrity_failed", job.id, {
+                "module_key": module_definition.module_key,
+                "module_version": module_version.version,
+                "module_version_id": str(module_version.id),
+            }, actor_type="service", source="module-integrity-check")
+            continue
         investigation_region = db.scalar(
             select(Investigation.data_region).where(
                 Investigation.id == job.investigation_id,
