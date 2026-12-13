@@ -78,3 +78,56 @@ def test_module_input_rejects_non_object_payload():
 
     with pytest.raises(ValueError, match="MODULE_INPUT_NOT_OBJECT"):
         _run_builtin_with_timeout("fixture.text_metrics", ["not", "an", "object"], 10)
+
+
+def test_container_runner_uses_restricted_docker_flags(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import app.worker_agent as worker
+
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return SimpleNamespace(returncode=0, stdout=b'{"ok":true}')
+
+    monkeypatch.setenv("MOSAIC_MODULE_RUNNER_IMAGE", "mosaic-module-runner:1.0.0")
+    monkeypatch.setattr(worker.subprocess, "run", fake_run)
+    result = worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 5)
+
+    command = captured["command"]
+    assert result == {"ok": True}
+    assert "--network=none" in command
+    assert "--read-only" in command
+    assert "--cap-drop=ALL" in command
+    assert "--security-opt=no-new-privileges" in command
+    assert "--pids-limit=64" in command
+    assert "--pull=never" in command
+    assert captured["kwargs"]["timeout"] == 5
+    request = json.loads(captured["kwargs"]["input"])
+    assert request["module_key"] == "fixture.text_metrics"
+    assert request["input_parameters"] == {"text": "safe"}
+    assert "MOSAIC_WORKER_TOKEN" not in captured["kwargs"]["input"].decode()
+
+
+def test_container_runner_fails_closed_without_image(monkeypatch):
+    import app.worker_agent as worker
+
+    monkeypatch.delenv("MOSAIC_MODULE_RUNNER_IMAGE", raising=False)
+    with pytest.raises(RuntimeError, match="MODULE_RUNNER_IMAGE_NOT_CONFIGURED"):
+        worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 5)
+
+
+def test_container_runner_rejects_nonzero_exit(monkeypatch):
+    from types import SimpleNamespace
+    import app.worker_agent as worker
+
+    monkeypatch.setenv("MOSAIC_MODULE_RUNNER_IMAGE", "mosaic-module-runner:1.0.0")
+    monkeypatch.setattr(
+        worker.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=5, stdout=b"", stderr=b"private"),
+    )
+    with pytest.raises(RuntimeError, match="CONTAINER_MODULE_EXECUTION_FAILED"):
+        worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 5)
