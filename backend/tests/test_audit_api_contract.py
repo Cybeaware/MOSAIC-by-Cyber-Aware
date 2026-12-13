@@ -14,6 +14,7 @@ def test_audit_integrity_routes_are_registered():
     assert "/api/v1/audit/checkpoints/{checkpoint_id}/verify" in paths
     assert "/api/v1/audit/public-key" in paths
     assert "/api/v1/investigations/{investigation_id}/audit/integrity" in paths
+    assert "/api/v1/investigations/{investigation_id}/audit/events" in paths
     assert "/api/v1/investigations/{investigation_id}/evidence/{evidence_id}/custody/integrity" in paths
 
 
