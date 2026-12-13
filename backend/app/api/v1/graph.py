@@ -353,6 +353,135 @@ def review_entity_correlation(
     return _correlation_json(item)
 
 
+class RelationshipReview(BaseModel):
+    verification_status: str = Field(pattern="^(verified|disputed|rejected)$")
+    review_note: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/relationships/{relationship_id}/review")
+def review_relationship(
+    investigation_id: str,
+    relationship_id: UUID,
+    payload: RelationshipReview,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Registra una decisione esplicita e tracciata su una relazione proposta."""
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.verify")
+    item = db.scalar(
+        select(Relationship).where(
+            Relationship.id == relationship_id,
+            Relationship.investigation_id == investigation.id,
+            Relationship.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Relazione non trovata.")
+    if item.verification_status != "suggested":
+        raise HTTPException(status_code=409, detail="La relazione è già stata esaminata.")
+    item.verification_status = payload.verification_status
+    _activity(db, investigation, str(actor.user_id), "graph.relationship.reviewed", {
+        "relationship_id": str(item.id),
+        "verification_status": item.verification_status,
+        "review_note": payload.review_note,
+    })
+    db.commit()
+    db.refresh(item)
+    return _relationship_json(item)
+
+
+@router.get("/export")
+def export_graph_json(
+    investigation_id: str,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Esporta il grafo dell'indagine; le osservazioni seguono evidence.read."""
+    _authorized_investigation(db, actor, investigation_id, "graph.read")
+    entities = db.scalars(
+        select(Entity).where(
+            Entity.investigation_id == investigation_id,
+            Entity.installation_id == actor.installation_id,
+        ).order_by(Entity.created_at).limit(5001)
+    ).all()
+    if len(entities) > 5000:
+        raise HTTPException(status_code=413, detail="Grafo troppo grande per l'esportazione singola.")
+    entity_ids = [item.id for item in entities]
+    relationships = db.scalars(
+        select(Relationship).where(
+            Relationship.investigation_id == investigation_id,
+            Relationship.installation_id == actor.installation_id,
+        ).order_by(Relationship.created_at).limit(10001)
+    ).all()
+    correlations = db.scalars(
+        select(Correlation).where(
+            Correlation.investigation_id == investigation_id,
+            Correlation.installation_id == actor.installation_id,
+        ).order_by(Correlation.created_at).limit(10001)
+    ).all()
+    identifiers = db.scalars(
+        select(Identifier).where(
+            Identifier.investigation_id == investigation_id,
+            Identifier.installation_id == actor.installation_id,
+            Identifier.entity_id.in_(entity_ids),
+        ).order_by(Identifier.id).limit(20001)
+    ).all() if entity_ids else []
+    attributes = db.scalars(
+        select(EntityAttribute).where(
+            EntityAttribute.investigation_id == investigation_id,
+            EntityAttribute.installation_id == actor.installation_id,
+            EntityAttribute.entity_id.in_(entity_ids),
+        ).order_by(EntityAttribute.id).limit(20001)
+    ).all() if entity_ids else []
+    observations = db.scalars(
+        select(Observation).where(
+            Observation.investigation_id == investigation_id,
+            Observation.installation_id == actor.installation_id,
+            Observation.entity_id.in_(entity_ids),
+        ).order_by(Observation.observed_at, Observation.id).limit(20001)
+    ).all() if entity_ids else []
+    if len(relationships) > 10000 or len(correlations) > 10000 or len(identifiers) > 20000 or len(attributes) > 20000 or len(observations) > 20000:
+        raise HTTPException(status_code=413, detail="Grafo troppo grande per l'esportazione singola.")
+
+    visible_observations = []
+    for item in observations:
+        try:
+            _evidence_context(db, actor, str(item.evidence_id), "evidence.read")
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                continue
+            raise
+        visible_observations.append({
+            "id": str(item.id), "entity_id": str(item.entity_id),
+            "evidence_id": str(item.evidence_id), "observation_kind": item.observation_kind,
+            "source_reference": item.source_reference, "observed_at": item.observed_at,
+            "confidence": float(item.confidence), "value": item.value,
+        })
+    return {
+        "schema_version": "mosaic.graph-export.v1",
+        "investigation_id": str(investigation_id),
+        "exported_at": datetime.now(timezone.utc),
+        "entities": [_entity_json(item) for item in entities],
+        "relationships": [_relationship_json(item) for item in relationships],
+        "correlations": [_correlation_json(item) for item in correlations],
+        "identifiers": [{
+            "id": str(item.id), "entity_id": str(item.entity_id),
+            "identifier_type": item.identifier_type, "value": item.value,
+            "normalized_value": item.normalized_value,
+            "provenance_reference": item.provenance_reference,
+            "valid_from": item.valid_from, "valid_to": item.valid_to,
+        } for item in identifiers],
+        "attributes": [{
+            "id": str(item.id), "entity_id": str(item.entity_id),
+            "attribute_key": item.attribute_key, "value": item.value,
+            "provenance_reference": item.provenance_reference,
+            "valid_from": item.valid_from, "valid_to": item.valid_to,
+        } for item in attributes],
+        "observations": visible_observations,
+        "omitted_observations_without_evidence_access": len(observations) - len(visible_observations),
+    }
+
+
 @router.get("/entities/{entity_id}")
 def get_entity_detail(
     investigation_id: str,
