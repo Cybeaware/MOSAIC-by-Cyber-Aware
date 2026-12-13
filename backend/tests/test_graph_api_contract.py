@@ -66,3 +66,13 @@ def test_graph_entity_resolution_history_route_is_registered():
     assert history_path in paths
     parameters = {item["name"]: item for item in paths[history_path]["get"]["parameters"]}
     assert parameters["limit"]["schema"]["maximum"] == 500
+
+
+
+def test_graph_temporal_correlation_route_is_registered_with_bounded_window():
+    paths = app.openapi()["paths"]
+    route = paths["/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/temporal-correlations"]["get"]
+    parameters = {item["name"]: item for item in route["parameters"]}
+    assert parameters["window_hours"]["schema"]["maximum"] == 720
+    assert parameters["window_hours"]["schema"]["minimum"] == 1
+    assert parameters["limit"]["schema"]["maximum"] == 100
