@@ -107,3 +107,10 @@ def test_evidence_download_integrity_headers_are_exposed_to_browser():
     exposed = {item.strip().lower() for item in response.headers.get("access-control-expose-headers", "").split(",")}
     assert "x-content-sha256" in exposed
     assert "content-disposition" in exposed
+
+
+
+def test_scoped_evidence_file_download_route_is_registered():
+    schema = app.openapi()
+    operation = schema["paths"]["/api/v1/evidence/{evidence_id}/files/{file_id}/download"]["get"]
+    assert operation["responses"]["200"]["description"] == "Successful Response"
