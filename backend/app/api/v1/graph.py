@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -128,6 +128,61 @@ def get_graph(
                 "rationale": item.rationale,
             }
             for item in correlations
+        ],
+    }
+
+
+@router.get("/identifiers/search")
+def search_identifiers(
+    investigation_id: str,
+    value: str = Query(min_length=1, max_length=1024),
+    identifier_type: str | None = Query(default=None, min_length=1, max_length=80),
+    limit: int = Query(default=50, ge=1, le=100),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Cerca identificativi normalizzati senza uscire dal perimetro dell'indagine."""
+    _authorized_investigation(db, actor, investigation_id, "graph.read")
+    normalized_value = value.strip().casefold()
+    if not normalized_value:
+        raise HTTPException(status_code=422, detail="Il valore di ricerca non può essere vuoto.")
+    statement = (
+        select(Identifier, Entity)
+        .join(
+            Entity,
+            (Entity.id == Identifier.entity_id)
+            & (Entity.investigation_id == Identifier.investigation_id)
+            & (Entity.installation_id == Identifier.installation_id),
+        )
+        .where(
+            Identifier.investigation_id == investigation_id,
+            Identifier.installation_id == actor.installation_id,
+            Identifier.normalized_value == normalized_value,
+            Entity.investigation_id == investigation_id,
+            Entity.installation_id == actor.installation_id,
+        )
+    )
+    if identifier_type:
+        statement = statement.where(Identifier.identifier_type == identifier_type.strip().lower())
+    matches = db.execute(
+        statement.order_by(Identifier.identifier_type, Entity.display_label, Identifier.id).limit(limit)
+    ).all()
+    return {
+        "query": {
+            "value": normalized_value,
+            "identifier_type": identifier_type.strip().lower() if identifier_type else None,
+            "limit": limit,
+        },
+        "count": len(matches),
+        "matches": [
+            {
+                "identifier_id": str(identifier.id),
+                "identifier_type": identifier.identifier_type,
+                "value": identifier.value,
+                "provenance_reference": identifier.provenance_reference,
+                "entity": _entity_json(entity),
+            }
+            for identifier, entity in matches
         ],
     }
 
