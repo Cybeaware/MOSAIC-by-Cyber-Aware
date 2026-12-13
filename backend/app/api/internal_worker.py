@@ -101,6 +101,13 @@ def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> boo
     available = worker.capabilities.get("capabilities", [])
     if not isinstance(available, list) or not all(isinstance(item, str) for item in available):
         return False
+    isolation_required = manifest.get("isolation_required", False)
+    if not isinstance(isolation_required, bool):
+        return False
+    # Un modulo che richiede isolamento container può essere assegnato
+    # soltanto a worker che dichiarano esplicitamente il runtime disponibile.
+    if isolation_required and "module_container_runtime" not in available:
+        return False
     try:
         minimum_cpu = int(manifest.get("minimum_cpu", 1))
         minimum_memory = int(manifest.get("minimum_memory_mb", 256))
