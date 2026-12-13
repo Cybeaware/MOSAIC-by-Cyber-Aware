@@ -6,6 +6,7 @@ import multiprocessing
 import os
 import random
 import signal
+import subprocess
 import sys
 import threading
 
@@ -97,6 +98,55 @@ def _run_builtin_process(module_key: str, input_parameters: dict, sender) -> Non
         sender.close()
 
 
+def _run_builtin_in_container(module_key: str, input_parameters: dict, timeout_seconds: int) -> dict:
+    """Esegue il modulo in un container senza rete e con privilegi minimi."""
+    image = os.environ.get("MOSAIC_MODULE_RUNNER_IMAGE", "").strip()
+    if not image:
+        raise RuntimeError("MODULE_RUNNER_IMAGE_NOT_CONFIGURED")
+    request = json.dumps(
+        {"module_key": module_key, "input_parameters": input_parameters},
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    if len(request) > MAX_MODULE_INPUT_BYTES:
+        raise ValueError("MODULE_INPUT_TOO_LARGE")
+    command = [
+        "docker", "run", "--rm", "--pull=never",
+        "--network=none", "--read-only",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--user=65532:65532",
+        "--memory=128m", "--memory-swap=128m", "--cpus=1",
+        "--pids-limit=64", "--ulimit=nofile=64:64",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m",
+        "--log-driver=none",
+        image,
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            input=request,
+            capture_output=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError("MODULE_EXECUTION_TIMEOUT") from exc
+    except FileNotFoundError as exc:
+        raise RuntimeError("CONTAINER_RUNTIME_NOT_AVAILABLE") from exc
+    if completed.returncode != 0:
+        raise RuntimeError("CONTAINER_MODULE_EXECUTION_FAILED")
+    if len(completed.stdout) > MAX_MODULE_OUTPUT_BYTES:
+        raise RuntimeError("MODULE_OUTPUT_TOO_LARGE")
+    try:
+        output = json.loads(completed.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("MODULE_OUTPUT_INVALID_JSON") from exc
+    if not isinstance(output, dict):
+        raise RuntimeError("MODULE_OUTPUT_NOT_OBJECT")
+    return output
+
+
 def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_seconds: int) -> dict:
     """Applica un limite hard al modulo: un thread Python non può essere terminato in sicurezza."""
     if not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 60:
@@ -109,6 +159,11 @@ def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_s
         raise ValueError("MODULE_INPUT_NOT_SERIALIZABLE") from exc
     if len(encoded_input.encode("utf-8")) > MAX_MODULE_INPUT_BYTES:
         raise ValueError("MODULE_INPUT_TOO_LARGE")
+    execution_mode = os.environ.get("MOSAIC_MODULE_EXECUTION_MODE", "process").strip().lower()
+    if execution_mode == "container":
+        return _run_builtin_in_container(module_key, input_parameters, timeout_seconds)
+    if execution_mode != "process":
+        raise RuntimeError("MODULE_EXECUTION_MODE_INVALID")
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
