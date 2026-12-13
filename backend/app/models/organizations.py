@@ -18,6 +18,7 @@ class Installation(UUIDPrimaryKey, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     deployment_profile: Mapped[str] = mapped_column(String(24), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    data_region: Mapped[str] = mapped_column(String(32), nullable=False, default="eu")
 
 
 class Organization(UUIDPrimaryKey, TimestampMixin, Base):
@@ -33,6 +34,7 @@ class Organization(UUIDPrimaryKey, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(180), nullable=False)
     slug: Mapped[str] = mapped_column(String(80), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    data_region: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class Membership(UUIDPrimaryKey, TimestampMixin, Base):
