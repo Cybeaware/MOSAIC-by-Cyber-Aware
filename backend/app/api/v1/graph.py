@@ -220,7 +220,7 @@ def suggest_entity_correlations(
             Entity.id == entity_id,
             Entity.investigation_id == investigation.id,
             Entity.installation_id == actor.installation_id,
-        )
+        ).with_for_update()
     )
     if source is None:
         raise HTTPException(status_code=404, detail="Entità non trovata.")
@@ -284,10 +284,6 @@ def suggest_entity_correlations(
         )
         if existing is not None:
             continue
-        shared_count = sum(
-            1 for item in source_identifiers
-            if item.identifier_type in shared_types
-        )
         # Punteggio euristico deterministico, non una probabilità statistica.
         score = min(Decimal("0.95"), Decimal("0.50") + Decimal("0.10") * Decimal(str(len(shared_types))))
         rationale = (
