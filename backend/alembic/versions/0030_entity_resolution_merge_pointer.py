@@ -6,7 +6,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "0030_entity_resolution_merge_pointer"
+revision = "0030_entity_resolution"
 down_revision = "0029_graph_identifier_lookup_index"
 branch_labels = None
 depends_on = None
