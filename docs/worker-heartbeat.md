@@ -15,3 +15,15 @@ Questo meccanismo riduce i falsi timeout durante moduli lunghi; non sostituisce 
 ## Timeout locale del modulo
 
 Il worker esegue ogni modulo allowlistato in un processo figlio isolato, usando il metodo multiprocessing `spawn`. Il valore `timeout_seconds` del job è applicato localmente e deve essere compreso tra 1 e 60 secondi. Alla scadenza il processo viene terminato (con fallback a kill) e il tentativo viene segnalato come fallito con un codice generico; non vengono registrati input o messaggi di eccezione. L'isolamento evita di lasciare un thread Python bloccato dopo un timeout.
+
+
+## Limiti dei payload dei moduli
+
+Il worker rifiuta input non rappresentati da un oggetto JSON o non serializzabili in JSON.
+La dimensione massima dell'input è 1 MiB e viene verificata prima di avviare il processo
+figlio. Anche l'output deve essere un oggetto JSON valido, senza valori numerici non finiti,
+e non può superare 1 MiB. Il risultato viene trasferito tramite JSON nel canale IPC:
+il processo principale verifica nuovamente il limite prima di decodificarlo.
+
+Questi limiti riducono il rischio di crescita incontrollata dei messaggi e dei risultati.
+Non sostituiscono limiti di memoria/CPU del sistema operativo o un sandbox containerizzato.
