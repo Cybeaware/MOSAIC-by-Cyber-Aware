@@ -181,3 +181,19 @@ def test_worker_in_module_allowed_regions_is_accepted(job, manifest, worker):
 def test_malformed_allowed_regions_fails_closed(job, manifest, worker):
     manifest["allowed_regions"] = "eu"
     assert not _worker_compatible_with_job(job, manifest, worker)
+
+
+def test_data_region_inheritance_prefers_investigation_then_organization_then_installation():
+    from app.api.internal_worker import _effective_data_region
+
+    assert _effective_data_region("it", "eu", "eu") == "it"
+    assert _effective_data_region(None, "eu", "eu") == "eu"
+    assert _effective_data_region(None, None, "eu") == "eu"
+    assert _effective_data_region(None, None, None) is None
+
+
+def test_data_region_rejects_blank_explicit_value():
+    from app.api.internal_worker import _effective_data_region
+
+    with pytest.raises(ValueError, match="DATA_REGION_INVALID"):
+        _effective_data_region("  ", "eu", "eu")
