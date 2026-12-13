@@ -19,3 +19,11 @@ def test_graph_identifier_search_is_registered_with_bounded_parameters():
     assert {"value", "identifier_type", "limit"}.issubset(parameters)
     assert parameters["limit"]["schema"]["maximum"] == 100
     assert parameters["limit"]["schema"]["minimum"] == 1
+
+
+def test_graph_correlation_suggestion_and_review_routes_are_registered():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/correlations/suggest" in paths
+    assert "/api/v1/investigations/{investigation_id}/graph/correlations/{correlation_id}/review" in paths
+    suggest_parameters = {item["name"]: item for item in paths["/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/correlations/suggest"]["post"]["parameters"]}
+    assert suggest_parameters["limit"]["schema"]["maximum"] == 50
