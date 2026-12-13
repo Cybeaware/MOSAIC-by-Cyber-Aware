@@ -10,6 +10,12 @@ La fusione non elimina entità e non sposta automaticamente identificativi, attr
 
 Ogni fusione crea un evento `EntityResolutionEvent` append-only con motivazione, versioni precedenti, identificativi delle entità e hash SHA-256 del contenuto canonico. Viene inoltre registrata un'attività investigativa. La fusione non è una cancellazione né una verifica automatica delle relazioni.
 
+## Consultazione dello storico
+
+`GET /api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/resolution-history?limit=100`
+
+Richiede `graph.read` e restituisce gli eventi merge/split che coinvolgono l'entità, con operazione, riferimento dell'operatore, data, dettagli e hash. Il limite è compreso tra 1 e 500; la ricerca considera gli ultimi 5000 eventi dell'indagine. Lo storico non espone eventi di altre indagini o installazioni.
+
 ## Migrazione
 
 La migrazione `0030_entity_resolution_merge_pointer` aggiunge il puntatore canonico con FK composita nella stessa indagine/installazione, vincoli sullo stato e indice per la risoluzione degli alias.
