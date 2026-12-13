@@ -91,3 +91,19 @@ def test_custody_chain_order_rejects_duplicate_event_hashes():
     ordered, links_valid = _order_custody_events([event, event])
     assert ordered == []
     assert links_valid is False
+
+
+
+def test_evidence_download_integrity_headers_are_exposed_to_browser():
+    response = TestClient(app).options(
+        f"/api/v1/evidence/{uuid4()}/download",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization,x-mosaic-installation-id",
+        },
+    )
+    assert response.status_code == 200
+    exposed = {item.strip().lower() for item in response.headers.get("access-control-expose-headers", "").split(",")}
+    assert "x-content-sha256" in exposed
+    assert "content-disposition" in exposed
