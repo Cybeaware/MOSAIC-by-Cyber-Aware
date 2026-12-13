@@ -63,3 +63,18 @@ def test_builtin_module_runs_in_isolated_process_with_result():
 
 def test_safe_error_code_distinguishes_module_timeout():
     assert _safe_error_code(TimeoutError("private details")) == "MODULE_EXECUTION_TIMEOUT"
+
+
+def test_module_input_rejects_payload_over_one_megabyte_before_spawn():
+    from app.worker_agent import _run_builtin_with_timeout
+
+    oversized = {"text": "x" * (1_048_577)}
+    with pytest.raises(ValueError, match="MODULE_INPUT_TOO_LARGE"):
+        _run_builtin_with_timeout("fixture.text_metrics", oversized, 10)
+
+
+def test_module_input_rejects_non_object_payload():
+    from app.worker_agent import _run_builtin_with_timeout
+
+    with pytest.raises(ValueError, match="MODULE_INPUT_NOT_OBJECT"):
+        _run_builtin_with_timeout("fixture.text_metrics", ["not", "an", "object"], 10)
