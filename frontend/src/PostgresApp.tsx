@@ -216,6 +216,9 @@ export default function PostgresApp() {
   const [selectedGraphEntityId, setSelectedGraphEntityId] = useState('')
   const [graphCorrelations, setGraphCorrelations] = useState<GraphCorrelationItem[]>([])
   const [temporalCorrelations, setTemporalCorrelations] = useState<TemporalCorrelationItem[]>([])
+  const [mergeTargetEntityId, setMergeTargetEntityId] = useState('')
+  const [mergeReason, setMergeReason] = useState('')
+  const [resolutionHistory, setResolutionHistory] = useState<Array<{id:string;operation:string;actor_reference:string;occurred_at:string;details:Record<string, unknown>;event_hash:string}>>([])
   const [temporalWindowHours, setTemporalWindowHours] = useState('24')
   const [graphAnalysisBusy, setGraphAnalysisBusy] = useState(false)
   const [modules, setModules] = useState<ModuleItem[]>([])
@@ -802,6 +805,46 @@ export default function PostgresApp() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Analisi temporale non riuscita.')
     } finally { setGraphAnalysisBusy(false) }
+  }
+
+  async function mergeSelectedEntity() {
+    if (!selectedInvestigationId || !selectedGraphEntityId || !mergeTargetEntityId) return
+    if (mergeTargetEntityId === selectedGraphEntityId) {
+      setError('Scegli un’entità canonica diversa da quella selezionata.')
+      return
+    }
+    if (mergeReason.trim().length < 8) {
+      setError('La motivazione deve contenere almeno 8 caratteri.')
+      return
+    }
+    setGraphAnalysisBusy(true)
+    try {
+      await api(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${selectedGraphEntityId}/merge`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ canonical_entity_id: mergeTargetEntityId, reason: mergeReason.trim() }) }
+      )
+      setEntities(items => items.map(item => item.id === selectedGraphEntityId
+        ? { ...item, resolution_status: 'merged' } : item))
+      setMergeReason('')
+      setMergeTargetEntityId('')
+      setNotice('Alias registrato. Le evidenze e la provenienza restano associate all’entità originale.')
+      await loadResolutionHistory(selectedGraphEntityId)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unione delle entità non riuscita.')
+    } finally { setGraphAnalysisBusy(false) }
+  }
+
+  async function loadResolutionHistory(entityId: string) {
+    if (!selectedInvestigationId || !entityId) return
+    try {
+      const result = await api<{ events: Array<{id:string;operation:string;actor_reference:string;occurred_at:string;details:Record<string, unknown>;event_hash:string}> }>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${entityId}/resolution-history?limit=100`
+      )
+      setResolutionHistory(result.events || [])
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Cronologia risoluzione non disponibile.')
+    }
   }
 
   async function createDemoJob(event: FormEvent) {
@@ -2033,6 +2076,14 @@ export default function PostgresApp() {
                </div>
                {graphCorrelations.length > 0 && <div className="pg-table-wrap" style={{marginTop:14}}><table className="pg-table"><thead><tr><th>ENTITÀ CANDIDATA</th><th>PUNTEGGIO</th><th>METODO</th><th>STATO</th><th>REVISIONE</th></tr></thead><tbody>{graphCorrelations.map(item => <tr key={item.id}><td><b>{entities.find(entity => entity.id === item.candidate_entity_id)?.display_label || item.candidate_entity_id.slice(0, 12)}</b><small>{item.rationale}</small></td><td>{Math.round(item.score * 100)}%</td><td>{item.method}</td><td><span className="pg-status">{item.review_status}</span></td><td>{item.review_status === 'pending' ? <div className="pg-row-actions"><button title="Accetta" onClick={() => void reviewGraphCorrelation(item.id, 'accepted')}><CheckCircle2 size={14}/></button><button title="Rifiuta" onClick={() => void reviewGraphCorrelation(item.id, 'rejected')}><X size={14}/></button></div> : '—'}</td></tr>)}</tbody></table></div>}
                {temporalCorrelations.length > 0 && <div className="pg-module-list" style={{marginTop:14}}>{temporalCorrelations.map(item => <div className="pg-module" key={item.entity.id}><div><b>{item.entity.display_label}</b><small>{item.method} · {Math.round(item.score * 100)}% · {item.closest_delta_seconds}s di distanza · {item.matching_observation_pairs} coppie</small><p>{item.rationale}</p></div></div>)}</div>}
+               <div className="pg-divider" />
+               <div className="pg-panel-head"><div><h2>Risoluzione entità</h2><p>Unisci un duplicato a un’entità canonica senza cancellare i dati originali.</p></div><GitBranch size={18}/></div>
+               <div className="pg-stack-form">
+                 <label>Entità canonica<select value={mergeTargetEntityId} onChange={event => setMergeTargetEntityId(event.target.value)}><option value="">Seleziona destinazione</option>{entities.filter(item => item.id !== selectedGraphEntityId && item.resolution_status !== 'merged' && item.entity_type === entities.find(entity => entity.id === selectedGraphEntityId)?.entity_type).map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label>
+                 <label>Motivazione<input value={mergeReason} onChange={event => setMergeReason(event.target.value)} minLength={8} maxLength={1000} placeholder="Motivo documentato dell’unione"/></label>
+                 <div className="pg-row-actions"><button className="pg-primary compact" type="button" disabled={!selectedGraphEntityId || !mergeTargetEntityId || graphAnalysisBusy} onClick={() => void mergeSelectedEntity()}>Registra alias</button><button className="pg-secondary" type="button" disabled={!selectedGraphEntityId} onClick={() => void loadResolutionHistory(selectedGraphEntityId)}>Cronologia risoluzione</button></div>
+               </div>
+               {resolutionHistory.length > 0 && <div className="pg-module-list" style={{marginTop:14}}>{resolutionHistory.map(event => <div className="pg-module" key={event.id}><div><b>{event.operation.toUpperCase()} · {formatDate(event.occurred_at)}</b><small>{event.actor_reference} · SHA-256 {event.event_hash.slice(0,16)}…</small><p>{String(event.details.reason || event.details.display_label || 'Evento di risoluzione registrato.')}</p></div></div>)}</div>}
                <p className="pg-disclaimer">I punteggi sono euristici, non probabilità. La prossimità temporale non dimostra causalità, identità o relazione. Ogni correlazione richiede verifica umana.</p>
              </section>
              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
