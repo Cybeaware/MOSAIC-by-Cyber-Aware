@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -17,6 +19,7 @@ from app.models import (
     Correlation,
     Entity,
     EntityAttribute,
+    EntityResolutionEvent,
     Identifier,
     Observation,
     Relationship,
@@ -70,6 +73,7 @@ def _entity_json(item: Entity) -> dict:
         "entity_type": item.entity_type,
         "display_label": item.display_label,
         "resolution_status": item.resolution_status,
+        "canonical_entity_id": str(item.canonical_entity_id) if item.canonical_entity_id else None,
         "version": item.version,
         "created_at": item.created_at,
     }
@@ -86,6 +90,106 @@ def _relationship_json(item: Relationship) -> dict:
         "provenance_reference": item.provenance_reference,
         "valid_from": item.valid_from,
         "valid_to": item.valid_to,
+    }
+
+
+
+class EntityMergeRequest(BaseModel):
+    canonical_entity_id: UUID
+    reason: str = Field(min_length=8, max_length=1000)
+
+
+def _resolution_event_hash(event_id: UUID, operation: str, actor_reference: str, occurred_at: datetime, details: dict) -> str:
+    payload = {
+        "id": str(event_id),
+        "operation": operation,
+        "actor_reference": actor_reference,
+        "occurred_at": occurred_at.isoformat(),
+        "details": details,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+@router.post("/entities/{entity_id}/merge")
+def merge_entity(
+    investigation_id: str,
+    entity_id: UUID,
+    payload: EntityMergeRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Marca un'entità come alias di una canonica, senza cancellare o spostare evidenze."""
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.verify")
+    if entity_id == payload.canonical_entity_id:
+        raise HTTPException(status_code=422, detail="Un'entità non può essere unita a sé stessa.")
+
+    # Lock ordinato per evitare deadlock tra due richieste concorrenti.
+    locked = db.scalars(
+        select(Entity).where(
+            Entity.id.in_([entity_id, payload.canonical_entity_id]),
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        ).order_by(Entity.id).with_for_update()
+    ).all()
+    if len(locked) != 2:
+        raise HTTPException(status_code=404, detail="Una o più entità non sono disponibili nell'indagine.")
+    by_id = {item.id: item for item in locked}
+    source = by_id[entity_id]
+    canonical = by_id[payload.canonical_entity_id]
+
+    if source.resolution_status == "merged" or source.canonical_entity_id is not None:
+        raise HTTPException(status_code=409, detail="L'entità sorgente è già stata unita.")
+    if canonical.resolution_status == "merged" or canonical.canonical_entity_id is not None:
+        raise HTTPException(status_code=409, detail="La destinazione deve essere un'entità canonica attiva.")
+    if source.entity_type != canonical.entity_type:
+        raise HTTPException(status_code=422, detail="Le entità devono avere lo stesso tipo.")
+
+    occurred_at = datetime.now(timezone.utc)
+    details = {
+        "source_entity_id": str(source.id),
+        "canonical_entity_id": str(canonical.id),
+        "source_version_before": source.version,
+        "canonical_version_before": canonical.version,
+        "reason": payload.reason.strip(),
+        "policy": "alias_pointer_preserve_provenance_v1",
+    }
+    event_id = uuid4()
+    actor_reference = str(actor.user_id)
+    db.add(EntityResolutionEvent(
+        id=event_id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        operation="merge",
+        actor_reference=actor_reference,
+        occurred_at=occurred_at,
+        details=details,
+        event_hash=_resolution_event_hash(event_id, "merge", actor_reference, occurred_at, details),
+    ))
+    source.resolution_status = "merged"
+    source.canonical_entity_id = canonical.id
+    source.version += 1
+    canonical.resolution_status = "resolved"
+    canonical.version += 1
+
+    _activity(db, investigation, actor_reference, "graph.entity.merged", {
+        "source_entity_id": str(source.id),
+        "canonical_entity_id": str(canonical.id),
+        "resolution_event_id": str(event_id),
+    })
+    db.commit()
+    db.refresh(source)
+    db.refresh(canonical)
+    return {
+        "merged_entity": _entity_json(source),
+        "canonical_entity": _entity_json(canonical),
+        "resolution_event": {
+            "id": str(event_id),
+            "operation": "merge",
+            "event_hash": _resolution_event_hash(event_id, "merge", actor_reference, occurred_at, details),
+        },
+        "provenance_preserved": True,
+        "note": "Identificativi, attributi, osservazioni e relazioni restano associati all'entità originale; usare canonical_entity_id per risolvere l'alias.",
     }
 
 
