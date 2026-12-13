@@ -19,6 +19,8 @@ from app.api.v1.dependencies import get_db
 from app.models import (
     Job,
     JobAttempt,
+    Investigation,
+    Installation,
     ModuleDefinition,
     ModuleVersion,
     Organization,
@@ -54,6 +56,21 @@ def _retry_delay_seconds(attempt_number: int) -> int:
     if attempt_number < 1:
         raise ValueError("attempt_number deve essere almeno 1")
     return min(2 ** attempt_number, 300)
+
+
+def _effective_data_region(
+    investigation_region: str | None,
+    organization_region: str | None,
+    installation_region: str | None,
+) -> str | None:
+    """Risoluzione della regione: indagine, organizzazione, installazione."""
+    for value in (investigation_region, organization_region, installation_region):
+        if value is not None:
+            normalized = value.strip().lower()
+            if not normalized:
+                raise ValueError("DATA_REGION_INVALID")
+            return normalized
+    return None
 
 
 def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> bool:
@@ -541,6 +558,26 @@ def claim_next_job(
             continue
 
         manifest = module_version.manifest
+        investigation_region = db.scalar(
+            select(Investigation.data_region).where(
+                Investigation.id == job.investigation_id,
+                Investigation.organization_id == job.organization_id,
+                Investigation.installation_id == job.installation_id,
+            )
+        )
+        installation_region = db.scalar(
+            select(Installation.data_region).where(Installation.id == job.installation_id)
+        )
+        try:
+            required_region = _effective_data_region(
+                investigation_region,
+                organization.data_region,
+                installation_region,
+            )
+        except (AttributeError, ValueError):
+            continue
+        if required_region is not None and worker.worker.region.strip().lower() != required_region:
+            continue
         if not _worker_compatible_with_job(job, manifest, worker.worker):
             continue
 
