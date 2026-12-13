@@ -1,0 +1,42 @@
+# Esecuzione containerizzata dei moduli MOSAIC
+
+Questa immagine è un runtime separato per i moduli locali allowlist. Non contiene API,
+credenziali worker, client DB, storage o tool di amministrazione.
+
+## Build
+
+Dalla directory `backend`:
+
+```bash
+docker build --pull -f Dockerfile.module-runner -t mosaic-module-runner:1.0.0 .
+```
+
+Configurare il worker con `MOSAIC_MODULE_EXECUTION_MODE=container` e
+`MOSAIC_MODULE_RUNNER_IMAGE=mosaic-module-runner:1.0.0`. L'immagine deve essere
+precaricata sul nodo worker: il runner usa `--pull=never` e fallisce se non è disponibile.
+
+## Barriere applicate dal worker
+
+- rete disabilitata (`--network=none`);
+- filesystem root in sola lettura;
+- nessuna capability Linux e `no-new-privileges`;
+- utente non-root UID/GID 65532;
+- limiti CPU, memoria e processi;
+- solo `/tmp` temporaneo, non eseguibile e limitato;
+- nessun mount host, socket Docker o credenziale del control plane nel container;
+- input/output JSON via stdin/stdout, non negli argomenti del processo.
+
+L'immagine contiene soltanto il runner e i moduli allowlist. Il worker mantiene il controllo
+del lease e comunica con il control plane fuori dal container.
+
+## Limiti e requisiti operativi
+
+Questa è una prima barriera containerizzata, non una garanzia assoluta contro vulnerabilità
+del kernel/runtime. In produzione usare un host dedicato/aggiornato, rootless Docker o un
+runtime equivalente, profili seccomp/AppArmor/SELinux, immagini immutabili verificate
+tramite digest e monitoraggio. Non montare mai `/var/run/docker.sock` nel container modulo.
+
+La modalità predefinita resta `process` per mantenere compatibilità con installazioni locali.
+Per ambienti che richiedono isolamento containerizzato, impostare esplicitamente la modalità
+`container`: se Docker o l'immagine non sono disponibili, il job fallisce senza ripiego
+automatico sul processo locale.
