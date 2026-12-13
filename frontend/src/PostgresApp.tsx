@@ -701,7 +701,10 @@ export default function PostgresApp() {
       })
       setAnnotationContent('')
       await loadEvidenceAnnotations(provenanceEvidenceId)
-      await inspectEvidenceProvenance(provenanceEvidenceId)
+      const refreshedProvenance = await api<Record<string, unknown>>(
+        `/api/v1/evidence/${provenanceEvidenceId}/provenance`
+      )
+      setEvidenceProvenance(refreshedProvenance)
       setNotice('Annotazione aggiunta alla cronologia forense. Le annotazioni precedenti non vengono sovrascritte.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossibile aggiungere l’annotazione.')
