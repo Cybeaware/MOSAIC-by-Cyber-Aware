@@ -99,6 +99,14 @@ class EntityMergeRequest(BaseModel):
     reason: str = Field(min_length=8, max_length=1000)
 
 
+class EntitySplitRequest(BaseModel):
+    display_label: str = Field(min_length=1, max_length=255)
+    identifier_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    attribute_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    observation_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    reason: str = Field(min_length=8, max_length=1000)
+
+
 def _resolution_event_hash(event_id: UUID, operation: str, actor_reference: str, occurred_at: datetime, details: dict) -> str:
     payload = {
         "id": str(event_id),
@@ -190,6 +198,128 @@ def merge_entity(
         },
         "provenance_preserved": True,
         "note": "Identificativi, attributi, osservazioni e relazioni restano associati all'entità originale; usare canonical_entity_id per risolvere l'alias.",
+    }
+
+
+
+@router.post("/entities/{entity_id}/split", status_code=201)
+def split_entity(
+    investigation_id: str,
+    entity_id: UUID,
+    payload: EntitySplitRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Crea una nuova entità e vi riassegna soltanto i record selezionati."""
+    investigation, _ = _authorized_investigation(db, actor, investigation_id, "graph.verify")
+    if len(set(payload.identifier_ids)) != len(payload.identifier_ids):
+        raise HTTPException(status_code=422, detail="identifier_ids contiene duplicati.")
+    if len(set(payload.attribute_ids)) != len(payload.attribute_ids):
+        raise HTTPException(status_code=422, detail="attribute_ids contiene duplicati.")
+    if len(set(payload.observation_ids)) != len(payload.observation_ids):
+        raise HTTPException(status_code=422, detail="observation_ids contiene duplicati.")
+    if not (payload.identifier_ids or payload.attribute_ids or payload.observation_ids):
+        raise HTTPException(status_code=422, detail="Selezionare almeno un record da separare.")
+
+    source = db.scalar(
+        select(Entity).where(
+            Entity.id == entity_id,
+            Entity.investigation_id == investigation.id,
+            Entity.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+    if source.resolution_status == "merged":
+        raise HTTPException(status_code=409, detail="Non è possibile separare direttamente un alias unito.")
+
+    identifiers = db.scalars(select(Identifier).where(
+        Identifier.id.in_(payload.identifier_ids),
+        Identifier.entity_id == source.id,
+        Identifier.investigation_id == investigation.id,
+        Identifier.installation_id == actor.installation_id,
+    ).with_for_update()).all() if payload.identifier_ids else []
+    attributes = db.scalars(select(EntityAttribute).where(
+        EntityAttribute.id.in_(payload.attribute_ids),
+        EntityAttribute.entity_id == source.id,
+        EntityAttribute.investigation_id == investigation.id,
+        EntityAttribute.installation_id == actor.installation_id,
+    ).with_for_update()).all() if payload.attribute_ids else []
+    observations = db.scalars(select(Observation).where(
+        Observation.id.in_(payload.observation_ids),
+        Observation.entity_id == source.id,
+        Observation.investigation_id == investigation.id,
+        Observation.installation_id == actor.installation_id,
+    ).with_for_update()).all() if payload.observation_ids else []
+
+    if len(identifiers) != len(payload.identifier_ids) or len(attributes) != len(payload.attribute_ids) or len(observations) != len(payload.observation_ids):
+        raise HTTPException(status_code=404, detail="Uno o più record selezionati non appartengono all'entità sorgente.")
+    for observation in observations:
+        _evidence_context(db, actor, str(observation.evidence_id), "evidence.read")
+
+    new_entity = Entity(
+        id=uuid4(),
+        investigation_id=investigation.id,
+        organization_id=investigation.organization_id,
+        installation_id=actor.installation_id,
+        entity_type=source.entity_type,
+        display_label=payload.display_label.strip(),
+        resolution_status="under_review",
+        canonical_entity_id=None,
+        version=1,
+    )
+    db.add(new_entity)
+    db.flush()
+    for item in [*identifiers, *attributes, *observations]:
+        item.entity_id = new_entity.id
+    source.version += 1
+
+    occurred_at = datetime.now(timezone.utc)
+    actor_reference = str(actor.user_id)
+    details = {
+        "source_entity_id": str(source.id),
+        "new_entity_id": str(new_entity.id),
+        "identifier_ids": [str(item.id) for item in identifiers],
+        "attribute_ids": [str(item.id) for item in attributes],
+        "observation_ids": [str(item.id) for item in observations],
+        "source_version_after": source.version,
+        "reason": payload.reason.strip(),
+        "policy": "selective_record_reassignment_preserve_evidence_v1",
+    }
+    event_id = uuid4()
+    event_hash = _resolution_event_hash(event_id, "split", actor_reference, occurred_at, details)
+    db.add(EntityResolutionEvent(
+        id=event_id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        operation="split",
+        actor_reference=actor_reference,
+        occurred_at=occurred_at,
+        details=details,
+        event_hash=event_hash,
+    ))
+    _activity(db, investigation, actor_reference, "graph.entity.split", {
+        "source_entity_id": str(source.id),
+        "new_entity_id": str(new_entity.id),
+        "resolution_event_id": str(event_id),
+        "moved_identifier_count": len(identifiers),
+        "moved_attribute_count": len(attributes),
+        "moved_observation_count": len(observations),
+    })
+    db.commit()
+    db.refresh(source)
+    db.refresh(new_entity)
+    return {
+        "source_entity": _entity_json(source),
+        "new_entity": _entity_json(new_entity),
+        "moved": {
+            "identifiers": len(identifiers),
+            "attributes": len(attributes),
+            "observations": len(observations),
+        },
+        "resolution_event": {"id": str(event_id), "operation": "split", "event_hash": event_hash},
+        "evidence_references_preserved": True,
+        "note": "Le relazioni e le correlazioni non vengono riassegnate automaticamente; devono essere riesaminate separatamente.",
     }
 
 
