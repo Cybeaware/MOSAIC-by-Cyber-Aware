@@ -72,11 +72,14 @@ def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> boo
     required = manifest.get("required_capabilities", [])
     sources = manifest.get("sources", [])
     compatible_versions = manifest.get("compatible_worker_versions", [])
+    allowed_regions = manifest.get("allowed_regions", [])
     if not isinstance(required, list) or not all(isinstance(item, str) for item in required):
         return False
     if not isinstance(sources, list) or not all(isinstance(item, dict) for item in sources):
         return False
     if not isinstance(compatible_versions, list) or not all(isinstance(item, str) for item in compatible_versions):
+        return False
+    if not isinstance(allowed_regions, list) or not all(isinstance(item, str) and item.strip() for item in allowed_regions):
         return False
     available = worker.capabilities.get("capabilities", [])
     if not isinstance(available, list) or not all(isinstance(item, str) for item in available):
@@ -89,6 +92,8 @@ def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> boo
     if minimum_cpu < 1 or minimum_memory < 1:
         return False
     if worker.worker_version not in compatible_versions:
+        return False
+    if allowed_regions and getattr(worker, "region", None) not in allowed_regions:
         return False
     if not set(required).issubset(set(available)):
         return False

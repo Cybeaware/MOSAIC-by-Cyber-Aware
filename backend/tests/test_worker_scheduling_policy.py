@@ -18,6 +18,7 @@ def job():
 def worker():
     return SimpleNamespace(
         status="online",
+        region="eu",
         worker_version="1.0",
         capabilities={
             "capabilities": ["python3", "text-metrics"],
@@ -165,3 +166,18 @@ def test_no_expired_queued_jobs_returns_zero(monkeypatch):
         datetime.now(timezone.utc),
         observer,
     ) == 0
+
+
+def test_worker_outside_module_allowed_regions_is_rejected(job, manifest, worker):
+    manifest["allowed_regions"] = ["us-east", "us-west"]
+    assert not _worker_compatible_with_job(job, manifest, worker)
+
+
+def test_worker_in_module_allowed_regions_is_accepted(job, manifest, worker):
+    manifest["allowed_regions"] = ["eu", "us-east"]
+    assert _worker_compatible_with_job(job, manifest, worker)
+
+
+def test_malformed_allowed_regions_fails_closed(job, manifest, worker):
+    manifest["allowed_regions"] = "eu"
+    assert not _worker_compatible_with_job(job, manifest, worker)

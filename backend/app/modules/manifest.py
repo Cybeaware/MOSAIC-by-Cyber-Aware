@@ -31,6 +31,7 @@ class ModuleManifest(BaseModel):
     output_schema: dict[str, Any]
     max_classification: Literal["public", "internal", "confidential", "highly_confidential"]
     compatible_worker_versions: list[str] = Field(min_length=1)
+    allowed_regions: list[str] = Field(default_factory=list)
     minimum_cpu: int = Field(default=1, ge=0)
     minimum_memory_mb: int = Field(default=256, ge=0)
     timeout_seconds: int = Field(gt=0)
@@ -51,6 +52,13 @@ class ModuleManifest(BaseModel):
         keys = [source.source_key for source in value]
         if len(keys) != len(set(keys)):
             raise ValueError("Le fonti del manifest devono avere source_key univoci.")
+        return value
+
+    @field_validator("allowed_regions")
+    @classmethod
+    def unique_allowed_regions(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() for item in value) or len(value) != len(set(value)):
+            raise ValueError("allowed_regions deve contenere regioni non vuote e univoche.")
         return value
 
     @field_validator("network_allowlist")
