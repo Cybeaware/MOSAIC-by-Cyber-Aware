@@ -15,6 +15,14 @@ Configurare il worker con `MOSAIC_MODULE_EXECUTION_MODE=container` e
 `MOSAIC_MODULE_RUNNER_IMAGE=mosaic-module-runner:1.0.0`. L'immagine deve essere
 precaricata sul nodo worker: il runner usa `--pull=never` e fallisce se non è disponibile.
 
+Quando si registra il worker, aggiungere `module_container_runtime` a
+`capabilities.capabilities` **solo** se il worker è configurato con
+`MOSAIC_MODULE_EXECUTION_MODE=container`, Docker è disponibile e l'immagine
+runner è già stata verificata sul nodo. L'orchestrator rifiuta l'assegnazione di
+un modulo con `isolation_required=true` se questa capability non è dichiarata.
+La capability è una dichiarazione amministrativa del nodo, non una prova remota
+che Docker sia integro: il controllo operativo del runtime resta necessario.
+
 ## Barriere applicate dal worker
 
 - rete disabilitata (`--network=none`);
