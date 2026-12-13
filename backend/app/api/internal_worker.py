@@ -579,6 +579,7 @@ def claim_next_job(
                 "module_version": module_version.version,
                 "input_parameters": job.input_parameters,
                 "timeout_seconds": job.timeout_seconds,
+                "isolation_required": bool(manifest.get("isolation_required", False)),
                 "attempt_number": attempt_number,
                 "attempt_id": str(attempt.id),
             }
