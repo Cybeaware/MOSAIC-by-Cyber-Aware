@@ -39,3 +39,12 @@ def test_graph_relationship_review_and_json_export_routes_are_registered():
     review_schema = paths[review_path]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert review_schema
     assert paths[export_path]["get"]["responses"]["200"]
+
+
+
+def test_graph_entity_merge_route_is_registered():
+    paths = app.openapi()["paths"]
+    merge_path = "/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/merge"
+    assert merge_path in paths
+    schema = paths[merge_path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert schema
