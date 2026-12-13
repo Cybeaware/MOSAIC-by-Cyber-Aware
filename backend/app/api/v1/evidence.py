@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID, uuid4
