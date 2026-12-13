@@ -32,6 +32,7 @@ class ModuleManifest(BaseModel):
     max_classification: Literal["public", "internal", "confidential", "highly_confidential"]
     compatible_worker_versions: list[str] = Field(min_length=1)
     allowed_regions: list[str] = Field(default_factory=list)
+    isolation_required: bool = False
     minimum_cpu: int = Field(default=1, ge=0)
     minimum_memory_mb: int = Field(default=256, ge=0)
     timeout_seconds: int = Field(gt=0)
