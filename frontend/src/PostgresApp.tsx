@@ -228,6 +228,9 @@ export default function PostgresApp() {
   const [newIdentifierType, setNewIdentifierType] = useState('username')
   const [newIdentifierValue, setNewIdentifierValue] = useState('')
   const [newIdentifierProvenance, setNewIdentifierProvenance] = useState('')
+  const [newAttributeKey, setNewAttributeKey] = useState('')
+  const [newAttributeValue, setNewAttributeValue] = useState('')
+  const [newAttributeProvenance, setNewAttributeProvenance] = useState('')
   const [identifierSearchValue, setIdentifierSearchValue] = useState('')
   const [identifierSearchType, setIdentifierSearchType] = useState('')
   const [identifierSearchResults, setIdentifierSearchResults] = useState<Array<{identifier_id:string;identifier_type:string;value:string;provenance_reference:string;entity:EntityItem}>>([])
@@ -785,6 +788,7 @@ export default function PostgresApp() {
         }) }
       )
       setRelationships(items => items.map(item => item.id === id ? updated : item))
+      setRelationshipReviewNote('')
       setNotice(verificationStatus === 'verified' ? 'Relazione verificata e registrata.' : verificationStatus === 'disputed' ? 'Relazione contestata e registrata.' : 'Relazione respinta e registrata.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Revisione relazione non riuscita.')
@@ -813,6 +817,32 @@ export default function PostgresApp() {
       setNotice('Identificativo aggiunto e collegato alla sua provenienza.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Aggiunta identificativo non riuscita.')
+    }
+  }
+
+  async function addEntityAttribute(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !selectedGraphEntityId) return
+    if (!newAttributeKey.trim() || !newAttributeValue.trim() || !newAttributeProvenance.trim()) {
+      setError('Compila chiave, valore e provenienza dell’attributo.')
+      return
+    }
+    try {
+      await api(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${selectedGraphEntityId}/attributes`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          attribute_key: newAttributeKey.trim(),
+          value: { text: newAttributeValue.trim() },
+          provenance_reference: newAttributeProvenance.trim()
+        }) }
+      )
+      setNewAttributeKey('')
+      setNewAttributeValue('')
+      setNewAttributeProvenance('')
+      await loadEntityDetail(selectedGraphEntityId)
+      setNotice('Attributo aggiunto con riferimento di provenienza.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aggiunta attributo non riuscita.')
     }
   }
 
@@ -2237,6 +2267,15 @@ export default function PostgresApp() {
                  <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !selectedGraphEntityId}><Plus size={14}/> Aggiungi identificativo</button>
                </form>
                {entityDetail && <div className="pg-module-list">{entityDetail.identifiers.map(item => <div className="pg-module" key={item.id}><div><b>{item.identifier_type}: {item.value}</b><small>Provenienza: {item.provenance_reference}</small></div></div>)}</div>}
+               <div className="pg-divider"/>
+               <div className="pg-panel-head"><div><h2>Attributi dell’entità</h2><p>Registra proprietà strutturate mantenendo il riferimento alla fonte.</p></div><BookOpen size={18}/></div>
+               <form className="pg-stack-form" onSubmit={addEntityAttribute}>
+                 <label>Chiave attributo<input required maxLength={120} value={newAttributeKey} onChange={event => setNewAttributeKey(event.target.value)} placeholder="es. ruolo, descrizione, organizzazione"/></label>
+                 <label>Valore<input required maxLength={4000} value={newAttributeValue} onChange={event => setNewAttributeValue(event.target.value)} placeholder="Valore osservato o documentato"/></label>
+                 <label>Riferimento di provenienza<input required maxLength={512} value={newAttributeProvenance} onChange={event => setNewAttributeProvenance(event.target.value)} placeholder="ID reperto, fonte o riferimento"/></label>
+                 <button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !selectedGraphEntityId}><Plus size={14}/> Aggiungi attributo</button>
+               </form>
+               {entityDetail && <div className="pg-module-list">{entityDetail.attributes.map(item => <div className="pg-module" key={item.id}><div><b>{item.attribute_key}: {JSON.stringify(item.value)}</b><small>Provenienza: {item.provenance_reference}</small></div></div>)}</div>}
                <div className="pg-divider"/>
                <div className="pg-panel-head"><div><h2>Separazione selettiva</h2><p>Carica i record dell’entità e scegli soltanto quelli da trasferire in una nuova entità.</p></div><Users size={18}/></div>
                <div className="pg-stack-form">
