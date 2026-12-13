@@ -132,6 +132,94 @@ def get_graph(
     }
 
 
+@router.get("/entities/{entity_id}")
+def get_entity_detail(
+    investigation_id: str,
+    entity_id: UUID,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Restituisce il dettaglio di un'entità con provenienza e osservazioni accessibili."""
+    _authorized_investigation(db, actor, investigation_id, "graph.read")
+    entity = db.scalar(
+        select(Entity).where(
+            Entity.id == entity_id,
+            Entity.investigation_id == investigation_id,
+            Entity.installation_id == actor.installation_id,
+        )
+    )
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entità non trovata.")
+
+    identifiers = db.scalars(
+        select(Identifier).where(
+            Identifier.entity_id == entity.id,
+            Identifier.investigation_id == investigation_id,
+            Identifier.installation_id == actor.installation_id,
+        ).order_by(Identifier.id)
+    ).all()
+    attributes = db.scalars(
+        select(EntityAttribute).where(
+            EntityAttribute.entity_id == entity.id,
+            EntityAttribute.investigation_id == investigation_id,
+            EntityAttribute.installation_id == actor.installation_id,
+        ).order_by(EntityAttribute.id)
+    ).all()
+    observations = db.scalars(
+        select(Observation).where(
+            Observation.entity_id == entity.id,
+            Observation.investigation_id == investigation_id,
+            Observation.installation_id == actor.installation_id,
+        ).order_by(Observation.observed_at, Observation.id)
+    ).all()
+
+    visible_observations = []
+    for observation in observations:
+        try:
+            _evidence_context(db, actor, str(observation.evidence_id), "evidence.read")
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                continue
+            raise
+        visible_observations.append({
+            "id": str(observation.id),
+            "evidence_id": str(observation.evidence_id),
+            "observation_kind": observation.observation_kind,
+            "source_reference": observation.source_reference,
+            "observed_at": observation.observed_at,
+            "confidence": float(observation.confidence),
+            "value": observation.value,
+        })
+
+    return {
+        **_entity_json(entity),
+        "identifiers": [
+            {
+                "id": str(item.id),
+                "identifier_type": item.identifier_type,
+                "value": item.value,
+                "normalized_value": item.normalized_value,
+                "valid_from": item.valid_from,
+                "valid_to": item.valid_to,
+                "provenance_reference": item.provenance_reference,
+            }
+            for item in identifiers
+        ],
+        "attributes": [
+            {
+                "id": str(item.id),
+                "attribute_key": item.attribute_key,
+                "value": item.value,
+                "valid_from": item.valid_from,
+                "valid_to": item.valid_to,
+                "provenance_reference": item.provenance_reference,
+            }
+            for item in attributes
+        ],
+        "observations": visible_observations,
+    }
+
+
 @router.post("/entities", status_code=201)
 def create_entity(
     investigation_id: str,
