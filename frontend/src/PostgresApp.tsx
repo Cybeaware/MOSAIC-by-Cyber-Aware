@@ -225,6 +225,11 @@ export default function PostgresApp() {
   const [splitObservationIds, setSplitObservationIds] = useState<string[]>([])
   const [splitLabel, setSplitLabel] = useState('')
   const [splitReason, setSplitReason] = useState('')
+  const [identifierSearchValue, setIdentifierSearchValue] = useState('')
+  const [identifierSearchType, setIdentifierSearchType] = useState('')
+  const [identifierSearchResults, setIdentifierSearchResults] = useState<Array<{identifier_id:string;identifier_type:string;value:string;provenance_reference:string;entity:EntityItem}>>([])
+  const [identifierSearchCount, setIdentifierSearchCount] = useState<number | null>(null)
+  const [relationshipReviewNote, setRelationshipReviewNote] = useState('')
 
   const [temporalWindowHours, setTemporalWindowHours] = useState('24')
   const [graphAnalysisBusy, setGraphAnalysisBusy] = useState(false)
@@ -766,16 +771,37 @@ export default function PostgresApp() {
     }
   }
 
-  async function verifyRelationship(id: string) {
+  async function reviewRelationship(id: string, verificationStatus: 'verified' | 'disputed' | 'rejected') {
+    if (!selectedInvestigationId) return
     try {
       const updated = await api<RelationshipItem>(
-        `/api/v1/investigations/${selectedInvestigationId}/graph/relationships/${id}/verify`,
-        { method: 'POST' }
+        `/api/v1/investigations/${selectedInvestigationId}/graph/relationships/${id}/review`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          verification_status: verificationStatus,
+          review_note: relationshipReviewNote.trim() || null
+        }) }
       )
       setRelationships(items => items.map(item => item.id === id ? updated : item))
-      setNotice('Relazione confermata e registrata nell’attività investigativa.')
+      setNotice(verificationStatus === 'verified' ? 'Relazione verificata e registrata.' : verificationStatus === 'disputed' ? 'Relazione contestata e registrata.' : 'Relazione respinta e registrata.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Verifica relazione non riuscita.')
+      setError(e instanceof Error ? e.message : 'Revisione relazione non riuscita.')
+    }
+  }
+
+  async function searchGraphIdentifiers(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedInvestigationId || !identifierSearchValue.trim()) return
+    try {
+      const params = new URLSearchParams({ value: identifierSearchValue.trim(), limit: '100' })
+      if (identifierSearchType.trim()) params.set('identifier_type', identifierSearchType.trim())
+      const result = await api<{count:number;matches:Array<{identifier_id:string;identifier_type:string;value:string;provenance_reference:string;entity:EntityItem}>}>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/identifiers/search?${params.toString()}`
+      )
+      setIdentifierSearchResults(result.matches || [])
+      setIdentifierSearchCount(result.count)
+      setNotice(`Ricerca completata: ${result.count} corrispondenze.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Ricerca identificativi non riuscita.')
     }
   }
 
@@ -2193,11 +2219,16 @@ export default function PostgresApp() {
              </section>
              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti e richiedono revisione umana.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.filter(item => item.resolution_status !== 'merged').map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required maxLength={100} value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.filter(item => item.resolution_status !== 'merged' && item.id !== relationshipSource).map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Confidenza (0–1)<input required type="number" min="0" max="1" step="0.05" value={relationshipConfidence} onChange={event => setRelationshipConfidence(event.target.value)}/></label><label>Riferimento di provenienza<input required maxLength={512} value={relationshipProvenance} onChange={event => setRelationshipProvenance(event.target.value)} placeholder="ID reperto, fonte o riferimento verificabile"/></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.filter(item => item.resolution_status !== 'merged').length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
             </div>
+            <section className="pg-panel"><div className="pg-panel-head"><div><h2>Ricerca identificativi</h2><p>Ricerca esatta, normalizzata e limitata all’indagine selezionata.</p></div><Search size={18}/></div>
+              <form className="pg-stack-form" onSubmit={searchGraphIdentifiers}><label>Valore identificativo<input required maxLength={1024} value={identifierSearchValue} onChange={event => setIdentifierSearchValue(event.target.value)} placeholder="Username, email, dominio o altro identificativo"/></label><label>Tipo (facoltativo)<input maxLength={80} value={identifierSearchType} onChange={event => setIdentifierSearchType(event.target.value)} placeholder="es. username, email"/></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || !identifierSearchValue.trim()}><Search size={14}/> Cerca nell’indagine</button></form>
+              {identifierSearchCount !== null && <p className="pg-muted">{identifierSearchCount} corrispondenze trovate.</p>}
+              {identifierSearchResults.length > 0 && <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>TIPO</th><th>VALORE</th><th>ENTITÀ</th><th>PROVENIENZA</th></tr></thead><tbody>{identifierSearchResults.map(item => <tr key={item.identifier_id}><td>{item.identifier_type}</td><td>{item.value}</td><td><button className="pg-link-button" onClick={() => {setSelectedGraphEntityId(item.entity.id);void loadEntityDetail(item.entity.id);void loadResolutionHistory(item.entity.id)}}>{item.entity.display_label}</button></td><td>{item.provenance_reference}</td></tr>)}</tbody></table></div>}
+            </section>
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Entità</h2><p>Gli identificativi e gli attributi sono collegati alla loro provenienza.</p></div><span className="pg-status">{entities.length} record</span></div>
               {entities.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessuna entità</b><p>Aggiungi la prima entità all’indagine.</p></div> : <div className="pg-entity-grid">{entities.map(item => <div className="pg-entity" key={item.id}><span>{item.entity_type}</span><b>{item.display_label}</b><small>{item.resolution_status}</small></div>)}</div>}
             </section>
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Relazioni</h2><p>Una relazione è verificata solo dopo una revisione autorizzata.</p></div><span className="pg-status">{relationships.length} record</span></div>
-              {relationships.length === 0 ? <div className="pg-empty"><GitBranch size={24}/><b>Nessuna relazione</b><p>Le correlazioni automatiche non vengono promosse a fatti automaticamente.</p></div> : <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>RELAZIONE</th><th>CONFIDENZA</th><th>STATO</th><th>REVISIONE</th></tr></thead><tbody>{relationships.map(item => <tr key={item.id}><td><b>{entities.find(e => e.id === item.source_entity_id)?.display_label || 'Entità'} → {entities.find(e => e.id === item.target_entity_id)?.display_label || 'Entità'}</b><small>{item.relationship_type}</small></td><td>{Math.round(item.confidence * 100)}%</td><td><span className="pg-status">{item.verification_status}</span></td><td>{item.verification_status === 'suggested' ? <button className="pg-secondary" onClick={() => void verifyRelationship(item.id)}>Conferma</button> : '—'}</td></tr>)}</tbody></table></div>}
+              {relationships.length === 0 ? <div className="pg-empty"><GitBranch size={24}/><b>Nessuna relazione</b><p>Le correlazioni automatiche non vengono promosse a fatti automaticamente.</p></div> : <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>RELAZIONE</th><th>CONFIDENZA</th><th>STATO</th><th>REVISIONE</th></tr></thead><tbody>{relationships.map(item => <tr key={item.id}><td><b>{entities.find(e => e.id === item.source_entity_id)?.display_label || 'Entità'} → {entities.find(e => e.id === item.target_entity_id)?.display_label || 'Entità'}</b><small>{item.relationship_type}</small></td><td>{Math.round(item.confidence * 100)}%</td><td><span className="pg-status">{item.verification_status}</span></td><td>{item.verification_status === 'suggested' ? <div className="pg-row-actions"><button className="pg-secondary" title="Verifica" onClick={() => void reviewRelationship(item.id, 'verified')}><CheckCircle2 size={14}/></button><button className="pg-secondary" title="Contesta" onClick={() => void reviewRelationship(item.id, 'disputed')}><AlertTriangle size={14}/></button><button className="pg-secondary" title="Respingi" onClick={() => void reviewRelationship(item.id, 'rejected')}><X size={14}/></button></div> : '—'}</td></tr>)}</tbody></table></div>}
             </section>
           </>}
           {view === 'Modules & Jobs' && <>
