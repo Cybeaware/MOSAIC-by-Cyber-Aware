@@ -219,6 +219,13 @@ export default function PostgresApp() {
   const [mergeTargetEntityId, setMergeTargetEntityId] = useState('')
   const [mergeReason, setMergeReason] = useState('')
   const [resolutionHistory, setResolutionHistory] = useState<Array<{id:string;operation:string;actor_reference:string;occurred_at:string;details:Record<string, unknown>;event_hash:string}>>([])
+  const [entityDetail, setEntityDetail] = useState<{identifiers:Array<{id:string;identifier_type:string;value:string;provenance_reference:string}>;attributes:Array<{id:string;attribute_key:string;value:unknown;provenance_reference:string}>;observations:Array<{id:string;observation_kind:string;observed_at:string;value:unknown;source_reference:string}>} | null>(null)
+  const [splitIdentifierIds, setSplitIdentifierIds] = useState<string[]>([])
+  const [splitAttributeIds, setSplitAttributeIds] = useState<string[]>([])
+  const [splitObservationIds, setSplitObservationIds] = useState<string[]>([])
+  const [splitLabel, setSplitLabel] = useState('')
+  const [splitReason, setSplitReason] = useState('')
+
   const [temporalWindowHours, setTemporalWindowHours] = useState('24')
   const [graphAnalysisBusy, setGraphAnalysisBusy] = useState(false)
   const [modules, setModules] = useState<ModuleItem[]>([])
@@ -845,6 +852,58 @@ export default function PostgresApp() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Cronologia risoluzione non disponibile.')
     }
+  }
+
+  async function loadEntityDetail(entityId: string) {
+    if (!selectedInvestigationId || !entityId) return
+    try {
+      const detail = await api<{
+        identifiers:Array<{id:string;identifier_type:string;value:string;provenance_reference:string}>
+        attributes:Array<{id:string;attribute_key:string;value:unknown;provenance_reference:string}>
+        observations:Array<{id:string;observation_kind:string;observed_at:string;value:unknown;source_reference:string}>
+      }>(`/api/v1/investigations/${selectedInvestigationId}/graph/entities/${entityId}`)
+      setEntityDetail(detail)
+      setSplitIdentifierIds([])
+      setSplitAttributeIds([])
+      setSplitObservationIds([])
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Dettaglio entità non disponibile.')
+    }
+  }
+
+  async function splitSelectedEntity() {
+    if (!selectedInvestigationId || !selectedGraphEntityId || !entityDetail) return
+    if (!splitIdentifierIds.length && !splitAttributeIds.length && !splitObservationIds.length) {
+      setError('Seleziona almeno un identificativo, attributo o osservazione.')
+      return
+    }
+    if (!splitLabel.trim() || splitReason.trim().length < 8) {
+      setError('Inserisci un’etichetta e una motivazione di almeno 8 caratteri.')
+      return
+    }
+    setGraphAnalysisBusy(true)
+    try {
+      const result = await api<{new_entity: EntityItem}>(
+        `/api/v1/investigations/${selectedInvestigationId}/graph/entities/${selectedGraphEntityId}/split`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ display_label: splitLabel.trim(), identifier_ids: splitIdentifierIds,
+            attribute_ids: splitAttributeIds, observation_ids: splitObservationIds, reason: splitReason.trim() }) }
+      )
+      setEntities(items => [...items, result.new_entity])
+      setSelectedGraphEntityId(result.new_entity.id)
+      setSplitLabel('')
+      setSplitReason('')
+      setEntityDetail(null)
+      setSplitIdentifierIds([])
+      setSplitAttributeIds([])
+      setSplitObservationIds([])
+      setNotice('Entità separata. I record selezionati sono stati riassegnati mantenendo la provenienza.')
+      await loadInvestigationData(selectedInvestigationId)
+      setSelectedGraphEntityId(result.new_entity.id)
+      await loadResolutionHistory(result.new_entity.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Separazione dell’entità non riuscita.')
+    } finally { setGraphAnalysisBusy(false) }
   }
 
   async function createDemoJob(event: FormEvent) {
@@ -2084,6 +2143,22 @@ export default function PostgresApp() {
                  <div className="pg-row-actions"><button className="pg-primary compact" type="button" disabled={!selectedGraphEntityId || !mergeTargetEntityId || graphAnalysisBusy} onClick={() => void mergeSelectedEntity()}>Registra alias</button><button className="pg-secondary" type="button" disabled={!selectedGraphEntityId} onClick={() => void loadResolutionHistory(selectedGraphEntityId)}>Cronologia risoluzione</button></div>
                </div>
                {resolutionHistory.length > 0 && <div className="pg-module-list" style={{marginTop:14}}>{resolutionHistory.map(event => <div className="pg-module" key={event.id}><div><b>{event.operation.toUpperCase()} · {formatDate(event.occurred_at)}</b><small>{event.actor_reference} · SHA-256 {event.event_hash.slice(0,16)}…</small><p>{String(event.details.reason || event.details.display_label || 'Evento di risoluzione registrato.')}</p></div></div>)}</div>}
+               <div className="pg-divider" />
+               <div className="pg-panel-head"><div><h2>Separazione selettiva</h2><p>Carica i record dell’entità e scegli soltanto quelli da trasferire in una nuova entità.</p></div><Users size={18}/></div>
+               <div className="pg-stack-form">
+                 <button className="pg-secondary" type="button" disabled={!selectedGraphEntityId} onClick={() => void loadEntityDetail(selectedGraphEntityId)}>Carica identificativi, attributi e osservazioni</button>
+                 {entityDetail && <>
+                   <b>Identificativi ({entityDetail.identifiers.length})</b>
+                   {entityDetail.identifiers.map(item => <label key={item.id} className="pg-check-row"><input type="checkbox" checked={splitIdentifierIds.includes(item.id)} onChange={event => setSplitIdentifierIds(ids => event.target.checked ? [...ids,item.id] : ids.filter(id => id !== item.id))}/>{item.identifier_type}: {item.value} <small>{item.provenance_reference}</small></label>)}
+                   <b>Attributi ({entityDetail.attributes.length})</b>
+                   {entityDetail.attributes.map(item => <label key={item.id} className="pg-check-row"><input type="checkbox" checked={splitAttributeIds.includes(item.id)} onChange={event => setSplitAttributeIds(ids => event.target.checked ? [...ids,item.id] : ids.filter(id => id !== item.id))}/>{item.attribute_key}: {String(item.value)} <small>{item.provenance_reference}</small></label>)}
+                   <b>Osservazioni accessibili ({entityDetail.observations.length})</b>
+                   {entityDetail.observations.map(item => <label key={item.id} className="pg-check-row"><input type="checkbox" checked={splitObservationIds.includes(item.id)} onChange={event => setSplitObservationIds(ids => event.target.checked ? [...ids,item.id] : ids.filter(id => id !== item.id))}/>{item.observation_kind} · {formatDate(item.observed_at)} <small>{item.source_reference}</small></label>)}
+                   <label>Etichetta nuova entità<input value={splitLabel} onChange={event => setSplitLabel(event.target.value)} maxLength={255} placeholder="Etichetta dell’entità separata"/></label>
+                   <label>Motivazione<input value={splitReason} onChange={event => setSplitReason(event.target.value)} minLength={8} maxLength={1000} placeholder="Motivo documentato della separazione"/></label>
+                   <button className="pg-primary compact" type="button" disabled={graphAnalysisBusy} onClick={() => void splitSelectedEntity()}>Crea entità separata</button>
+                 </>}
+               </div>
                <p className="pg-disclaimer">I punteggi sono euristici, non probabilità. La prossimità temporale non dimostra causalità, identità o relazione. Ogni correlazione richiede verifica umana.</p>
              </section>
              <section className="pg-panel"><div className="pg-panel-head"><div><h2>Nuova relazione suggerita</h2><p>Le relazioni vengono create come suggerimenti.</p></div><GitBranch size={18}/></div><form className="pg-stack-form" onSubmit={createRelationship}><label>Entità sorgente<select required value={relationshipSource} onChange={event => setRelationshipSource(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><label>Tipo relazione<input required value={relationshipType} onChange={event => setRelationshipType(event.target.value)} /></label><label>Entità destinazione<select required value={relationshipTarget} onChange={event => setRelationshipTarget(event.target.value)}><option value="">Seleziona</option>{entities.map(item => <option key={item.id} value={item.id}>{item.display_label}</option>)}</select></label><button className="pg-primary compact" type="submit" disabled={!selectedInvestigationId || entities.length < 2}><Plus size={15}/> Salva suggerimento</button></form></section>
