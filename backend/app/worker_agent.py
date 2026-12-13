@@ -40,6 +40,8 @@ def _retry_delay_seconds(
 
 def _safe_error_code(exc: Exception) -> str:
     """Non propagare messaggi/eccezioni che potrebbero contenere input sensibili."""
+    if isinstance(exc, TimeoutError):
+        return "MODULE_EXECUTION_TIMEOUT"
     if isinstance(exc, ValueError):
         return "MODULE_INPUT_OR_EXECUTION_ERROR"
     return f"MODULE_{type(exc).__name__.upper()}"[:120]

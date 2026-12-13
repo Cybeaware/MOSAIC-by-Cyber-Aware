@@ -59,3 +59,7 @@ def test_builtin_module_runs_in_isolated_process_with_result():
     )
     assert result["character_count"] == 13
     assert result["word_count"] == 2
+
+
+def test_safe_error_code_distinguishes_module_timeout():
+    assert _safe_error_code(TimeoutError("private details")) == "MODULE_EXECUTION_TIMEOUT"
