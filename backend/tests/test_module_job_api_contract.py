@@ -87,6 +87,19 @@ def test_url_inspect_manifest_is_valid_and_network_disabled():
     assert manifest.sources[0].source_type == "local_fixture"
 
 
+def test_module_registry_manifest_hash_detects_tampering():
+    import json
+    from hashlib import sha256
+    from app.api.v1.modules import _manifest_hash_matches
+
+    manifest = {"module_key": "fixture.demo", "version": "1.0.0"}
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    digest = sha256(canonical.encode("utf-8")).hexdigest()
+    assert _manifest_hash_matches(manifest, digest)
+    assert not _manifest_hash_matches({**manifest, "version": "2.0.0"}, digest)
+    assert not _manifest_hash_matches({"value": float("nan")}, digest)
+
+
 def test_api_health_remains_available():
     response = TestClient(app).get("/api/health")
     assert response.status_code == 200
