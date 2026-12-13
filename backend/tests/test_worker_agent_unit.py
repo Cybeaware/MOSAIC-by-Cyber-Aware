@@ -131,3 +131,19 @@ def test_container_runner_rejects_nonzero_exit(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="CONTAINER_MODULE_EXECUTION_FAILED"):
         worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 5)
+
+
+def test_module_isolation_policy_requires_container():
+    from app.worker_agent import _validate_module_execution_policy
+
+    with pytest.raises(RuntimeError, match="MODULE_CONTAINER_ISOLATION_REQUIRED"):
+        _validate_module_execution_policy(True, "process")
+    _validate_module_execution_policy(True, "container")
+    _validate_module_execution_policy(False, "process")
+
+
+def test_module_isolation_policy_rejects_unknown_mode():
+    from app.worker_agent import _validate_module_execution_policy
+
+    with pytest.raises(RuntimeError, match="MODULE_EXECUTION_MODE_INVALID"):
+        _validate_module_execution_policy(False, "unknown")
