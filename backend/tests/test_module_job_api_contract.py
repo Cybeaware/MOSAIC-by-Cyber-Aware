@@ -13,6 +13,8 @@ from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST, inspect_ur
 def test_module_worker_job_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/modules" in paths
+    assert "/api/v1/modules/{module_key}/{version}/revoke" in paths
+    assert "/api/v1/modules/{module_key}/revoke" in paths
     assert "/api/v1/workers" in paths
     assert "/api/v1/investigations/{investigation_id}/jobs" in paths
     assert "/api/v1/jobs/{job_id}" in paths
