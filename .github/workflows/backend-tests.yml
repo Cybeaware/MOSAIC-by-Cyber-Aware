@@ -39,18 +39,7 @@ jobs:
       MOSAIC_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/mosaic_test
       MOSAIC_SQL_ECHO: "false"
     steps:
-      - name: Download source archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_REF: ${{ github.head_ref || github.ref_name }}
-        run: |
-          REF_ENCODED="$(python -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SOURCE_REF"], safe=""))')"
-          curl --fail --location --silent --show-error \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$REF_ENCODED" \
-            --output /tmp/mosaic-source.tar.gz
-          tar -xzf /tmp/mosaic-source.tar.gz --strip-components=1
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
