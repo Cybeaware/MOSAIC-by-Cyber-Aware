@@ -386,6 +386,12 @@ def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str
             "accepted": sum(1 for item in report.get("correlations", []) if item["review_status"] == "accepted"),
             "rejected": sum(1 for item in report.get("correlations", []) if item["review_status"] == "rejected"),
         },
+        "audit_chain_integrity": {
+            "valid": report.get("activity_chain_integrity", {}).get("valid"),
+            "event_count": report.get("activity_chain_integrity", {}).get("event_count", 0),
+            "verified_count": report.get("activity_chain_integrity", {}).get("verified_count", 0),
+            "finding_count": len(report.get("activity_chain_integrity", {}).get("findings", [])),
+        },
         "evidence": [
             {
                 "evidence_id": item["id"],
