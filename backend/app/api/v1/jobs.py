@@ -20,6 +20,7 @@ from app.models import (
     Entity,
     EntityAttribute,
     Identifier,
+    Investigation,
     Job,
     JobAttempt,
     ModuleDefinition,
@@ -360,6 +361,15 @@ def promote_indicator_result(
     investigation, _ = _authorized_investigation(
         db, actor, str(job.investigation_id), "graph.edit"
     )
+    # Serializza le promozioni della stessa indagine prima del controllo duplicati.
+    investigation = db.scalar(
+        select(Investigation).where(
+            Investigation.id == investigation.id,
+            Investigation.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if investigation is None:
+        raise HTTPException(status_code=404, detail="Indagine non disponibile.")
     if job.status != "succeeded":
         raise HTTPException(status_code=409, detail="È possibile promuovere soltanto job completati.")
 
@@ -421,13 +431,21 @@ def promote_indicator_result(
             },
         )
 
+    display_label = (
+        payload.display_label.strip()
+        if payload.display_label is not None
+        else f"{indicator_type}: {normalized_value}"
+    )
+    if not display_label:
+        raise HTTPException(status_code=422, detail="Etichetta entità non valida.")
+
     entity = Entity(
         id=uuid4(),
         investigation_id=investigation.id,
         organization_id=investigation.organization_id,
         installation_id=actor.installation_id,
         entity_type=indicator_type,
-        display_label=(payload.display_label or f"{indicator_type}: {normalized_value}").strip(),
+        display_label=display_label,
         resolution_status="under_review",
         version=1,
     )
