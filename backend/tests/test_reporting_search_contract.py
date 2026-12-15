@@ -61,6 +61,9 @@ def test_evidence_export_package_contains_verified_manifests():
             "custody_chain_integrity": {"valid": True, "event_count": 1},
             "validations": [],
         }],
+        "activity_chain_integrity": {
+            "valid": True, "event_count": 4, "verified_count": 4, "findings": [],
+        },
         "correlations": [
             {"id": str(uuid4()), "source_entity_id": str(uuid4()), "candidate_entity_id": str(uuid4()),
              "method": "shared_identifier", "model_version": None, "score": 0.875,
@@ -85,6 +88,9 @@ def test_evidence_export_package_contains_verified_manifests():
         evidence_manifest = json.loads(evidence_manifest_bytes)
         assert evidence_manifest["correlation_summary"] == {
             "total": 2, "pending": 1, "accepted": 1, "rejected": 0,
+        }
+        assert evidence_manifest["audit_chain_integrity"] == {
+            "valid": True, "event_count": 4, "verified_count": 4, "finding_count": 0,
         }
         assert evidence_manifest["evidence"][0]["annotation_count"] == 1
         assert evidence_manifest["evidence"][0]["file_count"] == 1
