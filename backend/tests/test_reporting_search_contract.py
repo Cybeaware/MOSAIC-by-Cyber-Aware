@@ -60,7 +60,15 @@ def test_evidence_export_package_contains_verified_manifests():
             "transformation_lineage_integrity": {"valid": True, "issues": []},
             "custody_chain_integrity": {"valid": True, "event_count": 1},
             "validations": [],
-        }]
+        }],
+        "correlations": [
+            {"id": str(uuid4()), "source_entity_id": str(uuid4()), "candidate_entity_id": str(uuid4()),
+             "method": "shared_identifier", "model_version": None, "score": 0.875,
+             "review_status": "pending", "rationale": "Synthetic shared identifier", "created_at": "2026-01-01T00:00:00Z"},
+            {"id": str(uuid4()), "source_entity_id": str(uuid4()), "candidate_entity_id": str(uuid4()),
+             "method": "shared_identifier", "model_version": None, "score": 1.0,
+             "review_status": "accepted", "rationale": "Synthetic analyst review", "created_at": "2026-01-02T00:00:00Z"},
+        ],
     }
     package, report_hash, manifest_hash = _build_export_zip(report, investigation)
     with zipfile.ZipFile(package) as archive:
@@ -75,6 +83,9 @@ def test_evidence_export_package_contains_verified_manifests():
         assert files["report.json"]["sha256"] == report_hash
         assert files["evidence-manifest.json"]["sha256"] == hashlib.sha256(evidence_manifest_bytes).hexdigest()
         evidence_manifest = json.loads(evidence_manifest_bytes)
+        assert evidence_manifest["correlation_summary"] == {
+            "total": 2, "pending": 1, "accepted": 1, "rejected": 0,
+        }
         assert evidence_manifest["evidence"][0]["annotation_count"] == 1
         assert evidence_manifest["evidence"][0]["file_count"] == 1
         assert evidence_manifest["evidence"][0]["transformation_count"] == 1
