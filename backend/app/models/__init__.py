@@ -16,6 +16,7 @@ from app.models.evidence import (
     EvidenceAcquisition,
     EvidenceAnnotation,
     EvidenceFile,
+    EvidenceTransformation,
     EvidenceValidation,
 )
 from app.models.graph import (
@@ -68,6 +69,7 @@ __all__ = [
     "Evidence",
     "EvidenceAcquisition",
     "EvidenceFile",
+    "EvidenceTransformation",
     "CustodyEvent",
     "EvidenceAnnotation",
     "EvidenceValidation",
