@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from app.postgres_main import app
+from app.models import EvidenceTransformation
 from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events
 
 
@@ -121,6 +122,32 @@ def test_evidence_derivative_registration_route_is_documented_and_authenticated(
     route = "/api/v1/evidence/{evidence_id}/files/{source_file_id}/derivatives"
     operation = app.openapi()["paths"][route]["post"]
     assert operation["responses"]["201"]["description"] == "Successful Response"
+    response = TestClient(app).post(
+        route.format(evidence_id=uuid4(), source_file_id=uuid4()),
+        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
+        data={
+            "tool_name": "synthetic-tool",
+            "tool_version": "1.0",
+            "configuration_sha256": "a" * 64,
+        },
+    )
+    assert response.status_code == 401
+
+
+def test_evidence_transformation_model_is_scoped_and_append_only_contract_is_migrated():
+    table = EvidenceTransformation.__table__
+    assert table.schema == "evidence"
+    assert {"evidence_id", "installation_id", "input_file_id", "output_file_id",
+            "tool_name", "tool_version", "configuration_sha256", "actor_reference"} <= set(table.columns.keys())
+    assert any(constraint.name == "uq_evidence_transformation_output" for constraint in table.constraints)
+    assert any(constraint.name == "no_evidence_transformation_self_link" for constraint in table.constraints)
+
+
+def test_evidence_derivative_route_requires_authentication_and_is_multipart():
+    route = "/api/v1/evidence/{evidence_id}/files/{source_file_id}/derivatives"
+    operation = app.openapi()["paths"][route]["post"]
+    assert operation["responses"]["201"]["description"] == "Successful Response"
+    assert "multipart/form-data" in operation["requestBody"]["content"]
     response = TestClient(app).post(
         route.format(evidence_id=uuid4(), source_file_id=uuid4()),
         headers={"X-MOSAIC-Installation-ID": str(uuid4())},
