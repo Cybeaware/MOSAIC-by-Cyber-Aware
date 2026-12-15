@@ -211,6 +211,13 @@ export default function PostgresApp() {
   const [evidenceAnnotations, setEvidenceAnnotations] = useState<Array<{id:string;annotation_type:string;content:string;actor_reference:string;created_at:string}>>([])
   const [annotationType, setAnnotationType] = useState('fact')
   const [annotationContent, setAnnotationContent] = useState('')
+  const [derivativeSourceFileId, setDerivativeSourceFileId] = useState('')
+  const [derivativeToolName, setDerivativeToolName] = useState('')
+  const [derivativeToolVersion, setDerivativeToolVersion] = useState('')
+  const [derivativeConfigurationHash, setDerivativeConfigurationHash] = useState('')
+  const [derivativeNotes, setDerivativeNotes] = useState('')
+  const [derivativeFile, setDerivativeFile] = useState<File | null>(null)
+  const [derivativeSubmitting, setDerivativeSubmitting] = useState(false)
   const [entities, setEntities] = useState<EntityItem[]>([])
   const [relationships, setRelationships] = useState<RelationshipItem[]>([])
   const [selectedGraphEntityId, setSelectedGraphEntityId] = useState('')
@@ -708,6 +715,46 @@ export default function PostgresApp() {
       setNotice('Annotazione aggiunta alla cronologia forense. Le annotazioni precedenti non vengono sovrascritte.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossibile aggiungere l’annotazione.')
+    }
+  }
+
+  async function registerEvidenceDerivative(event: FormEvent) {
+    event.preventDefault()
+    if (!provenanceEvidenceId || !derivativeSourceFileId || !derivativeFile) return
+    if (!/^[a-fA-F0-9]{64}$/.test(derivativeConfigurationHash.trim())) {
+      setError('Inserisci lo SHA-256 esadecimale a 64 caratteri della configurazione utilizzata.')
+      return
+    }
+    setDerivativeSubmitting(true)
+    try {
+      const body = new FormData()
+      body.append('file', derivativeFile)
+      body.append('tool_name', derivativeToolName.trim())
+      body.append('tool_version', derivativeToolVersion.trim())
+      body.append('configuration_sha256', derivativeConfigurationHash.trim())
+      body.append('notes', derivativeNotes)
+      const response = await fetch(API + '/api/v1/evidence/' + provenanceEvidenceId + '/files/' + derivativeSourceFileId + '/derivatives', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'X-MOSAIC-Installation-ID': installationId.trim()
+        },
+        body
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        const detail = payload && typeof payload.detail === 'string' ? payload.detail : 'Registrazione del derivato non riuscita.'
+        throw new Error(detail)
+      }
+      const refreshed = await api<Record<string, unknown>>('/api/v1/evidence/' + provenanceEvidenceId + '/provenance')
+      setEvidenceProvenance(refreshed)
+      setDerivativeFile(null)
+      setDerivativeNotes('')
+      setNotice('File derivato registrato. Hash e dimensione sono stati calcolati dal server; l’esecuzione dello strumento resta dichiarata dall’operatore.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile registrare il file derivato.')
+    } finally {
+      setDerivativeSubmitting(false)
     }
   }
 
@@ -2290,6 +2337,40 @@ export default function PostgresApp() {
                   {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><span className="pg-status">{item.storage_backend === 's3' ? 'S3' : 'FILESYSTEM'}</span></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void inspectEvidenceProvenance(item.id)} title="Provenienza e catena di custodia"><Fingerprint size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
                 </tbody></table></div>}
               {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null);setEvidenceAnnotations([]);setAnnotationContent('')}}>Chiudi</button></div><div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE / VERSIONE</th><th>TIPO</th><th>SHA-256</th><th>DIMENSIONE</th><th>AZIONE</th></tr></thead><tbody>{((evidenceProvenance.files as Array<{id:string;file_role:string;version:number;original_filename:string;content_hash:string;size_bytes:number;created_at:string}> | undefined) || []).map(file => <tr key={file.id}><td><b>{file.original_filename}</b><small>v{file.version} · {formatDate(file.created_at)}</small></td><td><span className="pg-status">{file.file_role}</span></td><td><code>{file.content_hash}</code></td><td>{formatSize(file.size_bytes)}</td><td><button className="pg-secondary compact" onClick={() => void downloadVerifiedEvidenceFile(provenanceEvidenceId, file).catch(error => setError(error instanceof Error ? error.message : 'Download non riuscito.'))}><Download size={14}/> Scarica e verifica</button></td></tr>)}</tbody></table></div>
+                {(() => {
+                  const lineageFiles = (evidenceProvenance.files as Array<{id:string;file_role:string;original_file_id:string|null;version:number;original_filename:string;content_hash:string;size_bytes:number;created_at:string}> | undefined) || []
+                  const fileNames = new Map(lineageFiles.map(item => [item.id, item.original_filename]))
+                  return <div className="pg-annotation-area">
+                    <h3>Genealogia dei file</h3>
+                    <p>Ogni derivato conserva il riferimento al file sorgente. L’originale rimane invariato.</p>
+                    <div className="pg-module-list">
+                      {lineageFiles.map(item => <article className="pg-module" key={item.id}>
+                        <div><b>{item.file_role === 'original' ? 'ORIGINALE' : 'DERIVATO'} · {item.original_filename}</b>
+                          <small>{item.original_file_id ? 'Derivato da: ' + (fileNames.get(item.original_file_id) || item.original_file_id) : 'File sorgente iniziale'} · v{item.version}</small>
+                          <small>SHA-256: {item.content_hash}</small>
+                        </div>
+                      </article>)}
+                    </div>
+                  </div>
+                })()}
+                <div className="pg-annotation-area">
+                  <h3>Registra un file derivato</h3>
+                  <p>Carica un output già prodotto da uno strumento esterno. MOSAIC ne calcola l’hash e registra la provenienza; non esegue il programma indicato.</p>
+                  <form className="pg-stack-form" onSubmit={registerEvidenceDerivative}>
+                    <label>File sorgente<select required value={derivativeSourceFileId} onChange={event => setDerivativeSourceFileId(event.target.value)}>
+                      <option value="">Seleziona il file da cui deriva</option>
+                      {((evidenceProvenance.files as Array<{id:string;file_role:string;original_filename:string}> | undefined) || []).map(item => <option key={item.id} value={item.id}>{item.original_filename} · {item.file_role}</option>)}
+                    </select></label>
+                    <label>File derivato<input type="file" required onChange={event => setDerivativeFile(event.target.files?.[0] || null)}/></label>
+                    <label>Strumento utilizzato<input required maxLength={120} value={derivativeToolName} onChange={event => setDerivativeToolName(event.target.value)} placeholder="Nome applicazione o tool"/></label>
+                    <label>Versione dello strumento<input required maxLength={80} value={derivativeToolVersion} onChange={event => setDerivativeToolVersion(event.target.value)} placeholder="es. 1.2.0"/></label>
+                    <label>SHA-256 configurazione<input required minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={derivativeConfigurationHash} onChange={event => setDerivativeConfigurationHash(event.target.value)} placeholder="64 caratteri esadecimali"/></label>
+                    <label>Note della trasformazione<textarea rows={2} maxLength={5000} value={derivativeNotes} onChange={event => setDerivativeNotes(event.target.value)} placeholder="Parametri e motivazione della trasformazione…"/></label>
+                    <button className="pg-primary compact" type="submit" disabled={derivativeSubmitting || !derivativeFile || !derivativeSourceFileId || !derivativeToolName.trim() || !derivativeToolVersion.trim()}>
+                      <Upload size={14}/>{derivativeSubmitting ? 'Registrazione…' : 'Registra derivato'}
+                    </button>
+                  </form>
+                </div>
                 <div className="pg-annotation-area"><h3>Annotazioni forensi</h3><p>Separa fatti osservati, interpretazioni e opinioni. Le annotazioni sono append-only: per correggere un testo aggiungi una nuova annotazione esplicativa.</p>
                   <form className="pg-stack-form" onSubmit={createEvidenceAnnotation}>
                     <label>Tipo<select value={annotationType} onChange={event=>setAnnotationType(event.target.value)}><option value="fact">Fatto osservato</option><option value="interpretation">Interpretazione</option><option value="opinion">Opinione</option></select></label>
