@@ -175,3 +175,13 @@ def test_successful_indicator_job_can_be_promoted_explicitly_to_graph():
     assert route["responses"]["201"]
     assert route["requestBody"]["content"]["application/json"]["schema"]
 
+
+def test_indicator_promotion_accepts_optional_evidence_link_and_confidence():
+    operation = app.openapi()["paths"]["/api/v1/jobs/{job_id}/promote-indicator"]["post"]
+    schema = operation["requestBody"]["content"]["application/json"]["schema"]
+    if "$ref" in schema:
+        schema = app.openapi()["components"]["schemas"][schema["$ref"].split("/")[-1]]
+    properties = schema["properties"]
+    assert "evidence_id" in properties
+    assert "observation_confidence" in properties
+
