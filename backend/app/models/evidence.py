@@ -177,6 +177,49 @@ class CustodyEvent(UUIDPrimaryKey, Base):
     event_hash: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
+class EvidenceTransformation(UUIDPrimaryKey, Base):
+    """Append-only edge describing how an output file relates to its input."""
+
+    __tablename__ = "evidence_transformations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_evidence_scope",
+        ),
+        ForeignKeyConstraint(
+            ["input_file_id", "evidence_id", "installation_id"],
+            ["evidence.evidence_files.id", "evidence.evidence_files.evidence_id",
+             "evidence.evidence_files.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_input_scope",
+        ),
+        ForeignKeyConstraint(
+            ["output_file_id", "evidence_id", "installation_id"],
+            ["evidence.evidence_files.id", "evidence.evidence_files.evidence_id",
+             "evidence.evidence_files.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_output_scope",
+        ),
+        UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
+        CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
+        CheckConstraint("length(configuration_sha256) = 64", name="valid_transformation_config_sha256"),
+        { "schema": "evidence" },
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    input_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    output_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class EvidenceAnnotation(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "evidence_annotations"
     __table_args__ = (
