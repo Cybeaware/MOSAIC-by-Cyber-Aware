@@ -53,6 +53,28 @@ def _ordered_custody_export(events: list, evidence_id: UUID) -> tuple[list, bool
     return ordered, _custody_chain_integrity(ordered, evidence_id)
 
 
+def _activity_integrity_export(events: list) -> dict:
+    """Expose the audit-chain verification result without implying historical completeness."""
+    result = verify_hash_chain(events, investigation_activity_body)
+    return {
+        "valid": result.is_valid,
+        "event_count": result.event_count,
+        "verified_count": result.verified_count,
+        "first_event_id": result.first_event_id,
+        "last_event_id": result.last_event_id,
+        "terminal_hash": result.terminal_hash,
+        "findings": [
+            {"code": item.code, "event_id": item.event_id, "description": item.description}
+            for item in result.findings
+        ],
+        "limitations": [
+            "La verifica riguarda soltanto gli eventi attualmente presenti nel database.",
+            "Una catena valida non dimostra che tutti gli eventi storici siano stati registrati.",
+            "Una catena hash non dimostra la veridicità del contenuto o l'autenticità della fonte.",
+        ],
+    }
+
+
 def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> dict:
     investigation, participant = _authorized_investigation(
         db, actor, investigation_id, "report.generate"
@@ -176,7 +198,7 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             InvestigationActivity.installation_id == actor.installation_id,
         ).order_by(InvestigationActivity.occurred_at, InvestigationActivity.id)
     ).all()
-    activity_integrity = verify_hash_chain(activity, investigation_activity_body)
+    activity_integrity = _activity_integrity_export(activity)
 
     return {
         "report_version": "1.0",
@@ -317,23 +339,7 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             }
             for item in correlations
         ],
-        "activity_chain_integrity": {
-            "valid": activity_integrity.is_valid,
-            "event_count": activity_integrity.event_count,
-            "verified_count": activity_integrity.verified_count,
-            "first_event_id": activity_integrity.first_event_id,
-            "last_event_id": activity_integrity.last_event_id,
-            "terminal_hash": activity_integrity.terminal_hash,
-            "findings": [
-                {"code": finding.code, "event_id": finding.event_id, "description": finding.description}
-                for finding in activity_integrity.findings
-            ],
-            "limitations": [
-                "La verifica riguarda soltanto gli eventi attualmente presenti nel database.",
-                "Una catena valida non dimostra che tutti gli eventi storici siano stati registrati.",
-                "Una catena hash non dimostra la veridicità del contenuto o l'autenticità della fonte.",
-            ],
-        },
+        "activity_chain_integrity": activity_integrity,
         "activity": [
             {
                 "id": str(item.id),
