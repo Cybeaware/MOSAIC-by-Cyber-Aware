@@ -315,7 +315,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 ### Lineage esplicita delle trasformazioni — 15/12/2026
 - Aggiunta migrazione Alembic `0031_evidence_transformations` e modello `EvidenceTransformation`.
 - La tabella `evidence.evidence_transformations` conserva input file e output file distinti, nome/versione tool, digest della configurazione, note, operatore e timestamp.
-- Foreign key composite impediscono di collegare file di evidenze o installazioni differenti; un output può avere una sola trasformazione registrata e input/output non possono coincidere.
+- Foreign key composite impediscono di collegare file di evidenze o installazioni differenti; un output può avere una sola trasformazione registrata e input/output non possono coincidere. Il digest SHA-256 della configurazione è validato anche a livello PostgreSQL come 64 caratteri esadecimali minuscoli, oltre alla validazione API.
 - RLS FORCE limita le righe all'installazione attiva; trigger PostgreSQL impedisce UPDATE/DELETE. Le trasformazioni sono consultabili dalla provenienza.
 - La provenienza calcola anche un controllo di coerenza del grafo: riferimenti mancanti, output non derivati, riferimenti all'originale incoerenti, hash/configurazioni non validi, derivati senza edge e cicli. Il controllo riguarda i metadati registrati: non ricalcola i byte nello storage e non prova l'esecuzione dello strumento.
 - `EvidenceFile.original_file_id` continua a identificare il file originale di riferimento; la nuova tabella conserva il collegamento immediato input/output anche quando un derivato è sorgente di un altro derivato.
