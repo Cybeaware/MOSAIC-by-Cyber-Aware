@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
 from app.api.v1.evidence import _custody_chain_integrity, _evidence_context, _order_custody_events, _transformation_lineage_integrity
+from app.security.integrity import investigation_activity_body, verify_hash_chain
 from app.models import (
     Correlation,
     Entity,
@@ -173,8 +174,9 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
         select(InvestigationActivity).where(
             InvestigationActivity.investigation_id == investigation.id,
             InvestigationActivity.installation_id == actor.installation_id,
-        ).order_by(InvestigationActivity.occurred_at)
+        ).order_by(InvestigationActivity.occurred_at, InvestigationActivity.id)
     ).all()
+    activity_integrity = verify_hash_chain(activity, investigation_activity_body)
 
     return {
         "report_version": "1.0",
@@ -315,6 +317,23 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             }
             for item in correlations
         ],
+        "activity_chain_integrity": {
+            "valid": activity_integrity.is_valid,
+            "event_count": activity_integrity.event_count,
+            "verified_count": activity_integrity.verified_count,
+            "first_event_id": activity_integrity.first_event_id,
+            "last_event_id": activity_integrity.last_event_id,
+            "terminal_hash": activity_integrity.terminal_hash,
+            "findings": [
+                {"code": finding.code, "event_id": finding.event_id, "description": finding.description}
+                for finding in activity_integrity.findings
+            ],
+            "limitations": [
+                "La verifica riguarda soltanto gli eventi attualmente presenti nel database.",
+                "Una catena valida non dimostra che tutti gli eventi storici siano stati registrati.",
+                "Una catena hash non dimostra la veridicità del contenuto o l'autenticità della fonte.",
+            ],
+        },
         "activity": [
             {
                 "id": str(item.id),
