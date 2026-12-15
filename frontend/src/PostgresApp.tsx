@@ -2340,11 +2340,16 @@ export default function PostgresApp() {
                 {(() => {
                   const lineageFiles = (evidenceProvenance.files as Array<{id:string;file_role:string;original_file_id:string|null;version:number;original_filename:string;content_hash:string;size_bytes:number;created_at:string}> | undefined) || []
                   const transformations = (evidenceProvenance.transformations as Array<{id:string;input_file_id:string;output_file_id:string;tool_name:string;tool_version:string;configuration_sha256:string;notes:string;actor_reference:string;created_at:string;execution_attestation:string}> | undefined) || []
+                  const lineageIntegrity = evidenceProvenance.transformation_lineage_integrity as {valid:boolean;issues:Array<{code:string;file_id?:string;transformation_id?:string}>;meaning:string} | undefined
                   const fileNames = new Map(lineageFiles.map(item => [item.id, item.original_filename]))
                   const transformationByOutput = new Map(transformations.map(item => [item.output_file_id, item]))
                   return <div className="pg-annotation-area">
-                    <h3>Genealogia dei file</h3>
-                    <p>Le relazioni input/output sono registrate separatamente dai riferimenti all’originale e non possono essere modificate o eliminate via database.</p>
+                    <div className="pg-panel-head">
+                      <div><h3>Genealogia dei file</h3><p>Le relazioni input/output sono registrate separatamente dai riferimenti all’originale e non possono essere modificate o eliminate via database.</p></div>
+                      <span className="pg-status">{lineageIntegrity ? (lineageIntegrity.valid ? 'LINEAGE VERIFICATA' : 'LINEAGE DA REVISIONARE') : 'LINEAGE NON DISPONIBILE'}</span>
+                    </div>
+                    {lineageIntegrity && !lineageIntegrity.valid && <div className="pg-warning"><b>Incongruenze rilevate</b>{lineageIntegrity.issues.map((issue,index)=><small key={issue.code + index}>{issue.code.replaceAll('_',' ')} · {issue.file_id || issue.transformation_id || 'riferimento non disponibile'}</small>)}</div>}
+                    <p>{lineageIntegrity?.meaning || 'Verifica della genealogia non disponibile.'}</p>
                     <div className="pg-module-list">
                       {lineageFiles.map(item => {
                         const transformation = transformationByOutput.get(item.id)
