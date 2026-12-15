@@ -349,6 +349,162 @@ async def upload_evidence(
     }
 
 
+@router.post(
+    "/api/v1/evidence/{evidence_id}/files/{source_file_id}/derivatives",
+    status_code=201,
+)
+async def create_evidence_derivative(
+    evidence_id: str,
+    source_file_id: str,
+    file: UploadFile = File(...),
+    tool_name: str = Form(..., min_length=1, max_length=120),
+    tool_version: str = Form(..., min_length=1, max_length=80),
+    configuration_sha256: str = Form(..., min_length=64, max_length=64),
+    notes: str = Form(default="", max_length=5000),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Registra un output derivato fornito dall'analista, senza modificare l'originale.
+
+    L'API conserva la relazione di lineage e i metadati dichiarati; non esegue
+    né certifica autonomamente il programma di trasformazione indicato.
+    """
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.upload")
+    source = db.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.id == source_file_id,
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="File sorgente non trovato.")
+    if source.hash_algorithm.lower() != "sha256" or not re.fullmatch(
+        r"[a-fA-F0-9]{64}", source.content_hash or ""
+    ):
+        raise HTTPException(status_code=409, detail="Hash SHA-256 del sorgente non valido.")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", configuration_sha256):
+        raise HTTPException(status_code=422, detail="configuration_sha256 deve essere SHA-256 esadecimale.")
+    original_name = (file.filename or "derivative.bin").replace("\\\\", "/").split("/")[-1]
+    if not original_name or len(original_name) > 255 or any(
+        ord(character) < 32 or ord(character) == 127 for character in original_name
+    ):
+        raise HTTPException(status_code=400, detail="Nome file derivato non valido.")
+
+    previous_versions = db.scalars(
+        select(EvidenceFile).where(
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+            EvidenceFile.file_role == "derivative",
+        )
+    ).all()
+    next_version = max((item.version for item in previous_versions), default=0) + 1
+    derivative_id = uuid4()
+    now = _now()
+    storage_key = f"{actor.installation_id}/{evidence.investigation_id}/{derivative_id}.bin"
+    temporary_path = _staging_path(derivative_id)
+    storage = _storage_or_503()
+    stored_object = None
+    digest = sha256()
+    size = 0
+
+    try:
+        with temporary_path.open("xb") as destination:
+            while chunk := await file.read(CHUNK_BYTES):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Il file derivato supera il limite di 25 MB.")
+                digest.update(chunk)
+                destination.write(chunk)
+            destination.flush()
+            os.fsync(destination.fileno())
+        try:
+            stored_object = storage.store_file(
+                temporary_path,
+                storage_key,
+                content_type=file.content_type,
+                sha256_hex=digest.hexdigest(),
+            )
+        except Exception as exc:
+            logger.exception("Storage del derivato fallito per evidence file %s", derivative_id)
+            raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
+
+        db.add(EvidenceFile(
+            id=derivative_id,
+            evidence_id=evidence.id,
+            acquisition_id=source.acquisition_id,
+            installation_id=actor.installation_id,
+            original_file_id=source.id,
+            file_role="derivative",
+            version=next_version,
+            storage_key=storage_key,
+            storage_backend=storage.backend_name,
+            storage_version_id=stored_object.version_id,
+            original_filename=original_name,
+            media_type=file.content_type,
+            size_bytes=size,
+            content_hash=digest.hexdigest(),
+            hash_algorithm="sha256",
+            created_at=now,
+        ))
+        _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_created", {
+            "source_file_id": str(source.id),
+            "source_sha256": source.content_hash.lower(),
+            "derivative_file_id": str(derivative_id),
+            "derivative_sha256": digest.hexdigest(),
+            "derivative_size_bytes": size,
+            "tool_name": tool_name.strip(),
+            "tool_version": tool_version.strip(),
+            "configuration_sha256": configuration_sha256.lower(),
+            "notes": notes.strip(),
+            "transformation_execution": "externally_performed_and_actor_declared",
+        })
+        append_resource_access_event(
+            db,
+            installation_id=actor.installation_id,
+            actor_user_id=actor.user_id,
+            action="evidence.derivative.create",
+            resource_type="evidence",
+            resource_id=evidence.id,
+            details={
+                "source_file_id": str(source.id),
+                "derivative_file_id": str(derivative_id),
+                "source_sha256": source.content_hash.lower(),
+                "derivative_sha256": digest.hexdigest(),
+                "tool_name": tool_name.strip(),
+                "tool_version": tool_version.strip(),
+                "configuration_sha256": configuration_sha256.lower(),
+            },
+        )
+        db.commit()
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        if stored_object is not None:
+            logger.error(
+                "Derivative object uploaded but DB transaction failed; reconciliation required: backend=%s key=%s version_id=%s",
+                storage.backend_name, storage_key, stored_object.version_id,
+            )
+        raise
+    finally:
+        temporary_path.unlink(missing_ok=True)
+        await file.close()
+
+    return {
+        "id": str(derivative_id),
+        "evidence_id": str(evidence.id),
+        "source_file_id": str(source.id),
+        "file_role": "derivative",
+        "version": next_version,
+        "filename": original_name,
+        "size_bytes": size,
+        "sha256": digest.hexdigest(),
+        "tool_name": tool_name.strip(),
+        "tool_version": tool_version.strip(),
+        "configuration_sha256": configuration_sha256.lower(),
+        "transformation_execution": "externally_performed_and_actor_declared",
+    }
+
+
 @router.get("/api/v1/investigations/{investigation_id}/evidence")
 def list_evidence(
     investigation_id: str,
