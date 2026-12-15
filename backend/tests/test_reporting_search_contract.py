@@ -57,6 +57,7 @@ def test_evidence_export_package_contains_verified_manifests():
             "annotations": [{"type": "fact", "content": "synthetic"}],
             "files": [{"id": str(uuid4()), "role": "original", "content_hash": "b" * 64}],
             "transformations": [{"id": str(uuid4()), "input_file_id": "input", "output_file_id": "output"}],
+            "transformation_lineage_integrity": {"valid": True, "issues": []},
             "custody_chain_integrity": {"valid": True, "event_count": 1},
             "validations": [],
         }]
@@ -77,4 +78,5 @@ def test_evidence_export_package_contains_verified_manifests():
         assert evidence_manifest["evidence"][0]["annotation_count"] == 1
         assert evidence_manifest["evidence"][0]["file_count"] == 1
         assert evidence_manifest["evidence"][0]["transformation_count"] == 1
+        assert evidence_manifest["evidence"][0]["transformation_lineage_integrity_valid"] is True
         assert evidence_manifest["evidence"][0]["custody_chain_integrity_valid"] is True
