@@ -408,6 +408,10 @@ export default function PostgresApp() {
   }, [token, mfaEnrollmentRequired, loadWorkspace])
 
   const loadInvestigationData = useCallback(async (id: string) => {
+    setAuditEvents([])
+    setAuditEventTotal(0)
+    setAuditEventOffset(0)
+    setAuditIntegrity(null)
     if (!id || !token) {
       setEvidence([])
       setEntities([])
