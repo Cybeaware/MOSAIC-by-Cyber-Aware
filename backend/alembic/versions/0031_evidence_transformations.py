@@ -69,11 +69,11 @@ def upgrade() -> None:
         CREATE FUNCTION evidence.reject_transformation_mutation()
         RETURNS trigger
         LANGUAGE plpgsql
-        AS $
+        AS $$
         BEGIN
             RAISE EXCEPTION 'evidence_transformations are append-only';
         END;
-        $
+        $$
     """)
     op.execute("""
         CREATE TRIGGER trg_evidence_transformations_append_only
