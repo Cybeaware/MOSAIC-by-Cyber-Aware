@@ -16,7 +16,17 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
-from app.models import Job, ModuleDefinition, ModuleVersion, Organization, OrganizationQuota
+from app.models import (
+    Entity,
+    EntityAttribute,
+    Identifier,
+    Job,
+    JobAttempt,
+    ModuleDefinition,
+    ModuleVersion,
+    Organization,
+    OrganizationQuota,
+)
 from app.security.classification import parse_level
 from app.operations.outbox import enqueue_event
 
@@ -24,6 +34,10 @@ from app.operations.outbox import enqueue_event
 router = APIRouter(tags=["Jobs"])
 MAX_INPUT_BYTES = 64 * 1024
 MAX_ATTEMPTS = 3
+
+
+class PromoteIndicatorRequest(BaseModel):
+    display_label: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class JobCreate(BaseModel):
@@ -332,3 +346,133 @@ def cancel_job(
     db.commit()
     db.refresh(job)
     return _serialize(job)
+
+
+@router.post("/api/v1/jobs/{job_id}/promote-indicator", status_code=201)
+def promote_indicator_result(
+    job_id: UUID,
+    payload: PromoteIndicatorRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Promuove esplicitamente un risultato normalizzato nel Knowledge Graph."""
+    job, _ = _resolve_job(db, actor, job_id)
+    investigation, _ = _authorized_investigation(
+        db, actor, str(job.investigation_id), "graph.edit"
+    )
+    if job.status != "succeeded":
+        raise HTTPException(status_code=409, detail="È possibile promuovere soltanto job completati.")
+
+    version = db.get(ModuleVersion, job.module_version_id)
+    if version is None:
+        raise HTTPException(status_code=409, detail="Versione del modulo non disponibile.")
+    module = db.get(ModuleDefinition, version.module_id)
+    if module is None or module.module_key != "fixture.indicator_normalize":
+        raise HTTPException(status_code=422, detail="Il job non proviene dal normalizzatore di indicatori.")
+
+    attempt = db.scalar(
+        select(JobAttempt).where(
+            JobAttempt.job_id == job.id,
+            JobAttempt.installation_id == actor.installation_id,
+            JobAttempt.status == "succeeded",
+        ).order_by(JobAttempt.attempt_number.desc())
+    )
+    if attempt is None:
+        raise HTTPException(status_code=409, detail="Tentativo completato non disponibile.")
+    output = (attempt.output_metadata or {}).get("output")
+    if not isinstance(output, dict):
+        raise HTTPException(status_code=409, detail="Output del job non disponibile.")
+    try:
+        validate_payload(version.manifest["output_schema"], output)
+    except (JsonSchemaValidationError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Output non conforme allo schema del modulo.") from exc
+
+    indicator_type = output.get("indicator_type")
+    normalized_value = output.get("normalized_value")
+    original_hash = output.get("original_value_sha256")
+    metadata = output.get("metadata")
+    if (
+        indicator_type not in {"ip", "domain", "email", "url", "username"}
+        or not isinstance(normalized_value, str)
+        or not normalized_value
+        or len(normalized_value) > 1024
+        or not isinstance(original_hash, str)
+        or len(original_hash) != 64
+        or any(ch not in "0123456789abcdef" for ch in original_hash)
+        or not isinstance(metadata, dict)
+    ):
+        raise HTTPException(status_code=409, detail="Output normalizzato incompleto o non valido.")
+
+    duplicate = db.scalar(
+        select(Identifier).where(
+            Identifier.investigation_id == investigation.id,
+            Identifier.installation_id == actor.installation_id,
+            Identifier.identifier_type == indicator_type,
+            Identifier.normalized_value == normalized_value,
+        ).limit(1)
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Indicatore già presente nell'indagine; nessuna entità duplicata è stata creata.",
+                "entity_id": str(duplicate.entity_id),
+                "identifier_id": str(duplicate.id),
+            },
+        )
+
+    entity = Entity(
+        id=uuid4(),
+        investigation_id=investigation.id,
+        organization_id=investigation.organization_id,
+        installation_id=actor.installation_id,
+        entity_type=indicator_type,
+        display_label=(payload.display_label or f"{indicator_type}: {normalized_value}").strip(),
+        resolution_status="under_review",
+        version=1,
+    )
+    identifier = Identifier(
+        id=uuid4(),
+        entity_id=entity.id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        identifier_type=indicator_type,
+        value=normalized_value,
+        normalized_value=normalized_value,
+        provenance_reference=f"job:{job.id}:attempt:{attempt.attempt_number}",
+    )
+    provenance = EntityAttribute(
+        id=uuid4(),
+        entity_id=entity.id,
+        investigation_id=investigation.id,
+        installation_id=actor.installation_id,
+        attribute_key="analysis_provenance",
+        value={
+            "job_id": str(job.id),
+            "attempt_number": attempt.attempt_number,
+            "module_key": module.module_key,
+            "module_version": version.version,
+            "output_sha256": attempt.output_hash,
+            "original_value_sha256": original_hash,
+            "normalization_metadata": metadata,
+        },
+        provenance_reference=f"job:{job.id}:attempt:{attempt.attempt_number}",
+    )
+    db.add_all([entity, identifier, provenance])
+    _activity(db, investigation, str(actor.user_id), "graph.indicator.promoted", {
+        "job_id": str(job.id),
+        "attempt_number": attempt.attempt_number,
+        "entity_id": str(entity.id),
+        "identifier_type": indicator_type,
+        "original_value_sha256": original_hash,
+    })
+    db.commit()
+    return {
+        "entity_id": str(entity.id),
+        "identifier_id": str(identifier.id),
+        "indicator_type": indicator_type,
+        "normalized_value": normalized_value,
+        "resolution_status": "under_review",
+        "provenance_reference": identifier.provenance_reference,
+    }
+
