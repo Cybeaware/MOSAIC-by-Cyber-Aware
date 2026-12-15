@@ -240,7 +240,7 @@ async def upload_evidence(
     now = _now()
     storage_key = f"{actor.installation_id}/{investigation.id}/{file_id}.bin"
     temporary_path = _staging_path(file_id)
-    storage = _storage_or_503(source.storage_backend)
+    storage = _storage_or_503()
     stored_object = None
     digest = sha256()
     size = 0
@@ -414,7 +414,7 @@ async def create_evidence_derivative(
     now = _now()
     storage_key = f"{actor.installation_id}/{evidence.investigation_id}/{derivative_id}.bin"
     temporary_path = _staging_path(derivative_id)
-    storage = _storage_or_503()
+    storage = _storage_or_503(source.storage_backend)
     stored_object = None
     digest = sha256()
     size = 0
