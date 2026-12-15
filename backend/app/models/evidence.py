@@ -204,7 +204,7 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
         ),
         UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
         CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
-        CheckConstraint("configuration_sha256 ~ '^[0-9a-f]{64}
+        CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_transformation_config_sha256"),
         { "schema": "evidence" },
     )
 
