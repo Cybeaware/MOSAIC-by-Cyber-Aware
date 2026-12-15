@@ -175,3 +175,40 @@ def test_module_isolation_policy_rejects_unknown_mode():
 
     with pytest.raises(RuntimeError, match="MODULE_EXECUTION_MODE_INVALID"):
         _validate_module_execution_policy(False, "unknown")
+
+def test_container_cleanup_failure_is_reported_without_leaking_details(monkeypatch, capsys):
+    from types import SimpleNamespace
+    import app.worker_agent as worker
+
+    monkeypatch.setenv("MOSAIC_MODULE_RUNNER_IMAGE", "mosaic-module-runner:1.0.0")
+
+    def fake_run(command, **kwargs):
+        if command[1] == "rm":
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"private daemon details")
+        return SimpleNamespace(returncode=0, stdout=b'{"ok":true}', stderr=b"")
+
+    monkeypatch.setattr(worker.subprocess, "run", fake_run)
+    assert worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 5) == {"ok": True}
+
+    error_output = capsys.readouterr().err
+    assert "Pulizia container modulo non riuscita" in error_output
+    assert "private daemon details" not in error_output
+
+
+def test_container_cleanup_timeout_is_reported_without_masking_module_result(monkeypatch, capsys):
+    import subprocess
+    from types import SimpleNamespace
+    import app.worker_agent as worker
+
+    monkeypatch.setenv("MOSAIC_MODULE_RUNNER_IMAGE", "mosaic-module-runner:1.0.0")
+
+    def fake_run(command, **kwargs):
+        if command[1] == "rm":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return SimpleNamespace(returncode=0, stdout=b'{"ok":true}', stderr=b"")
+
+    monkeypatch.setattr(worker.subprocess, "run", fake_run)
+    assert worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 5) == {"ok": True}
+
+    error_output = capsys.readouterr().err
+    assert "Pulizia container modulo in timeout" in error_output
