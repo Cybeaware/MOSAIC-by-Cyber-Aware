@@ -114,3 +114,20 @@ def test_scoped_evidence_file_download_route_is_registered():
     schema = app.openapi()
     operation = schema["paths"]["/api/v1/evidence/{evidence_id}/files/{file_id}/download"]["get"]
     assert operation["responses"]["200"]["description"] == "Successful Response"
+
+
+
+def test_evidence_derivative_registration_route_is_documented_and_authenticated():
+    route = "/api/v1/evidence/{evidence_id}/files/{source_file_id}/derivatives"
+    operation = app.openapi()["paths"][route]["post"]
+    assert operation["responses"]["201"]["description"] == "Successful Response"
+    response = TestClient(app).post(
+        route.format(evidence_id=uuid4(), source_file_id=uuid4()),
+        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
+        data={
+            "tool_name": "synthetic-tool",
+            "tool_version": "1.0",
+            "configuration_sha256": "a" * 64,
+        },
+    )
+    assert response.status_code == 401
