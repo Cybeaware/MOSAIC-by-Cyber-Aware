@@ -274,7 +274,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Implementati endpoint autenticati per consultare e aggiungere annotazioni ai reperti: `GET/POST /api/v1/evidence/{evidence_id}/annotations`.
 - Tipi distinti e validati: `fact`, `interpretation`, `opinion`. Contenuto obbligatorio, non vuoto dopo trim e massimo 12.000 caratteri.
 - Le annotazioni sono append-only a livello database con trigger che rifiuta UPDATE/DELETE. Una correzione deve essere una nuova annotazione, non una modifica retroattiva. Ogni aggiunta genera un evento hash-linked nella catena di custodia e un evento di audit.
-- I report JSON e i pacchetti ZIP includono annotazioni, validazioni, eventi di custodia e stato di verifica della catena per ogni reperto.
+- I report JSON e i pacchetti ZIP includono annotazioni, validazioni, eventi di custodia, tutti i file registrati, edge di trasformazione e conteggi nel manifest per ogni reperto.
 - Il pacchetto ZIP ora contiene `report.json`, `evidence-manifest.json` e `manifest.json`; quest'ultimo registra dimensioni e SHA-256 dei primi due file. Il manifest delle evidenze conserva classificazione, hash del file originale, conteggio annotazioni/eventi e stato di integrità.
 - I byte dei file originali non vengono ancora inclusi nell'archivio: il pacchetto attesta metadati e impronte, non costituisce una copia forense completa dei file.
 
@@ -317,6 +317,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La tabella `evidence.evidence_transformations` conserva input file e output file distinti, nome/versione tool, digest della configurazione, note, operatore e timestamp.
 - Foreign key composite impediscono di collegare file di evidenze o installazioni differenti; un output può avere una sola trasformazione registrata e input/output non possono coincidere.
 - RLS FORCE limita le righe all'installazione attiva; trigger PostgreSQL impedisce UPDATE/DELETE. Le trasformazioni sono consultabili dalla provenienza.
+- La provenienza calcola anche un controllo di coerenza del grafo: riferimenti mancanti, output non derivati, riferimenti all'originale incoerenti, hash/configurazioni non validi, derivati senza edge e cicli. Il controllo riguarda i metadati registrati: non ricalcola i byte nello storage e non prova l'esecuzione dello strumento.
 - `EvidenceFile.original_file_id` continua a identificare il file originale di riferimento; la nuova tabella conserva il collegamento immediato input/output anche quando un derivato è sorgente di un altro derivato.
 - Evidence Vault ora consente di selezionare un file sorgente, caricare un output già prodotto, indicare tool/versione e digest configurazione, consultare la genealogia e scaricare i file con verifica SHA-256 lato client.
 - La numerazione dei derivati viene serializzata tramite lock della riga evidenza prima dell'assegnazione della versione.
