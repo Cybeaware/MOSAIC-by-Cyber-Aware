@@ -91,3 +91,49 @@ def test_evidence_export_package_contains_verified_manifests():
         assert evidence_manifest["evidence"][0]["transformation_count"] == 1
         assert evidence_manifest["evidence"][0]["transformation_lineage_integrity_valid"] is True
         assert evidence_manifest["evidence"][0]["custody_chain_integrity_valid"] is True
+
+
+
+def test_report_activity_chain_integrity_detects_broken_links_and_hashes():
+    import hashlib
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.api.v1.reports import _activity_integrity_export
+    from app.security.integrity import investigation_activity_body
+
+    occurred_at = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    first = SimpleNamespace(
+        id=uuid4(), investigation_id=uuid4(), actor_reference="analyst:test",
+        action="investigation.created", details={"synthetic": True},
+        occurred_at=occurred_at, previous_hash=None, event_hash="",
+    )
+    first_body = investigation_activity_body(first)
+    first.event_hash = hashlib.sha256(
+        b"" + json.dumps(first_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    second = SimpleNamespace(
+        id=uuid4(), investigation_id=first.investigation_id, actor_reference="analyst:test",
+        action="evidence.added", details={"synthetic": True},
+        occurred_at=occurred_at, previous_hash=first.event_hash, event_hash="",
+    )
+    second_body = investigation_activity_body(second)
+    second.event_hash = hashlib.sha256(
+        second.previous_hash.encode("ascii")
+        + json.dumps(second_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    valid = _activity_integrity_export([first, second])
+    assert valid["valid"] is True
+    assert valid["event_count"] == 2
+    assert valid["verified_count"] == 2
+    assert valid["findings"] == []
+
+    second.event_hash = "0" * 64
+    invalid = _activity_integrity_export([first, second])
+    assert invalid["valid"] is False
+    assert invalid["verified_count"] == 1
+    assert any(item["code"] == "event_hash_mismatch" for item in invalid["findings"])
