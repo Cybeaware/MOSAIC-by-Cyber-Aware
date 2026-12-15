@@ -711,36 +711,47 @@ export default function PostgresApp() {
     }
   }
 
+  async function downloadVerifiedEvidenceFile(
+    evidenceId: string,
+    file: { id: string; original_filename: string; content_hash: string }
+  ) {
+    const response = await fetch(API + `/api/v1/evidence/${evidenceId}/files/${file.id}/download`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-MOSAIC-Installation-ID': installationId.trim()
+      }
+    })
+    if (!response.ok) throw new Error('Download non autorizzato o file non disponibile.')
+    const expectedHash = response.headers.get('X-Content-SHA256')?.trim().toLowerCase()
+    if (!expectedHash || !/^[a-f0-9]{64}$/.test(expectedHash)) {
+      throw new Error('Download bloccato: hash SHA-256 atteso assente o non valido.')
+    }
+    const blob = await response.blob()
+    const bytes = await blob.arrayBuffer()
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const actualHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
+    if (actualHash !== expectedHash || actualHash !== file.content_hash.toLowerCase()) {
+      throw new Error('Download bloccato: SHA-256 dei byte ricevuti diverso dall’impronta della versione selezionata.')
+    }
+    const verifiedBlob = new Blob([bytes], { type: blob.type || 'application/octet-stream' })
+    const url = URL.createObjectURL(verifiedBlob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = file.original_filename || 'evidence.bin'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setNotice(`Download verificato: ${file.original_filename} · SHA-256 corrispondente.`)
+  }
+
   async function downloadEvidence(item: EvidenceItem) {
     try {
-      const response = await fetch(API + `/api/v1/evidence/${item.id}/download`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'X-MOSAIC-Installation-ID': installationId.trim()
-        }
-      })
-      if (!response.ok) throw new Error('Download non autorizzato o file non disponibile.')
-      const expectedHash = response.headers.get('X-Content-SHA256')?.trim().toLowerCase()
-      if (!expectedHash || !/^[a-f0-9]{64}$/.test(expectedHash)) {
-        throw new Error('Download bloccato: hash SHA-256 atteso assente o non valido.')
-      }
-      const blob = await response.blob()
-      const bytes = await blob.arrayBuffer()
-      const digest = await crypto.subtle.digest('SHA-256', bytes)
-      const actualHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
-      if (actualHash !== expectedHash) {
-        throw new Error('Download bloccato: SHA-256 dei byte ricevuti diverso da quello registrato.')
-      }
-      const verifiedBlob = new Blob([bytes], { type: blob.type || 'application/octet-stream' })
-      const url = URL.createObjectURL(verifiedBlob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = item.filename || item.title || 'evidence.bin'
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice('Download completato: SHA-256 dei byte ricevuti corrispondente al digest registrato.')
+      const provenance = await api<Record<string, unknown>>(`/api/v1/evidence/${item.id}/provenance`)
+      const files = provenance.files as Array<{id:string;file_role:string;original_filename:string;content_hash:string}> | undefined
+      const original = files?.find(file => file.file_role === 'original')
+      if (!original) throw new Error('File originale non presente nella provenienza del reperto.')
+      await downloadVerifiedEvidenceFile(item.id, original)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Download non riuscito.')
     }
@@ -2278,7 +2289,7 @@ export default function PostgresApp() {
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE</th><th>STORAGE</th><th>SHA-256</th><th>STATO</th><th>DIMENSIONE</th><th>AZIONI</th></tr></thead><tbody>
                   {evidence.map(item => <tr key={item.id}><td><b>{item.filename || item.title}</b><small>{item.description || item.id}</small></td><td><span className="pg-status">{item.storage_backend === 's3' ? 'S3' : 'FILESYSTEM'}</span></td><td><code>{item.sha256 || '—'}</code></td><td><span className="pg-status">{item.status}</span></td><td>{formatSize(item.size_bytes)}</td><td><div className="pg-row-actions"><button onClick={() => void verifyEvidence(item.id)} disabled={busy} title="Verifica hash"><ShieldCheck size={15}/></button><button onClick={() => void inspectEvidenceProvenance(item.id)} title="Provenienza e catena di custodia"><Fingerprint size={15}/></button><button onClick={() => void downloadEvidence(item)} title="Scarica"><Download size={15}/></button></div></td></tr>)}
                 </tbody></table></div>}
-              {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null);setEvidenceAnnotations([]);setAnnotationContent('')}}>Chiudi</button></div><pre>{JSON.stringify(evidenceProvenance, null, 2)}</pre>
+              {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null);setEvidenceAnnotations([]);setAnnotationContent('')}}>Chiudi</button></div><div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE / VERSIONE</th><th>TIPO</th><th>SHA-256</th><th>DIMENSIONE</th><th>AZIONE</th></tr></thead><tbody>{((evidenceProvenance.files as Array<{id:string;file_role:string;version:number;original_filename:string;content_hash:string;size_bytes:number;created_at:string}> | undefined) || []).map(file => <tr key={file.id}><td><b>{file.original_filename}</b><small>v{file.version} · {formatDate(file.created_at)}</small></td><td><span className="pg-status">{file.file_role}</span></td><td><code>{file.content_hash}</code></td><td>{formatSize(file.size_bytes)}</td><td><button className="pg-secondary compact" onClick={() => void downloadVerifiedEvidenceFile(provenanceEvidenceId, file)}><Download size={14}/> Scarica e verifica</button></td></tr>)}</tbody></table></div>
                 <div className="pg-annotation-area"><h3>Annotazioni forensi</h3><p>Separa fatti osservati, interpretazioni e opinioni. Le annotazioni sono append-only: per correggere un testo aggiungi una nuova annotazione esplicativa.</p>
                   <form className="pg-stack-form" onSubmit={createEvidenceAnnotation}>
                     <label>Tipo<select value={annotationType} onChange={event=>setAnnotationType(event.target.value)}><option value="fact">Fatto osservato</option><option value="interpretation">Interpretazione</option><option value="opinion">Opinione</option></select></label>
