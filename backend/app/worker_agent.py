@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import threading
+from uuid import uuid4
 
 import httpx
 
@@ -99,7 +100,7 @@ def _run_builtin_process(module_key: str, input_parameters: dict, sender) -> Non
 
 
 def _run_builtin_in_container(module_key: str, input_parameters: dict, timeout_seconds: int) -> dict:
-    """Esegue il modulo in un container senza rete e con privilegi minimi."""
+    """Esegue il modulo in un container effimero con cleanup anche in caso di timeout."""
     image = os.environ.get("MOSAIC_MODULE_RUNNER_IMAGE", "").strip()
     if not image:
         raise RuntimeError("MODULE_RUNNER_IMAGE_NOT_CONFIGURED")
@@ -111,8 +112,12 @@ def _run_builtin_in_container(module_key: str, input_parameters: dict, timeout_s
     ).encode("utf-8")
     if len(request) > MAX_MODULE_INPUT_BYTES:
         raise ValueError("MODULE_INPUT_TOO_LARGE")
+
+    # Il nome univoco consente al worker di rimuovere il container anche se il
+    # client Docker viene terminato mentre il processo nel daemon è ancora attivo.
+    container_name = f"mosaic-module-{uuid4().hex}"
     command = [
-        "docker", "run", "--rm", "--pull=never",
+        "docker", "run", "--rm", "--name", container_name, "--pull=never",
         "--network=none", "--read-only",
         "--cap-drop=ALL", "--security-opt=no-new-privileges",
         "--user=65532:65532",
@@ -123,28 +128,43 @@ def _run_builtin_in_container(module_key: str, input_parameters: dict, timeout_s
         image,
     ]
     try:
-        completed = subprocess.run(
-            command,
-            input=request,
-            capture_output=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise TimeoutError("MODULE_EXECUTION_TIMEOUT") from exc
-    except FileNotFoundError as exc:
-        raise RuntimeError("CONTAINER_RUNTIME_NOT_AVAILABLE") from exc
-    if completed.returncode != 0:
-        raise RuntimeError("CONTAINER_MODULE_EXECUTION_FAILED")
-    if len(completed.stdout) > MAX_MODULE_OUTPUT_BYTES:
-        raise RuntimeError("MODULE_OUTPUT_TOO_LARGE")
-    try:
-        output = json.loads(completed.stdout)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("MODULE_OUTPUT_INVALID_JSON") from exc
-    if not isinstance(output, dict):
-        raise RuntimeError("MODULE_OUTPUT_NOT_OBJECT")
-    return output
+        try:
+            completed = subprocess.run(
+                command,
+                input=request,
+                capture_output=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("MODULE_EXECUTION_TIMEOUT") from exc
+        except FileNotFoundError as exc:
+            raise RuntimeError("CONTAINER_RUNTIME_NOT_AVAILABLE") from exc
+        if completed.returncode != 0:
+            raise RuntimeError("CONTAINER_MODULE_EXECUTION_FAILED")
+        if len(completed.stdout) > MAX_MODULE_OUTPUT_BYTES:
+            raise RuntimeError("MODULE_OUTPUT_TOO_LARGE")
+        try:
+            output = json.loads(completed.stdout)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("MODULE_OUTPUT_INVALID_JSON") from exc
+        if not isinstance(output, dict):
+            raise RuntimeError("MODULE_OUTPUT_NOT_OBJECT")
+        return output
+    finally:
+        # --rm elimina i container terminati normalmente; rm -f copre invece
+        # timeout/interruzioni del client lasciando al daemon un container vivo.
+        try:
+            subprocess.run(
+                ["docker", "rm", "--force", container_name],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            # Non mascherare l'errore originale. La riconciliazione Docker del
+            # nodo deve comunque rilevare eventuali container residui.
+            pass
 
 
 def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_seconds: int) -> dict:
