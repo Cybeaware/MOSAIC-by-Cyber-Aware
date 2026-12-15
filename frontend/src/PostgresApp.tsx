@@ -2429,7 +2429,7 @@ export default function PostgresApp() {
                   {entities.map(entity => {
                     const connected = relationships.filter(link => link.source_entity_id === entity.id || link.target_entity_id === entity.id)
                     return <button type="button" key={entity.id} className={selectedGraphEntityId === entity.id ? 'pg-network-node selected' : 'pg-network-node'} onClick={() => { setSelectedGraphEntityId(entity.id); setGraphCorrelations([]); setTemporalCorrelations([]); void loadEntityDetail(entity.id); void loadResolutionHistory(entity.id) }}>
-                      <span className="pg-network-node-type">{entity.entity_type.replace(/_/g, ' ')'_',' ')}</span><b>{entity.display_label}</b><small>{entity.resolution_status} · v{entity.version}</small><span className="pg-network-node-links"><GitBranch size={12}/>{connected.length} connessioni</span>
+                      <span className="pg-network-node-type">{entity.entity_type.replace(/_/g, ' ')}</span><b>{entity.display_label}</b><small>{entity.resolution_status} · v{entity.version}</small><span className="pg-network-node-links"><GitBranch size={12}/>{connected.length} connessioni</span>
                     </button>
                   })}
                 </div>
