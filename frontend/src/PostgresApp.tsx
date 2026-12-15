@@ -2371,7 +2371,7 @@ export default function PostgresApp() {
                       <div><h3>Genealogia dei file</h3><p>Le relazioni input/output sono registrate separatamente dai riferimenti all’originale e non possono essere modificate o eliminate via database.</p></div>
                       <span className="pg-status">{lineageIntegrity ? (lineageIntegrity.valid ? 'LINEAGE VERIFICATA' : 'LINEAGE DA REVISIONARE') : 'LINEAGE NON DISPONIBILE'}</span>
                     </div>
-                    {lineageIntegrity && !lineageIntegrity.valid && <div className="pg-warning"><b>Incongruenze rilevate</b>{lineageIntegrity.issues.map((issue,index)=><small key={issue.code + index}>{issue.code.replaceAll('_',' ')} · {issue.file_id || issue.transformation_id || 'riferimento non disponibile'}</small>)}</div>}
+                    {lineageIntegrity && !lineageIntegrity.valid && <div className="pg-warning"><b>Incongruenze rilevate</b>{lineageIntegrity.issues.map((issue,index)=><small key={issue.code + index}>{issue.code.replace(/_/g, ' ')} · {issue.file_id || issue.transformation_id || 'riferimento non disponibile'}</small>)}</div>}
                     <p>{lineageIntegrity?.meaning || 'Verifica della genealogia non disponibile.'}</p>
                     <div className="pg-module-list">
                       {lineageFiles.map(item => {
