@@ -1236,6 +1236,7 @@ export default function PostgresApp() {
       )
       await loadInvestigationData(selectedInvestigationId)
       setSelectedGraphEntityId(promoted.entity_id)
+      await loadEntityDetail(promoted.entity_id)
       setNotice(
         `Indicatore ${promoted.indicator_type} aggiunto al Knowledge Graph: ${promoted.normalized_value}. ` +
         (promoted.observation_id ? 'Osservazione collegata al reperto selezionato. ' : '') +
