@@ -444,6 +444,7 @@ async def create_evidence_derivative(
     except Exception as exc:
         logger.exception("Verifica del file sorgente fallita per %s", source.id)
         raise HTTPException(status_code=503, detail="Storage sorgente temporaneamente non disponibile.") from exc
+    _verify_stored_file_integrity(source_storage, source)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", configuration_sha256):
         raise HTTPException(status_code=422, detail="configuration_sha256 deve essere SHA-256 esadecimale.")
     original_name = (file.filename or "derivative.bin").replace("\\", "/").split("/")[-1]
