@@ -73,6 +73,55 @@ def _storage_or_503(backend_name: str | None = None):
         ) from exc
 
 
+def _verify_stored_file_integrity(storage, evidence_file: EvidenceFile) -> None:
+    """Ricalcola SHA-256 e dimensione dei byte sorgente prima di creare un derivato."""
+    expected_hash = (evidence_file.content_hash or "").lower()
+    expected_size = evidence_file.size_bytes
+    if (
+        evidence_file.hash_algorithm.lower() != "sha256"
+        or not re.fullmatch(r"[a-f0-9]{64}", expected_hash)
+        or not isinstance(expected_size, int)
+        or expected_size < 0
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Metadati di integrità del file sorgente non validi.",
+        )
+
+    digest = sha256()
+    actual_size = 0
+    try:
+        for chunk in storage.iter_chunks(
+            evidence_file.storage_key,
+            evidence_file.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ):
+            actual_size += len(chunk)
+            if actual_size > expected_size:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Dimensione del file sorgente diversa da quella registrata.",
+                )
+            digest.update(chunk)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Lettura per verifica integrità fallita per evidence file %s",
+            evidence_file.id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Impossibile verificare l'integrità del file sorgente nello storage.",
+        ) from exc
+
+    if actual_size != expected_size or digest.hexdigest() != expected_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="Integrità del file sorgente non verificata: SHA-256 o dimensione non corrispondente.",
+        )
+
+
 def _custody_event(
     db: Session,
     evidence: Evidence,
