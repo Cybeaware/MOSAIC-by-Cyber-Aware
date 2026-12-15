@@ -17,6 +17,7 @@ from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
 from app.api.v1.evidence import _custody_chain_integrity, _evidence_context, _order_custody_events, _transformation_lineage_integrity
 from app.models import (
+    Correlation,
     Entity,
     Evidence,
     EvidenceAnnotation,
@@ -162,6 +163,12 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             Observation.installation_id == actor.installation_id,
         ).order_by(Observation.observed_at)
     ).all()
+    correlations = db.scalars(
+        select(Correlation).where(
+            Correlation.investigation_id == investigation.id,
+            Correlation.installation_id == actor.installation_id,
+        ).order_by(Correlation.created_at, Correlation.id)
+    ).all()
     activity = db.scalars(
         select(InvestigationActivity).where(
             InvestigationActivity.investigation_id == investigation.id,
@@ -294,6 +301,20 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             }
             for item in observations
         ],
+        "correlations": [
+            {
+                "id": str(item.id),
+                "source_entity_id": str(item.source_entity_id),
+                "candidate_entity_id": str(item.candidate_entity_id),
+                "method": item.method,
+                "model_version": item.model_version,
+                "score": float(item.score),
+                "review_status": item.review_status,
+                "rationale": item.rationale,
+                "created_at": item.created_at,
+            }
+            for item in correlations
+        ],
         "activity": [
             {
                 "id": str(item.id),
@@ -334,6 +355,12 @@ def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str
         "manifest_version": "1.0",
         "investigation_id": str(investigation.id),
         "classification_level": investigation.classification_level,
+        "correlation_summary": {
+            "total": len(report.get("correlations", [])),
+            "pending": sum(1 for item in report.get("correlations", []) if item["review_status"] == "pending"),
+            "accepted": sum(1 for item in report.get("correlations", []) if item["review_status"] == "accepted"),
+            "rejected": sum(1 for item in report.get("correlations", []) if item["review_status"] == "rejected"),
+        },
         "evidence": [
             {
                 "evidence_id": item["id"],
@@ -444,6 +471,7 @@ def export_report_document(
         ("Entità", report["entities"]),
         ("Relazioni", report["relationships"]),
         ("Osservazioni", report["observations"]),
+        ("Correlazioni e revisioni", report.get("correlations", [])),
         ("Attività", report["activity"]),
     ]
 
