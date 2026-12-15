@@ -662,10 +662,22 @@ def suggest_entity_correlations(
         db.commit()
         for item in created:
             db.refresh(item)
+    # Restituisce anche le proposte già esistenti: ripetere l'analisi non
+    # deve far sparire dalla UI le correlazioni ancora in attesa di revisione.
+    visible_correlations = db.scalars(
+        select(Correlation).where(
+            Correlation.investigation_id == investigation.id,
+            Correlation.installation_id == actor.installation_id,
+            (
+                (Correlation.source_entity_id == source.id)
+                | (Correlation.candidate_entity_id == source.id)
+            ),
+        ).order_by(Correlation.created_at.desc(), Correlation.id)
+    ).all()
     return {
         "source_entity_id": str(source.id),
         "created_count": len(created),
-        "correlations": [_correlation_json(item) for item in created],
+        "correlations": [_correlation_json(item) for item in visible_correlations],
     }
 
 
