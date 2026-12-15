@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.postgres_main import app
 from app.models import EvidenceTransformation
-from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity
+from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity
 from app.api.v1.reports import _ordered_custody_export
 
 
@@ -241,3 +241,70 @@ def test_transformation_lineage_integrity_rejects_cycles_and_untracked_derivativ
     assert result["valid"] is False
     assert any(item["code"] == "lineage_cycle" for item in result["issues"])
     assert any(item["code"] == "derived_file_without_transformation" for item in result["issues"])
+
+
+
+def test_derivative_source_integrity_verifies_streamed_bytes_and_size():
+    payload = b"original forensic bytes"
+    source = SimpleNamespace(
+        id=uuid4(),
+        hash_algorithm="sha256",
+        content_hash=sha256(payload).hexdigest(),
+        size_bytes=len(payload),
+        storage_key="tenant/investigation/original.bin",
+        storage_version_id="version-1",
+    )
+
+    class Storage:
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            assert key == source.storage_key
+            assert version_id == source.storage_version_id
+            yield payload[:7]
+            yield payload[7:]
+
+    _verify_stored_file_integrity(Storage(), source)
+
+
+def test_derivative_source_integrity_rejects_hash_or_size_mismatch():
+    from fastapi import HTTPException
+    import pytest
+
+    payload = b"tampered bytes"
+    source = SimpleNamespace(
+        id=uuid4(),
+        hash_algorithm="sha256",
+        content_hash=sha256(b"expected bytes").hexdigest(),
+        size_bytes=len(payload),
+        storage_key="tenant/investigation/original.bin",
+        storage_version_id="version-1",
+    )
+
+    class Storage:
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            yield payload
+
+    with pytest.raises(HTTPException) as captured:
+        _verify_stored_file_integrity(Storage(), source)
+    assert captured.value.status_code == 409
+
+
+def test_derivative_source_integrity_rejects_oversized_storage_stream_early():
+    from fastapi import HTTPException
+    import pytest
+
+    source = SimpleNamespace(
+        id=uuid4(),
+        hash_algorithm="sha256",
+        content_hash=sha256(b"x").hexdigest(),
+        size_bytes=1,
+        storage_key="tenant/investigation/original.bin",
+        storage_version_id="version-1",
+    )
+
+    class Storage:
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            yield b"xx"
+
+    with pytest.raises(HTTPException) as captured:
+        _verify_stored_file_integrity(Storage(), source)
+    assert captured.value.status_code == 409
