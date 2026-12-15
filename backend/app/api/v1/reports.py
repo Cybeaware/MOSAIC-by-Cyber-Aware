@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
-from app.api.v1.evidence import _custody_chain_integrity, _evidence_context, _transformation_lineage_integrity
+from app.api.v1.evidence import _custody_chain_integrity, _evidence_context, _order_custody_events, _transformation_lineage_integrity
 from app.models import (
     Entity,
     Evidence,
@@ -40,6 +40,15 @@ def _json_default(value):
     if isinstance(value, UUID):
         return str(value)
     return str(value)
+
+
+def _ordered_custody_export(events: list, evidence_id: UUID) -> tuple[list, bool]:
+    """Return hash-linked event order and fail closed on broken or unverifiable chains."""
+    ordered, links_valid = _order_custody_events(events)
+    if not links_valid:
+        # Keep the recorded events visible for review, but never mark the chain valid.
+        return events, False
+    return ordered, _custody_chain_integrity(ordered, evidence_id)
 
 
 def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> dict:
@@ -112,6 +121,10 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
     custody_by_evidence = {}
     for event in custody_rows:
         custody_by_evidence.setdefault(event.evidence_id, []).append(event)
+    custody_export_by_evidence = {
+        item.id: _ordered_custody_export(custody_by_evidence.get(item.id, []), item.id)
+        for item in evidence_rows
+    }
     validation_rows = db.scalars(
         select(EvidenceValidation)
         .where(
@@ -181,7 +194,7 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                 "created_at": item.created_at,
                 "annotations": annotations_by_evidence.get(item.id, []),
                 "custody_chain_integrity": {
-                    "valid": _custody_chain_integrity(custody_by_evidence.get(item.id, []), item.id),
+                    "valid": custody_export_by_evidence[item.id][1],
                     "event_count": len(custody_by_evidence.get(item.id, [])),
                 },
                 "custody_events": [
@@ -195,7 +208,7 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                         "event_hash": event.event_hash,
                         "details": event.details,
                     }
-                    for event in custody_by_evidence.get(item.id, [])
+                    for event in custody_export_by_evidence[item.id][0]
                 ],
                 "validations": validations_by_evidence.get(item.id, []),
                 "files": [
