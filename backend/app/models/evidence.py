@@ -204,7 +204,66 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
         ),
         UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
         CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
-        CheckConstraint("length(configuration_sha256) = 64", name="valid_transformation_config_sha256"),
+        CheckConstraint("configuration_sha256 ~ '^[0-9a-f]{64}
+        { "schema": "evidence" },
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    input_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    output_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EvidenceAnnotation(UUIDPrimaryKey, TimestampMixin, Base):
+    __tablename__ = "evidence_annotations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_annotations_evidence_scope",
+        ),
+        CheckConstraint("annotation_type IN ('fact', 'interpretation', 'opinion')", name="valid_annotation_type"),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    annotation_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class EvidenceValidation(UUIDPrimaryKey, Base):
+    __tablename__ = "evidence_validations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_validations_evidence_scope",
+        ),
+        CheckConstraint(
+            "validation_status IN ('verified', 'disputed', 'untrusted', 'inconclusive')",
+            name="valid_validation_status",
+        ),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    validator_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    method: Mapped[str] = mapped_column(String(160), nullable=False)
+    validation_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    validated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+", name="valid_transformation_config_sha256"),
         { "schema": "evidence" },
     )
 
