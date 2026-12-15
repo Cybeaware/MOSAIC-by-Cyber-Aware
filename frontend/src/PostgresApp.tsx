@@ -229,6 +229,9 @@ export default function PostgresApp() {
   const [resolutionHistory, setResolutionHistory] = useState<Array<{id:string;operation:string;actor_reference:string;occurred_at:string;details:Record<string, unknown>;event_hash:string}>>([])
   const [auditEvents, setAuditEvents] = useState<Array<{id:string;actor_type:string;actor_reference:string;action:string;result:string;occurred_at:string;details:Record<string,unknown>;event_hash:string}>>([])
   const [auditEventTotal, setAuditEventTotal] = useState(0)
+  const [auditEventOffset, setAuditEventOffset] = useState(0)
+  const [auditIntegrity, setAuditIntegrity] = useState<Record<string, unknown> | null>(null)
+  const [auditIntegrityBusy, setAuditIntegrityBusy] = useState(false)
   const [entityDetail, setEntityDetail] = useState<{identifiers:Array<{id:string;identifier_type:string;value:string;provenance_reference:string}>;attributes:Array<{id:string;attribute_key:string;value:unknown;provenance_reference:string}>;observations:Array<{id:string;evidence_id:string;observation_kind:string;observed_at:string;confidence:number;value:unknown;source_reference:string}>} | null>(null)
   const [splitIdentifierIds, setSplitIdentifierIds] = useState<string[]>([])
   const [splitAttributeIds, setSplitAttributeIds] = useState<string[]>([])
@@ -1096,17 +1099,34 @@ export default function PostgresApp() {
     }
   }
 
-  async function loadInvestigationAuditEvents() {
+  async function loadInvestigationAuditEvents(offset = 0) {
     if (!selectedInvestigationId) return
     try {
       const result = await api<{total:number;events:Array<{id:string;actor_type:string;actor_reference:string;action:string;result:string;occurred_at:string;details:Record<string,unknown>;event_hash:string}>}>(
-        `/api/v1/investigations/${selectedInvestigationId}/audit/events?limit=100&offset=0`
+        `/api/v1/investigations/${selectedInvestigationId}/audit/events?limit=100&offset=${offset}`
       )
       setAuditEvents(result.events || [])
       setAuditEventTotal(result.total || 0)
+      setAuditEventOffset(offset)
       setNotice(`Cronologia caricata: ${result.events.length} eventi su ${result.total}.`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Cronologia attività non disponibile. Verifica di avere il permesso audit.read.')
+    }
+  }
+
+  async function verifyInvestigationAuditIntegrity() {
+    if (!selectedInvestigationId) return
+    setAuditIntegrityBusy(true)
+    try {
+      const result = await api<Record<string, unknown>>(
+        `/api/v1/investigations/${selectedInvestigationId}/audit/integrity`
+      )
+      setAuditIntegrity(result)
+      setNotice('Verifica della catena hash della cronologia completata. Esamina il risultato restituito dal server.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Verifica integrità cronologia non riuscita.')
+    } finally {
+      setAuditIntegrityBusy(false)
     }
   }
 
@@ -2555,8 +2575,9 @@ export default function PostgresApp() {
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Entità</h2><p>Gli identificativi e gli attributi sono collegati alla loro provenienza.</p></div><span className="pg-status">{entities.length} record</span></div>
               {entities.length === 0 ? <div className="pg-empty"><Users size={24}/><b>Nessuna entità</b><p>Aggiungi la prima entità all’indagine.</p></div> : <div className="pg-entity-grid">{entities.map(item => <div className="pg-entity" key={item.id}><span>{item.entity_type}</span><b>{item.display_label}</b><small>{item.resolution_status}</small></div>)}</div>}
             </section>
-            <section className="pg-panel"><div className="pg-panel-head"><div><h2>Cronologia attività</h2><p>Eventi append-only dell’indagine, con riferimenti hash per il controllo d’integrità.</p></div><div className="pg-row-actions"><span className="pg-status">{auditEventTotal} eventi</span><button className="pg-secondary" onClick={() => void loadInvestigationAuditEvents()}><RefreshCw size={14}/> Carica cronologia</button></div></div>
-              {auditEvents.length > 0 ? <div className="pg-activity-list">{auditEvents.map(event => <article className="pg-activity-item" key={event.id}><div className="pg-activity-dot"/><div className="pg-activity-content"><div className="pg-activity-head"><b>{event.action}</b><span>{formatDate(event.occurred_at)}</span></div><p>{event.actor_type} · {event.actor_reference} · {event.result}</p><small>{JSON.stringify(event.details)}</small><code>SHA-256 {event.event_hash}</code></div></article>)}</div> : <div className="pg-empty"><Activity size={22}/><b>Cronologia non caricata</b><p>Carica gli eventi per visualizzare le attività registrate nell’indagine.</p></div>}
+            <section className="pg-panel"><div className="pg-panel-head"><div><h2>Cronologia attività</h2><p>Eventi append-only dell’indagine, con riferimenti hash per il controllo d’integrità.</p></div><div className="pg-row-actions"><span className="pg-status">{auditEventTotal} eventi</span><button className="pg-secondary" onClick={() => void loadInvestigationAuditEvents(0)}><RefreshCw size={14}/> Carica cronologia</button><button className="pg-secondary" disabled={!selectedInvestigationId || auditIntegrityBusy} onClick={() => void verifyInvestigationAuditIntegrity()}><ShieldCheck size={14}/> {auditIntegrityBusy ? 'Verifica…' : 'Verifica integrità'}</button></div></div>
+              {auditIntegrity && <div className="pg-notice"><b>Risultato verifica server</b><pre>{JSON.stringify(auditIntegrity, null, 2)}</pre></div>}
+              {auditEvents.length > 0 ? <><div className="pg-activity-list">{auditEvents.map(event => <article className="pg-activity-item" key={event.id}><div className="pg-activity-dot"/><div className="pg-activity-content"><div className="pg-activity-head"><b>{event.action}</b><span>{formatDate(event.occurred_at)}</span></div><p>{event.actor_type} · {event.actor_reference} · {event.result}</p><small>{JSON.stringify(event.details)}</small><code>SHA-256 {event.event_hash}</code></div></article>)}</div><div className="pg-row-actions"><button className="pg-secondary" disabled={auditEventOffset <= 0} onClick={() => void loadInvestigationAuditEvents(Math.max(0, auditEventOffset - 100))}>Eventi precedenti</button><span className="pg-small">Mostrati {auditEventOffset + 1}–{Math.min(auditEventOffset + auditEvents.length, auditEventTotal)} di {auditEventTotal}</span><button className="pg-secondary" disabled={auditEventOffset + auditEvents.length >= auditEventTotal} onClick={() => void loadInvestigationAuditEvents(auditEventOffset + 100)}>Eventi successivi</button></div></> : <div className="pg-empty"><Activity size={22}/><b>Cronologia non caricata</b><p>Carica gli eventi per visualizzare le attività registrate nell’indagine.</p></div>}
             </section>
             <section className="pg-panel"><div className="pg-panel-head"><div><h2>Relazioni</h2><p>Una relazione è verificata solo dopo una revisione autorizzata.</p></div><span className="pg-status">{relationships.length} record</span></div>
               <label className="pg-review-note">Nota per la prossima revisione<textarea rows={2} maxLength={1000} value={relationshipReviewNote} onChange={event => setRelationshipReviewNote(event.target.value)} placeholder="Motivazione della verifica, contestazione o decisione"/></label>
