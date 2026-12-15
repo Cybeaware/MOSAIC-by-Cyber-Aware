@@ -19,3 +19,9 @@ Output normalizzato: `xn--bcher-kva.example`
 ## Uso corretto dei risultati
 
 Conservare il valore originale come evidenza secondo le policy dell'indagine. Usare `normalized_value` per confronti esatti e richiedere revisione umana prima di creare correlazioni o relazioni verificate.
+
+## Promozione esplicita nel Knowledge Graph
+
+Dalla tabella dei job dell'indagine, l'operatore apre prima il dettaglio di un job completato: il dettaglio recupera l'output dell'ultimo tentativo riuscito. Se l'output contiene un indicatore normalizzato, l'interfaccia mostra l'azione **Promuovi indicatore nel Knowledge Graph**. L'azione invia una richiesta esplicita a `POST /api/v1/jobs/{job_id}/promote-indicator`; il server ricontrolla stato, modulo sorgente, schema dell'output, autorizzazioni e duplicati prima di creare entità e identificativo. Dopo la promozione, l'interfaccia ricarica i dati dell'indagine e seleziona la nuova entità.
+
+La promozione UI corrente non associa automaticamente un reperto: per creare l'osservazione collegata a un'evidenza è necessario usare l'endpoint con `evidence_id` e la relativa autorizzazione di lettura. Le entità create restano `under_review`; la promozione non verifica l'identità né crea relazioni confermate.
