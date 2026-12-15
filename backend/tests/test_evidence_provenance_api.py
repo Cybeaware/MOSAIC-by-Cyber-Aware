@@ -193,13 +193,16 @@ def test_transformation_lineage_integrity_rejects_cycles_and_untracked_derivativ
     second = SimpleNamespace(
         id=second_id, file_role="derivative", original_file_id=original_id, content_hash="c" * 64
     )
+    orphan = SimpleNamespace(
+        id=uuid4(), file_role="derivative", original_file_id=original_id, content_hash="f" * 64
+    )
     first_edge = SimpleNamespace(
         id=uuid4(), input_file_id=first_id, output_file_id=second_id, configuration_sha256="d" * 64
     )
     second_edge = SimpleNamespace(
         id=uuid4(), input_file_id=second_id, output_file_id=first_id, configuration_sha256="e" * 64
     )
-    result = _transformation_lineage_integrity([original, first, second], [first_edge, second_edge])
+    result = _transformation_lineage_integrity([original, first, second, orphan], [first_edge, second_edge])
     assert result["valid"] is False
     assert any(item["code"] == "lineage_cycle" for item in result["issues"])
     assert any(item["code"] == "derived_file_without_transformation" for item in result["issues"])
