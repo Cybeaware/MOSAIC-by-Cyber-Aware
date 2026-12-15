@@ -331,6 +331,7 @@ def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str
                 "annotation_count": len(item["annotations"]),
                 "file_count": len(item.get("files", [])),
                 "transformation_count": len(item.get("transformations", [])),
+                "transformation_lineage_integrity_valid": item.get("transformation_lineage_integrity", {}).get("valid", False),
                 "custody_event_count": item["custody_chain_integrity"]["event_count"],
                 "custody_chain_integrity_valid": item["custody_chain_integrity"]["valid"],
                 "validations": item["validations"],
@@ -339,6 +340,7 @@ def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str
         ],
         "limitations": [
             "I byte dei file originali non sono inclusi in questo pacchetto.",
+            "La verifica della genealogia controlla i riferimenti e gli hash registrati, non riesegue gli strumenti né certifica la trasformazione.",
             "La verifica della catena controlla gli hash degli eventi registrati, non autenticità o veridicità.",
             "Le annotazioni sono dichiarazioni attribuite agli attori, non fatti automaticamente verificati.",
         ],
