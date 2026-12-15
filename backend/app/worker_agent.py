@@ -155,16 +155,31 @@ def _run_builtin_in_container(module_key: str, input_parameters: dict, timeout_s
         # --rm elimina i container terminati normalmente; rm -f copre invece
         # timeout/interruzioni del client lasciando al daemon un container vivo.
         try:
-            subprocess.run(
+            cleanup = subprocess.run(
                 ["docker", "rm", "--force", container_name],
                 capture_output=True,
                 timeout=5,
                 check=False,
             )
-        except (OSError, subprocess.SubprocessError):
-            # Non mascherare l'errore originale. La riconciliazione Docker del
-            # nodo deve comunque rilevare eventuali container residui.
-            pass
+            if cleanup.returncode != 0:
+                print(
+                    "Pulizia container modulo non riuscita "
+                    f"(exit={cleanup.returncode}); verificare il runtime Docker del nodo.",
+                    file=sys.stderr,
+                )
+        except subprocess.TimeoutExpired:
+            # Il daemon può essere irraggiungibile: non mascherare l'errore
+            # originale, ma rendere visibile la necessità di riconciliazione.
+            print(
+                "Pulizia container modulo in timeout; verificare i container MOSAIC residui.",
+                file=sys.stderr,
+            )
+        except (OSError, subprocess.SubprocessError) as cleanup_error:
+            print(
+                "Pulizia container modulo non disponibile "
+                f"({type(cleanup_error).__name__}); verificare il runtime Docker del nodo.",
+                file=sys.stderr,
+            )
 
 
 def _run_builtin_with_timeout(module_key: str, input_parameters: dict, timeout_seconds: int) -> dict:
