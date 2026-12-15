@@ -752,6 +752,77 @@ def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
     return True
 
 
+def _transformation_lineage_integrity(files: list, transformations: list) -> dict:
+    """Checks graph consistency using immutable file metadata and transformation edges.
+
+    This does not re-run tools or re-hash stored bytes; it validates recorded lineage.
+    """
+    by_id = {str(item.id): item for item in files}
+    issues: list[dict] = []
+    output_to_transformation: dict[str, object] = {}
+    adjacency: dict[str, list[str]] = {}
+
+    for transformation in transformations:
+        input_id = str(transformation.input_file_id)
+        output_id = str(transformation.output_file_id)
+        if input_id == output_id:
+            issues.append({"code": "self_link", "transformation_id": str(transformation.id)})
+            continue
+        if input_id not in by_id or output_id not in by_id:
+            issues.append({"code": "missing_file_reference", "transformation_id": str(transformation.id)})
+            continue
+        if output_id in output_to_transformation:
+            issues.append({"code": "duplicate_output", "file_id": output_id})
+        output_to_transformation[output_id] = transformation
+        adjacency.setdefault(input_id, []).append(output_id)
+
+        source = by_id[input_id]
+        output = by_id[output_id]
+        if output.file_role not in {"derivative", "normalized"}:
+            issues.append({"code": "output_role_not_derived", "file_id": output_id})
+        root_original_id = str(source.id) if source.file_role == "original" else (
+            str(source.original_file_id) if source.original_file_id else None
+        )
+        if root_original_id is None or str(output.original_file_id) != root_original_id:
+            issues.append({"code": "original_reference_mismatch", "file_id": output_id})
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", source.content_hash or ""):
+            issues.append({"code": "invalid_input_sha256", "file_id": input_id})
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", output.content_hash or ""):
+            issues.append({"code": "invalid_output_sha256", "file_id": output_id})
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", transformation.configuration_sha256 or ""):
+            issues.append({"code": "invalid_configuration_sha256", "transformation_id": str(transformation.id)})
+
+    for item in files:
+        if item.file_role in {"derivative", "normalized"} and str(item.id) not in output_to_transformation:
+            issues.append({"code": "derived_file_without_transformation", "file_id": str(item.id)})
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node: str) -> None:
+        if node in visiting:
+            issues.append({"code": "lineage_cycle", "file_id": node})
+            return
+        if node in visited:
+            return
+        visiting.add(node)
+        for child in adjacency.get(node, []):
+            visit(child)
+        visiting.remove(node)
+        visited.add(node)
+
+    for node in list(adjacency):
+        visit(node)
+
+    return {
+        "valid": not issues,
+        "file_count": len(files),
+        "transformation_count": len(transformations),
+        "issues": issues,
+        "meaning": "Verifica coerenza dei riferimenti e dei metadati di lineage registrati; non ricalcola i byte né certifica l'esecuzione dello strumento.",
+    }
+
+
 class EvidenceAnnotationCreate(BaseModel):
     annotation_type: str = Field(pattern=r"^(fact|interpretation|opinion)$")
     content: str = Field(min_length=1, max_length=12000)
@@ -886,6 +957,7 @@ def get_evidence_provenance(
         )
         .order_by(EvidenceTransformation.created_at, EvidenceTransformation.id)
     ).all()
+    transformation_integrity = _transformation_lineage_integrity(files, transformations)
     stored_events = db.scalars(
         select(CustodyEvent)
         .where(
@@ -910,13 +982,14 @@ def get_evidence_provenance(
         action="evidence.provenance.read",
         resource_type="evidence",
         resource_id=evidence.id,
-        details={"acquisition_count": len(acquisitions), "file_count": len(files), "custody_event_count": len(events), "custody_chain_valid": chain_valid},
+        details={"acquisition_count": len(acquisitions), "file_count": len(files), "transformation_count": len(transformations), "transformation_lineage_valid": transformation_integrity["valid"], "custody_event_count": len(events), "custody_chain_valid": chain_valid},
     )
     db.commit()
     return {
         "evidence_id": str(evidence.id),
         "status": evidence.status,
         "classification_level": evidence.classification_level,
+        "transformation_lineage_integrity": transformation_integrity,
         "custody_chain_integrity": {
             "valid": chain_valid,
             "event_count": len(events),
