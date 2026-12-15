@@ -16,10 +16,13 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
+from app.api.v1.evidence import _evidence_context
 from app.models import (
     Entity,
     EntityAttribute,
+    Evidence,
     Identifier,
+    Observation,
     Investigation,
     Job,
     JobAttempt,
@@ -39,6 +42,8 @@ MAX_ATTEMPTS = 3
 
 class PromoteIndicatorRequest(BaseModel):
     display_label: str | None = Field(default=None, min_length=1, max_length=255)
+    evidence_id: UUID | None = None
+    observation_confidence: float = Field(default=0.5, ge=0, le=1)
 
 
 class JobCreate(BaseModel):
@@ -477,17 +482,54 @@ def promote_indicator_result(
         provenance_reference=f"job:{job.id}:attempt:{attempt.attempt_number}",
     )
     db.add_all([entity, identifier, provenance])
+    observation_id = None
+    if payload.evidence_id is not None:
+        evidence = db.scalar(
+            select(Evidence).where(
+                Evidence.id == payload.evidence_id,
+                Evidence.investigation_id == investigation.id,
+                Evidence.installation_id == actor.installation_id,
+            )
+        )
+        if evidence is None:
+            raise HTTPException(status_code=404, detail="Evidenza non trovata nell'indagine.")
+        _evidence_context(db, actor, str(evidence.id), "evidence.read")
+        observation = Observation(
+            id=uuid4(),
+            entity_id=entity.id,
+            evidence_id=evidence.id,
+            investigation_id=investigation.id,
+            installation_id=actor.installation_id,
+            observation_kind="suggestion",
+            source_reference=f"job:{job.id}:attempt:{attempt.attempt_number}",
+            observed_at=_now(),
+            confidence=payload.observation_confidence,
+            value={
+                "indicator_type": indicator_type,
+                "normalized_value": normalized_value,
+                "original_value_sha256": original_hash,
+                "module_key": module.module_key,
+                "module_version": version.version,
+                "output_sha256": attempt.output_hash,
+            },
+        )
+        db.add(observation)
+        observation_id = str(observation.id)
+
     _activity(db, investigation, str(actor.user_id), "graph.indicator.promoted", {
         "job_id": str(job.id),
         "attempt_number": attempt.attempt_number,
         "entity_id": str(entity.id),
         "identifier_type": indicator_type,
         "original_value_sha256": original_hash,
+        "evidence_id": str(payload.evidence_id) if payload.evidence_id else None,
+        "observation_id": observation_id,
     })
     db.commit()
     return {
         "entity_id": str(entity.id),
         "identifier_id": str(identifier.id),
+        "observation_id": observation_id,
         "indicator_type": indicator_type,
         "normalized_value": normalized_value,
         "resolution_status": "under_review",
