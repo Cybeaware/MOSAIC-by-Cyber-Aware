@@ -197,6 +197,24 @@ def test_transformation_lineage_integrity_accepts_rooted_input_output_chain():
     assert result["issues"] == []
 
 
+def test_transformation_lineage_integrity_rejects_non_hex_configuration_digest():
+    original_id = uuid4()
+    derivative_id = uuid4()
+    original = SimpleNamespace(
+        id=original_id, file_role="original", original_file_id=None, content_hash="a" * 64
+    )
+    derivative = SimpleNamespace(
+        id=derivative_id, file_role="derivative", original_file_id=original_id, content_hash="b" * 64
+    )
+    transformation = SimpleNamespace(
+        id=uuid4(), input_file_id=original_id, output_file_id=derivative_id,
+        configuration_sha256="g" * 64,
+    )
+    result = _transformation_lineage_integrity([original, derivative], [transformation])
+    assert result["valid"] is False
+    assert any(issue["code"] == "invalid_configuration_sha256" for issue in result["issues"])
+
+
 def test_transformation_lineage_integrity_rejects_cycles_and_untracked_derivatives():
     original_id = uuid4()
     first_id = uuid4()
