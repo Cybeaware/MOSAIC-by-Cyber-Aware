@@ -33,6 +33,7 @@ che Docker sia integro: il controllo operativo del runtime resta necessario.
 - solo `/tmp` temporaneo, non eseguibile e limitato;
 - nessun mount host, socket Docker o credenziale del control plane nel container;
 - input/output JSON via stdin/stdout, non negli argomenti del processo.
+- nome univoco per ogni container e rimozione forzata (`docker rm --force`) nel blocco di cleanup del worker, anche quando il client Docker va in timeout.
 
 L'immagine contiene soltanto il runner e i moduli allowlist. Il worker mantiene il controllo
 del lease e comunica con il control plane fuori dal container.
@@ -47,4 +48,6 @@ tramite digest e monitoraggio. Non montare mai `/var/run/docker.sock` nel contai
 La modalità predefinita resta `process` per mantenere compatibilità con installazioni locali.
 Per ambienti che richiedono isolamento containerizzato, impostare esplicitamente la modalità
 `container`: se Docker o l'immagine non sono disponibili, il job fallisce senza ripiego
-automatico sul processo locale.
+automatico sul processo locale. In caso di timeout il worker tenta anche la rimozione forzata
+del container nominato; se il daemon Docker non risponde, la pulizia non è garantita e il nodo
+richiede riconciliazione operativa dei container residui.
