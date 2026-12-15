@@ -2339,17 +2339,23 @@ export default function PostgresApp() {
               {provenanceEvidenceId && evidenceProvenance && <div className="pg-provenance"><div className="pg-panel-head"><div><h3>Provenienza e catena di custodia</h3><p>Dettagli dell’acquisizione, versioni, validazioni ed eventi verificabili.</p></div><button className="pg-secondary" onClick={()=>{setProvenanceEvidenceId('');setEvidenceProvenance(null);setEvidenceAnnotations([]);setAnnotationContent('')}}>Chiudi</button></div><div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>FILE / VERSIONE</th><th>TIPO</th><th>SHA-256</th><th>DIMENSIONE</th><th>AZIONE</th></tr></thead><tbody>{((evidenceProvenance.files as Array<{id:string;file_role:string;version:number;original_filename:string;content_hash:string;size_bytes:number;created_at:string}> | undefined) || []).map(file => <tr key={file.id}><td><b>{file.original_filename}</b><small>v{file.version} · {formatDate(file.created_at)}</small></td><td><span className="pg-status">{file.file_role}</span></td><td><code>{file.content_hash}</code></td><td>{formatSize(file.size_bytes)}</td><td><button className="pg-secondary compact" onClick={() => void downloadVerifiedEvidenceFile(provenanceEvidenceId, file).catch(error => setError(error instanceof Error ? error.message : 'Download non riuscito.'))}><Download size={14}/> Scarica e verifica</button></td></tr>)}</tbody></table></div>
                 {(() => {
                   const lineageFiles = (evidenceProvenance.files as Array<{id:string;file_role:string;original_file_id:string|null;version:number;original_filename:string;content_hash:string;size_bytes:number;created_at:string}> | undefined) || []
+                  const transformations = (evidenceProvenance.transformations as Array<{id:string;input_file_id:string;output_file_id:string;tool_name:string;tool_version:string;configuration_sha256:string;notes:string;actor_reference:string;created_at:string;execution_attestation:string}> | undefined) || []
                   const fileNames = new Map(lineageFiles.map(item => [item.id, item.original_filename]))
+                  const transformationByOutput = new Map(transformations.map(item => [item.output_file_id, item]))
                   return <div className="pg-annotation-area">
                     <h3>Genealogia dei file</h3>
-                    <p>Ogni derivato conserva il riferimento al file sorgente. L’originale rimane invariato.</p>
+                    <p>Le relazioni input/output sono registrate separatamente dai riferimenti all’originale e non possono essere modificate o eliminate via database.</p>
                     <div className="pg-module-list">
-                      {lineageFiles.map(item => <article className="pg-module" key={item.id}>
-                        <div><b>{item.file_role === 'original' ? 'ORIGINALE' : 'DERIVATO'} · {item.original_filename}</b>
-                          <small>{item.original_file_id ? 'Derivato da: ' + (fileNames.get(item.original_file_id) || item.original_file_id) : 'File sorgente iniziale'} · v{item.version}</small>
-                          <small>SHA-256: {item.content_hash}</small>
-                        </div>
-                      </article>)}
+                      {lineageFiles.map(item => {
+                        const transformation = transformationByOutput.get(item.id)
+                        return <article className="pg-module" key={item.id}>
+                          <div><b>{item.file_role === 'original' ? 'ORIGINALE' : 'DERIVATO'} · {item.original_filename}</b>
+                            <small>{transformation ? 'Derivato da: ' + (fileNames.get(transformation.input_file_id) || transformation.input_file_id) : 'File sorgente iniziale'} · v{item.version}</small>
+                            <small>SHA-256: {item.content_hash}</small>
+                            {transformation && <small>Tool: {transformation.tool_name} {transformation.tool_version} · {formatDate(transformation.created_at)} · Operatore: {transformation.actor_reference}</small>}
+                          </div>
+                        </article>
+                      })}
                     </div>
                   </div>
                 })()}
