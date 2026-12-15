@@ -49,5 +49,7 @@ La modalità predefinita resta `process` per mantenere compatibilità con instal
 Per ambienti che richiedono isolamento containerizzato, impostare esplicitamente la modalità
 `container`: se Docker o l'immagine non sono disponibili, il job fallisce senza ripiego
 automatico sul processo locale. In caso di timeout il worker tenta anche la rimozione forzata
-del container nominato; se il daemon Docker non risponde, la pulizia non è garantita e il nodo
-richiede riconciliazione operativa dei container residui.
+del container nominato. Se il cleanup restituisce un errore, va in timeout o non è disponibile,
+il worker emette un messaggio diagnostico sintetico su stderr senza riportare l'output del daemon
+o dettagli potenzialmente sensibili. La pulizia non è comunque garantita se il daemon Docker non
+risponde: il nodo richiede riconciliazione operativa dei container residui.
