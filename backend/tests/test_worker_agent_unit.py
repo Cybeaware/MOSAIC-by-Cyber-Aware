@@ -85,9 +85,12 @@ def test_container_runner_uses_restricted_docker_flags(monkeypatch):
     from types import SimpleNamespace
     import app.worker_agent as worker
 
-    captured = {}
+    captured = {"calls": []}
 
     def fake_run(command, **kwargs):
+        captured["calls"].append((command, kwargs))
+        if command[1:3] == ["rm", "--force"]:
+            return SimpleNamespace(returncode=0, stdout=b"")
         captured["command"] = command
         captured["kwargs"] = kwargs
         return SimpleNamespace(returncode=0, stdout=b'{"ok":true}')
@@ -104,11 +107,36 @@ def test_container_runner_uses_restricted_docker_flags(monkeypatch):
     assert "--security-opt=no-new-privileges" in command
     assert "--pids-limit=64" in command
     assert "--pull=never" in command
+    assert "--name" in command
     assert captured["kwargs"]["timeout"] == 5
+    assert captured["calls"][-1][0][1:3] == ["rm", "--force"]
+    assert captured["calls"][-1][0][3] == command[command.index("--name") + 1]
     request = json.loads(captured["kwargs"]["input"])
     assert request["module_key"] == "fixture.text_metrics"
     assert request["input_parameters"] == {"text": "safe"}
     assert "MOSAIC_WORKER_TOKEN" not in captured["kwargs"]["input"].decode()
+
+
+def test_container_runner_forcibly_removes_container_after_timeout(monkeypatch):
+    import subprocess
+    import app.worker_agent as worker
+
+    monkeypatch.setenv("MOSAIC_MODULE_RUNNER_IMAGE", "mosaic-module-runner:1.0.0")
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command[1] == "run":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return type("Result", (), {"returncode": 0, "stdout": b""})()
+
+    monkeypatch.setattr(worker.subprocess, "run", fake_run)
+    with pytest.raises(TimeoutError, match="MODULE_EXECUTION_TIMEOUT"):
+        worker._run_builtin_in_container("fixture.text_metrics", {"text": "safe"}, 1)
+
+    assert len(calls) == 2
+    assert calls[1][1:3] == ["rm", "--force"]
+    assert calls[1][3].startswith("mosaic-module-")
 
 
 def test_container_runner_fails_closed_without_image(monkeypatch):
