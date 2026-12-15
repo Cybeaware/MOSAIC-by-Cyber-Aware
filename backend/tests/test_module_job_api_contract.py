@@ -167,3 +167,11 @@ def test_indicator_normalizer_manifest_is_local_and_network_disabled():
     assert manifest.network_policy == "none"
     assert manifest.sources[0].source_type == "local_fixture"
     assert manifest.required_permissions == ["analysis.execute"]
+
+
+def test_successful_indicator_job_can_be_promoted_explicitly_to_graph():
+    paths = app.openapi()["paths"]
+    route = paths["/api/v1/jobs/{job_id}/promote-indicator"]["post"]
+    assert route["responses"]["201"]
+    assert route["requestBody"]["content"]["application/json"]["schema"]
+
