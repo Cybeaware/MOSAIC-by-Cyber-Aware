@@ -335,3 +335,10 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Aggiunta l'azione esplicita `Verifica integrità`, che richiama `GET /api/v1/investigations/{investigation_id}/audit/integrity` e presenta il risultato restituito dal server. La verifica riguarda la coerenza della catena hash degli eventi di attività registrati; non prova la veridicità dei contenuti, la completezza rispetto a fatti esterni o l'autenticità dell'identità dell'attore.
 - Il cambio di indagine azzera eventi, offset e risultato di verifica nella UI per evitare di mostrare dati o esiti riferiti all'indagine precedente.
 - La consultazione e la verifica restano soggette al permesso server-side `audit.read`; non vengono aggiunti endpoint di modifica o cancellazione degli eventi.
+
+
+### Integrità della cronologia nei report investigativi
+- Il report JSON e il pacchetto ZIP includono l'esito della verifica della hash-chain degli eventi dell'indagine: numero eventi, numero digest verificati, estremi della catena, hash terminale e anomalie rilevate.
+- Il manifest ZIP riporta un riepilogo compatto con stato valido/non valido e conteggio anomalie, così da rendere immediatamente visibili le incongruenze anche senza aprire il report completo.
+- La verifica ricalcola i digest e controlla genesis, collegamenti, fork, eventi scollegati e cicli usando la funzione condivisa di integrità.
+- La verifica riguarda soltanto gli eventi presenti al momento dell'export: una catena valida non dimostra completezza storica, veridicità dei contenuti o autenticità delle fonti. I checkpoint firmati e un ancoraggio temporale esterno restano controlli distinti.
