@@ -185,3 +185,11 @@ def test_indicator_promotion_accepts_optional_evidence_link_and_confidence():
     assert "evidence_id" in properties
     assert "observation_confidence" in properties
 
+
+def test_graph_correlation_suggestions_and_review_routes_are_registered():
+    paths = app.openapi()["paths"]
+    suggest = paths["/api/v1/investigations/{investigation_id}/graph/entities/{entity_id}/correlations/suggest"]["post"]
+    review = paths["/api/v1/investigations/{investigation_id}/graph/correlations/{correlation_id}/review"]["post"]
+    assert suggest["responses"]["200"]
+    assert review["requestBody"]["content"]["application/json"]["schema"]
+
