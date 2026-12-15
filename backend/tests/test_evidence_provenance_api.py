@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.postgres_main import app
 from app.models import EvidenceTransformation
-from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events
+from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity
 
 
 def _event(evidence_id, event_id, previous_hash, event_type, occurred_at):
@@ -158,3 +158,48 @@ def test_evidence_derivative_route_requires_authentication_and_is_multipart():
         },
     )
     assert response.status_code == 401
+
+
+def test_transformation_lineage_integrity_accepts_rooted_input_output_chain():
+    evidence_id = uuid4()
+    original_id = uuid4()
+    derivative_id = uuid4()
+    original = SimpleNamespace(
+        id=original_id, file_role="original", original_file_id=None, content_hash="a" * 64
+    )
+    derivative = SimpleNamespace(
+        id=derivative_id, file_role="derivative", original_file_id=original_id, content_hash="b" * 64
+    )
+    transformation = SimpleNamespace(
+        id=uuid4(), input_file_id=original_id, output_file_id=derivative_id,
+        configuration_sha256="c" * 64,
+    )
+    result = _transformation_lineage_integrity([original, derivative], [transformation])
+    assert result["valid"] is True
+    assert result["transformation_count"] == 1
+    assert result["issues"] == []
+
+
+def test_transformation_lineage_integrity_rejects_cycles_and_untracked_derivatives():
+    original_id = uuid4()
+    first_id = uuid4()
+    second_id = uuid4()
+    original = SimpleNamespace(
+        id=original_id, file_role="original", original_file_id=None, content_hash="a" * 64
+    )
+    first = SimpleNamespace(
+        id=first_id, file_role="derivative", original_file_id=original_id, content_hash="b" * 64
+    )
+    second = SimpleNamespace(
+        id=second_id, file_role="derivative", original_file_id=original_id, content_hash="c" * 64
+    )
+    first_edge = SimpleNamespace(
+        id=uuid4(), input_file_id=first_id, output_file_id=second_id, configuration_sha256="d" * 64
+    )
+    second_edge = SimpleNamespace(
+        id=uuid4(), input_file_id=second_id, output_file_id=first_id, configuration_sha256="e" * 64
+    )
+    result = _transformation_lineage_integrity([original, first, second], [first_edge, second_edge])
+    assert result["valid"] is False
+    assert any(item["code"] == "lineage_cycle" for item in result["issues"])
+    assert any(item["code"] == "derived_file_without_transformation" for item in result["issues"])
