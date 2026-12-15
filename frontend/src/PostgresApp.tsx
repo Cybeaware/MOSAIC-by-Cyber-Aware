@@ -215,6 +215,7 @@ export default function PostgresApp() {
   const [derivativeToolName, setDerivativeToolName] = useState('')
   const [derivativeToolVersion, setDerivativeToolVersion] = useState('')
   const [derivativeConfigurationHash, setDerivativeConfigurationHash] = useState('')
+  const [derivativeConfigurationJson, setDerivativeConfigurationJson] = useState('{}')
   const [derivativeNotes, setDerivativeNotes] = useState('')
   const [derivativeFile, setDerivativeFile] = useState<File | null>(null)
   const [derivativeSubmitting, setDerivativeSubmitting] = useState(false)
@@ -725,8 +726,25 @@ export default function PostgresApp() {
   async function registerEvidenceDerivative(event: FormEvent) {
     event.preventDefault()
     if (!provenanceEvidenceId || !derivativeSourceFileId || !derivativeFile) return
-    if (!/^[a-fA-F0-9]{64}$/.test(derivativeConfigurationHash.trim())) {
-      setError('Inserisci lo SHA-256 esadecimale a 64 caratteri della configurazione utilizzata.')
+    let configurationHash = ''
+    try {
+      const parsedConfiguration = JSON.parse(derivativeConfigurationJson)
+      if (!parsedConfiguration || typeof parsedConfiguration !== 'object' || Array.isArray(parsedConfiguration)) {
+        throw new Error('La configurazione deve essere un oggetto JSON.')
+      }
+      const canonicalize = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(canonicalize)
+        if (value && typeof value === 'object') {
+          return Object.fromEntries(Object.keys(value as Record<string, unknown>).sort().map(key => [key, canonicalize((value as Record<string, unknown>)[key])]))
+        }
+        return value
+      }
+      const canonicalJson = JSON.stringify(canonicalize(parsedConfiguration))
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalJson))
+      configurationHash = Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('')
+      setDerivativeConfigurationHash(configurationHash)
+    } catch (e) {
+      setError(e instanceof Error ? 'Configurazione JSON non valida: ' + e.message : 'Configurazione JSON non valida.')
       return
     }
     setDerivativeSubmitting(true)
@@ -735,7 +753,7 @@ export default function PostgresApp() {
       body.append('file', derivativeFile)
       body.append('tool_name', derivativeToolName.trim())
       body.append('tool_version', derivativeToolVersion.trim())
-      body.append('configuration_sha256', derivativeConfigurationHash.trim())
+      body.append('configuration_sha256', configurationHash)
       body.append('notes', derivativeNotes)
       const response = await fetch(API + '/api/v1/evidence/' + provenanceEvidenceId + '/files/' + derivativeSourceFileId + '/derivatives', {
         method: 'POST',
@@ -754,6 +772,7 @@ export default function PostgresApp() {
       setEvidenceProvenance(refreshed)
       setDerivativeFile(null)
       setDerivativeNotes('')
+      setDerivativeConfigurationJson('{}')
       setNotice('File derivato registrato. Hash e dimensione sono stati calcolati dal server; l’esecuzione dello strumento resta dichiarata dall’operatore.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossibile registrare il file derivato.')
@@ -2379,7 +2398,9 @@ export default function PostgresApp() {
                     <label>File derivato<input type="file" required onChange={event => setDerivativeFile(event.target.files?.[0] || null)}/></label>
                     <label>Strumento utilizzato<input required maxLength={120} value={derivativeToolName} onChange={event => setDerivativeToolName(event.target.value)} placeholder="Nome applicazione o tool"/></label>
                     <label>Versione dello strumento<input required maxLength={80} value={derivativeToolVersion} onChange={event => setDerivativeToolVersion(event.target.value)} placeholder="es. 1.2.0"/></label>
-                    <label>SHA-256 configurazione<input required minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={derivativeConfigurationHash} onChange={event => setDerivativeConfigurationHash(event.target.value)} placeholder="64 caratteri esadecimali"/></label>
+                    <label>Configurazione JSON<textarea rows={4} required maxLength={12000} value={derivativeConfigurationJson} onChange={event => setDerivativeConfigurationJson(event.target.value)} placeholder='{"mode":"extract","options":{}}'/></label>
+                    <small>Il browser calcola lo SHA-256 del JSON canonico e invia il digest al server. Il contenuto della configurazione non viene archiviato in questo record.</small>
+                    {derivativeConfigurationHash && <small>Ultimo digest calcolato: <code>{derivativeConfigurationHash}</code></small>}
                     <label>Note della trasformazione<textarea rows={2} maxLength={5000} value={derivativeNotes} onChange={event => setDerivativeNotes(event.target.value)} placeholder="Parametri e motivazione della trasformazione…"/></label>
                     <button className="pg-primary compact" type="submit" disabled={derivativeSubmitting || !derivativeFile || !derivativeSourceFileId || !derivativeToolName.trim() || !derivativeToolVersion.trim()}>
                       <Upload size={14}/>{derivativeSubmitting ? 'Registrazione…' : 'Registra derivato'}
