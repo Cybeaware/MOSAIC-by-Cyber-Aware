@@ -48,7 +48,7 @@ def upgrade() -> None:
         ),
         sa.UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
         sa.CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
-        sa.CheckConstraint("configuration_sha256 ~ '^[0-9a-f]{64}
+        sa.CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_transformation_config_sha256"),
         schema="evidence",
     )
     op.create_index(
