@@ -257,6 +257,7 @@ export default function PostgresApp() {
   const [graphAnalysisBusy, setGraphAnalysisBusy] = useState(false)
   const [modules, setModules] = useState<ModuleItem[]>([])
   const [jobs, setJobs] = useState<JobItem[]>([])
+  const [promotionEvidenceId, setPromotionEvidenceId] = useState('')
   const [workers, setWorkers] = useState<WorkerItem[]>([])
   const [selectedModuleKey, setSelectedModuleKey] = useState('')
   const [moduleText, setModuleText] = useState('')
@@ -420,6 +421,7 @@ export default function PostgresApp() {
         api<JobItem[]>(`/api/v1/investigations/${id}/jobs`)
       ])
       setEvidence(proofs)
+      setPromotionEvidenceId(current => proofs.some(item => item.id === current) ? current : '')
       setEntities(graph.entities)
       setSelectedGraphEntityId(current => graph.entities.some(item => item.id === current) ? current : (graph.entities[0]?.id || ''))
       setRelationships(graph.relationships)
@@ -1224,11 +1226,21 @@ export default function PostgresApp() {
     try {
       const promoted = await api<{ entity_id: string; identifier_id: string; indicator_type: string; normalized_value: string; resolution_status: string; observation_id?: string | null }>(
         `/api/v1/jobs/${job.id}/promote-indicator`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(promotionEvidenceId ? { evidence_id: promotionEvidenceId, observation_confidence: 0.5 } : {})
+          })
+        }
       )
       await loadInvestigationData(selectedInvestigationId)
       setSelectedGraphEntityId(promoted.entity_id)
-      setNotice(`Indicatore ${promoted.indicator_type} aggiunto al Knowledge Graph: ${promoted.normalized_value}. Stato: ${promoted.resolution_status}.`)
+      setNotice(
+        `Indicatore ${promoted.indicator_type} aggiunto al Knowledge Graph: ${promoted.normalized_value}. ` +
+        (promoted.observation_id ? 'Osservazione collegata al reperto selezionato. ' : '') +
+        `Stato: ${promoted.resolution_status}.`
+      )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Promozione dell’indicatore non riuscita.')
     } finally { setBusy(false) }
@@ -2583,6 +2595,15 @@ export default function PostgresApp() {
             </div>
             <section className="pg-panel">
               <div className="pg-panel-head"><div><h2>Job dell’indagine</h2><p>Lo stato viene aggiornato dal control plane e dai worker.</p></div><button className="pg-secondary" onClick={() => void refreshJobs()}><RefreshCw size={14}/> Aggiorna job</button></div>
+              <div className="pg-stack-form">
+                <label>Reperto da collegare agli indicatori promossi (facoltativo)
+                  <select value={promotionEvidenceId} onChange={event => setPromotionEvidenceId(event.target.value)}>
+                    <option value="">Nessun collegamento a un reperto</option>
+                    {evidence.map(item => <option key={item.id} value={item.id}>{item.filename || item.title} · {item.id.slice(0, 8)}</option>)}
+                  </select>
+                </label>
+                <p className="pg-small">Se selezioni un reperto, MOSAIC crea anche un'osservazione forense di tipo suggerimento. Il server verifica che il reperto appartenga all'indagine e che tu disponga del permesso di lettura.</p>
+              </div>
               {jobs.length === 0 ? <div className="pg-empty"><Workflow size={24}/><b>Nessun job</b><p>Seleziona un modulo e crea una richiesta di elaborazione locale.</p></div> :
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>JOB</th><th>STATO</th><th>TENTATIVI</th><th>CREATO</th><th>RISULTATO</th><th>AZIONI</th></tr></thead><tbody>
                   {jobs.map(item => <tr key={item.id}><td><b>{item.id.slice(0, 12)}</b><small>{item.investigation_id.slice(0, 12)}</small></td><td><span className="pg-status">{item.status}</span></td><td>{item.attempt_count}</td><td>{formatDate(item.created_at)}</td><td>{item.latest_attempt?.output_hash ? <code>{item.latest_attempt.output_hash.slice(0, 16)}…</code> : item.latest_attempt?.error_code || '—'}</td><td><div className="pg-row-actions"><button title="Dettaglio e risultato" onClick={() => void inspectJob(item.id)}><Search size={15}/></button>{['queued','assigned'].includes(item.status) && <button title="Annulla job" onClick={() => void cancelJob(item.id)}><X size={15}/></button>}{item.status === 'succeeded' && typeof item.latest_attempt?.output?.normalized_value === 'string' && <button title="Promuovi indicatore nel Knowledge Graph" onClick={() => void promoteIndicator(item)} disabled={busy}><Plus size={15}/></button>}</div></td></tr>)}
