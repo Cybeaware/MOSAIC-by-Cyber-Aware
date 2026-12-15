@@ -403,14 +403,6 @@ async def create_evidence_derivative(
     ):
         raise HTTPException(status_code=400, detail="Nome file derivato non valido.")
 
-    previous_versions = db.scalars(
-        select(EvidenceFile).where(
-            EvidenceFile.evidence_id == evidence.id,
-            EvidenceFile.installation_id == actor.installation_id,
-            EvidenceFile.file_role == "derivative",
-        )
-    ).all()
-    next_version = max((item.version for item in previous_versions), default=0) + 1
     derivative_id = uuid4()
     now = _now()
     storage_key = f"{actor.installation_id}/{evidence.investigation_id}/{derivative_id}.bin"
@@ -441,6 +433,17 @@ async def create_evidence_derivative(
             logger.exception("Storage del derivato fallito per evidence file %s", derivative_id)
             raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
 
+        # Serializza la numerazione dei derivati per questa evidenza. Il lock viene
+        # acquisito dopo l'upload per non bloccare altre richieste durante lo streaming.
+        db.scalar(select(Evidence).where(Evidence.id == evidence.id).with_for_update())
+        previous_versions = db.scalars(
+            select(EvidenceFile).where(
+                EvidenceFile.evidence_id == evidence.id,
+                EvidenceFile.installation_id == actor.installation_id,
+                EvidenceFile.file_role == "derivative",
+            )
+        ).all()
+        next_version = max((item.version for item in previous_versions), default=0) + 1
         db.add(EvidenceFile(
             id=derivative_id,
             evidence_id=evidence.id,
@@ -459,6 +462,7 @@ async def create_evidence_derivative(
             hash_algorithm="sha256",
             created_at=now,
         ))
+        db.flush()
         db.add(EvidenceTransformation(
             evidence_id=evidence.id,
             installation_id=actor.installation_id,
