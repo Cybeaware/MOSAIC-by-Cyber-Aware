@@ -726,6 +726,10 @@ export default function PostgresApp() {
   async function registerEvidenceDerivative(event: FormEvent) {
     event.preventDefault()
     if (!provenanceEvidenceId || !derivativeSourceFileId || !derivativeFile) return
+    if (derivativeFile.size > 25 * 1024 * 1024) {
+      setError('Il file derivato supera il limite di 25 MB.')
+      return
+    }
     let configurationHash = ''
     try {
       const parsedConfiguration = JSON.parse(derivativeConfigurationJson)
