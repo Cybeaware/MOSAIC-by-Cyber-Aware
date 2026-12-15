@@ -240,7 +240,7 @@ async def upload_evidence(
     now = _now()
     storage_key = f"{actor.installation_id}/{investigation.id}/{file_id}.bin"
     temporary_path = _staging_path(file_id)
-    storage = _storage_or_503()
+    storage = _storage_or_503(source.storage_backend)
     stored_object = None
     digest = sha256()
     size = 0
@@ -396,7 +396,7 @@ async def create_evidence_derivative(
         raise HTTPException(status_code=503, detail="Storage sorgente temporaneamente non disponibile.") from exc
     if not re.fullmatch(r"[a-fA-F0-9]{64}", configuration_sha256):
         raise HTTPException(status_code=422, detail="configuration_sha256 deve essere SHA-256 esadecimale.")
-    original_name = (file.filename or "derivative.bin").replace("\\\\", "/").split("/")[-1]
+    original_name = (file.filename or "derivative.bin").replace("\\", "/").split("/")[-1]
     if not original_name or len(original_name) > 255 or any(
         ord(character) < 32 or ord(character) == 127 for character in original_name
     ):
