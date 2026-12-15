@@ -50,3 +50,26 @@ def test_builtin_rejects_non_object_parameters():
 def test_builtin_rejects_unknown_module_key():
     with pytest.raises(ValueError, match="MODULE_NOT_ALLOWLISTED"):
         run_builtin("untrusted.module", {})
+
+
+def test_url_inspect_rejects_missing_or_unexpected_parameters():
+    with pytest.raises(Exception):
+        run_builtin("fixture.url_inspect", {})
+    with pytest.raises(Exception):
+        run_builtin(
+            "fixture.url_inspect",
+            {"url": "https://example.com", "unexpected": True},
+        )
+
+
+def test_indicator_normalize_rejects_unexpected_parameters():
+    with pytest.raises(Exception):
+        run_builtin(
+            "fixture.indicator_normalize",
+            {
+                "indicator_type": "domain",
+                "value": "example.com",
+                "unexpected": True,
+            },
+        )
+
