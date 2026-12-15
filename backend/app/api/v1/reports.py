@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.api.v1.investigations import _activity, _authorized_investigation
-from app.api.v1.evidence import _custody_chain_integrity, _evidence_context
+from app.api.v1.evidence import _custody_chain_integrity, _evidence_context, _transformation_lineage_integrity
 from app.models import (
     Entity,
     Evidence,
@@ -213,6 +213,10 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                     }
                     for file in files_by_evidence.get(item.id, [])
                 ],
+                "transformation_lineage_integrity": _transformation_lineage_integrity(
+                    files_by_evidence.get(item.id, []),
+                    transformations_by_evidence.get(item.id, []),
+                ),
                 "transformations": [
                     {
                         "id": str(transformation.id),
