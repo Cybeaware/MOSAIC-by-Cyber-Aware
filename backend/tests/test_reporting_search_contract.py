@@ -55,6 +55,8 @@ def test_evidence_export_package_contains_verified_manifests():
                 "content_hash": "a" * 64,
             },
             "annotations": [{"type": "fact", "content": "synthetic"}],
+            "files": [{"id": str(uuid4()), "role": "original", "content_hash": "b" * 64}],
+            "transformations": [{"id": str(uuid4()), "input_file_id": "input", "output_file_id": "output"}],
             "custody_chain_integrity": {"valid": True, "event_count": 1},
             "validations": [],
         }]
@@ -73,4 +75,6 @@ def test_evidence_export_package_contains_verified_manifests():
         assert files["evidence-manifest.json"]["sha256"] == hashlib.sha256(evidence_manifest_bytes).hexdigest()
         evidence_manifest = json.loads(evidence_manifest_bytes)
         assert evidence_manifest["evidence"][0]["annotation_count"] == 1
+        assert evidence_manifest["evidence"][0]["file_count"] == 1
+        assert evidence_manifest["evidence"][0]["transformation_count"] == 1
         assert evidence_manifest["evidence"][0]["custody_chain_integrity_valid"] is True
