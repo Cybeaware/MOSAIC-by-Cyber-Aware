@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.postgres_main import app
 from app.models import EvidenceTransformation
 from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity
+from app.api.v1.reports import _ordered_custody_export
 
 
 def _event(evidence_id, event_id, previous_hash, event_type, occurred_at):
@@ -92,6 +93,22 @@ def test_custody_chain_order_rejects_duplicate_event_hashes():
     ordered, links_valid = _order_custody_events([event, event])
     assert ordered == []
     assert links_valid is False
+
+
+def test_report_custody_export_uses_hash_order_and_rejects_invalid_chain():
+    evidence_id = uuid4()
+    instant = datetime.now(timezone.utc)
+    first = _event(evidence_id, uuid4(), None, "acquired", instant)
+    second = _event(evidence_id, uuid4(), first.event_hash, "verified", instant)
+
+    ordered, valid = _ordered_custody_export([second, first], evidence_id)
+    assert valid is True
+    assert [item.event_hash for item in ordered] == [first.event_hash, second.event_hash]
+
+    orphan = _event(evidence_id, uuid4(), "f" * 64, "orphan", instant)
+    visible_events, invalid = _ordered_custody_export([first, orphan], evidence_id)
+    assert invalid is False
+    assert visible_events == [first, orphan]
 
 
 
