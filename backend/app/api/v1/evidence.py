@@ -29,6 +29,7 @@ from app.models import (
     EvidenceAcquisition,
     EvidenceAnnotation,
     EvidenceFile,
+    EvidenceTransformation,
     EvidenceValidation,
 )
 from app.security.classification import level_name, most_restrictive
@@ -445,7 +446,7 @@ async def create_evidence_derivative(
             evidence_id=evidence.id,
             acquisition_id=source.acquisition_id,
             installation_id=actor.installation_id,
-            original_file_id=source.id,
+            original_file_id=source.id if source.file_role == "original" else source.original_file_id,
             file_role="derivative",
             version=next_version,
             storage_key=storage_key,
@@ -456,6 +457,18 @@ async def create_evidence_derivative(
             size_bytes=size,
             content_hash=digest.hexdigest(),
             hash_algorithm="sha256",
+            created_at=now,
+        ))
+        db.add(EvidenceTransformation(
+            evidence_id=evidence.id,
+            installation_id=actor.installation_id,
+            input_file_id=source.id,
+            output_file_id=derivative_id,
+            tool_name=tool_name.strip(),
+            tool_version=tool_version.strip(),
+            configuration_sha256=configuration_sha256.lower(),
+            notes=notes.strip(),
+            actor_reference=str(actor.user_id),
             created_at=now,
         ))
         _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_created", {
@@ -861,6 +874,14 @@ def get_evidence_provenance(
         )
         .order_by(EvidenceFile.created_at, EvidenceFile.id)
     ).all()
+    transformations = db.scalars(
+        select(EvidenceTransformation)
+        .where(
+            EvidenceTransformation.evidence_id == evidence.id,
+            EvidenceTransformation.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceTransformation.created_at, EvidenceTransformation.id)
+    ).all()
     stored_events = db.scalars(
         select(CustodyEvent)
         .where(
@@ -926,6 +947,20 @@ def get_evidence_provenance(
                 "content_hash": item.content_hash,
                 "created_at": item.created_at,
             } for item in files
+        ],
+        "transformations": [
+            {
+                "id": str(item.id),
+                "input_file_id": str(item.input_file_id),
+                "output_file_id": str(item.output_file_id),
+                "tool_name": item.tool_name,
+                "tool_version": item.tool_version,
+                "configuration_sha256": item.configuration_sha256,
+                "notes": item.notes,
+                "actor_reference": item.actor_reference,
+                "created_at": item.created_at,
+                "execution_attestation": "operator_declared_external_execution",
+            } for item in transformations
         ],
         "validations": [
             {
