@@ -1213,6 +1213,27 @@ export default function PostgresApp() {
     }
   }
 
+  async function promoteIndicator(job: JobItem) {
+    if (!selectedInvestigationId || job.status !== 'succeeded') return
+    const output = job.latest_attempt?.output
+    if (!output || typeof output.normalized_value !== 'string' || typeof output.indicator_type !== 'string') {
+      setError('Il risultato non contiene un indicatore normalizzato valido.')
+      return
+    }
+    setBusy(true)
+    try {
+      const promoted = await api<{ entity_id: string; identifier_id: string; indicator_type: string; normalized_value: string; resolution_status: string; observation_id?: string | null }>(
+        `/api/v1/jobs/${job.id}/promote-indicator`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }
+      )
+      await loadInvestigationData(selectedInvestigationId)
+      setSelectedGraphEntityId(promoted.entity_id)
+      setNotice(`Indicatore ${promoted.indicator_type} aggiunto al Knowledge Graph: ${promoted.normalized_value}. Stato: ${promoted.resolution_status}.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Promozione dell’indicatore non riuscita.')
+    } finally { setBusy(false) }
+  }
+
   async function cancelJob(id: string) {
     try {
       const item = await api<JobItem>(`/api/v1/jobs/${id}/cancel`, { method: 'POST' })
@@ -2564,7 +2585,7 @@ export default function PostgresApp() {
               <div className="pg-panel-head"><div><h2>Job dell’indagine</h2><p>Lo stato viene aggiornato dal control plane e dai worker.</p></div><button className="pg-secondary" onClick={() => void refreshJobs()}><RefreshCw size={14}/> Aggiorna job</button></div>
               {jobs.length === 0 ? <div className="pg-empty"><Workflow size={24}/><b>Nessun job</b><p>Seleziona un modulo e crea una richiesta di elaborazione locale.</p></div> :
                 <div className="pg-table-wrap"><table className="pg-table"><thead><tr><th>JOB</th><th>STATO</th><th>TENTATIVI</th><th>CREATO</th><th>RISULTATO</th><th>AZIONI</th></tr></thead><tbody>
-                  {jobs.map(item => <tr key={item.id}><td><b>{item.id.slice(0, 12)}</b><small>{item.investigation_id.slice(0, 12)}</small></td><td><span className="pg-status">{item.status}</span></td><td>{item.attempt_count}</td><td>{formatDate(item.created_at)}</td><td>{item.latest_attempt?.output_hash ? <code>{item.latest_attempt.output_hash.slice(0, 16)}…</code> : item.latest_attempt?.error_code || '—'}</td><td><div className="pg-row-actions"><button title="Dettaglio e risultato" onClick={() => void inspectJob(item.id)}><Search size={15}/></button>{['queued','assigned'].includes(item.status) && <button title="Annulla job" onClick={() => void cancelJob(item.id)}><X size={15}/></button>}</div></td></tr>)}
+                  {jobs.map(item => <tr key={item.id}><td><b>{item.id.slice(0, 12)}</b><small>{item.investigation_id.slice(0, 12)}</small></td><td><span className="pg-status">{item.status}</span></td><td>{item.attempt_count}</td><td>{formatDate(item.created_at)}</td><td>{item.latest_attempt?.output_hash ? <code>{item.latest_attempt.output_hash.slice(0, 16)}…</code> : item.latest_attempt?.error_code || '—'}</td><td><div className="pg-row-actions"><button title="Dettaglio e risultato" onClick={() => void inspectJob(item.id)}><Search size={15}/></button>{['queued','assigned'].includes(item.status) && <button title="Annulla job" onClick={() => void cancelJob(item.id)}><X size={15}/></button>}{item.status === 'succeeded' && typeof item.latest_attempt?.output?.normalized_value === 'string' && <button title="Promuovi indicatore nel Knowledge Graph" onClick={() => void promoteIndicator(item)} disabled={busy}><Plus size={15}/></button>}</div></td></tr>)}
                 </tbody></table></div>}
             </section>
             <div className="pg-graph-grid">
