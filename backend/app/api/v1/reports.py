@@ -21,6 +21,7 @@ from app.models import (
     Evidence,
     EvidenceAnnotation,
     EvidenceFile,
+    EvidenceTransformation,
     CustodyEvent,
     EvidenceValidation,
     InvestigationActivity,
@@ -59,13 +60,30 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
         _evidence_context(db, actor, str(evidence_item.id), "evidence.read")
     evidence_ids = [item.id for item in evidence_rows]
     files = db.scalars(
-        select(EvidenceFile).where(
+        select(EvidenceFile)
+        .where(
             EvidenceFile.evidence_id.in_(evidence_ids) if evidence_ids else False,
             EvidenceFile.installation_id == actor.installation_id,
-            EvidenceFile.file_role == "original",
         )
+        .order_by(EvidenceFile.evidence_id, EvidenceFile.created_at, EvidenceFile.id)
     ).all()
-    file_by_evidence = {item.evidence_id: item for item in files}
+    files_by_evidence = {}
+    file_by_evidence = {}
+    for evidence_file in files:
+        files_by_evidence.setdefault(evidence_file.evidence_id, []).append(evidence_file)
+        if evidence_file.file_role == "original":
+            file_by_evidence[evidence_file.evidence_id] = evidence_file
+    transformation_rows = db.scalars(
+        select(EvidenceTransformation)
+        .where(
+            EvidenceTransformation.evidence_id.in_(evidence_ids) if evidence_ids else False,
+            EvidenceTransformation.installation_id == actor.installation_id,
+        )
+        .order_by(EvidenceTransformation.evidence_id, EvidenceTransformation.created_at, EvidenceTransformation.id)
+    ).all()
+    transformations_by_evidence = {}
+    for transformation in transformation_rows:
+        transformations_by_evidence.setdefault(transformation.evidence_id, []).append(transformation)
     annotation_rows = db.scalars(
         select(EvidenceAnnotation)
         .where(
@@ -180,6 +198,36 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                     for event in custody_by_evidence.get(item.id, [])
                 ],
                 "validations": validations_by_evidence.get(item.id, []),
+                "files": [
+                    {
+                        "id": str(file.id),
+                        "role": file.file_role,
+                        "original_file_id": str(file.original_file_id) if file.original_file_id else None,
+                        "filename": file.original_filename,
+                        "version": file.version,
+                        "size_bytes": file.size_bytes,
+                        "hash_algorithm": file.hash_algorithm,
+                        "content_hash": file.content_hash,
+                        "created_at": file.created_at,
+                        "storage_key_included": False,
+                    }
+                    for file in files_by_evidence.get(item.id, [])
+                ],
+                "transformations": [
+                    {
+                        "id": str(transformation.id),
+                        "input_file_id": str(transformation.input_file_id),
+                        "output_file_id": str(transformation.output_file_id),
+                        "tool_name": transformation.tool_name,
+                        "tool_version": transformation.tool_version,
+                        "configuration_sha256": transformation.configuration_sha256,
+                        "notes": transformation.notes,
+                        "actor_reference": transformation.actor_reference,
+                        "created_at": transformation.created_at,
+                        "execution_attestation": "operator_declared_external_execution",
+                    }
+                    for transformation in transformations_by_evidence.get(item.id, [])
+                ],
                 "original_file": (
                     {
                         "filename": file_by_evidence[item.id].original_filename,
