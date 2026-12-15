@@ -325,6 +325,8 @@ def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str
                 "classification_level": item["classification_level"],
                 "original_file": item["original_file"],
                 "annotation_count": len(item["annotations"]),
+                "file_count": len(item.get("files", [])),
+                "transformation_count": len(item.get("transformations", [])),
                 "custody_event_count": item["custody_chain_integrity"]["event_count"],
                 "custody_chain_integrity_valid": item["custody_chain_integrity"]["valid"],
                 "validations": item["validations"],
