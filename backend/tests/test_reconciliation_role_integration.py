@@ -247,6 +247,10 @@ def test_reconciliation_role_is_read_only_and_cannot_bypass_rls():
             )
     finally:
         with admin.begin() as connection:
+            # I record EvidenceFile e gli intenti sono append-only: il cleanup
+            # usa il ruolo amministrativo CI e disabilita i trigger solo per
+            # questa transazione isolata di teardown, poi PostgreSQL li ripristina.
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
             connection.execute(
                 text("DELETE FROM evidence.storage_write_intents WHERE id = ANY(:ids)"),
                 {"ids": intent_ids},
