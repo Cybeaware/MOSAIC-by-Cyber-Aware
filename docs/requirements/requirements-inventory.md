@@ -488,6 +488,9 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 
 ### Verifica della catena di custodia durante il replay idempotente — 27/12/2026
+- Aggiunto `backend/tests/test_evidence_concurrency_integration.py`, eseguito sul PostgreSQL 16 della CI: due thread contendono lo stesso `storage_write_intent`, acquisiscono il lock transazionale nello stesso ordine previsto dagli endpoint, e verificano che venga registrato un solo file derivato, una sola trasformazione collegata e un solo evento custody. Il test crea e rimuove dati sintetici in una transazione amministrativa isolata.
+- Un test di contratto controlla inoltre che sia il recupero manuale sia la finalizzazione automatica acquisiscano prima il lock dell'intento e poi quello dell'evidenza. Il test concorrente esercita il protocollo DB, non invoca direttamente gli endpoint HTTP né esegue il container.
+
 - Un replay non considera sufficiente la sola presenza di `EvidenceFile` e `EvidenceTransformation`: carica gli eventi custody dell'evidenza, ricostruisce l'ordine tramite `previous_hash` e verifica tutti gli hash della catena.
 - Il replay richiede esattamente un evento `evidence_derivative_recovered` o `evidence_derivative_created` con lo stesso `write_intent_id` e `derivative_file_id`. Una catena non valida, un evento mancante o un riferimento ambiguo produce HTTP 409 e richiede revisione amministrativa; non viene aggiunto un evento compensativo che potrebbe mascherare una rottura.
 - La trasformazione automatica ora registra il `write_intent_id` anche nei dettagli dell'evento custody, rendendo verificabile lo stesso legame del recupero manuale.
