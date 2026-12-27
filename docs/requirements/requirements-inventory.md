@@ -428,3 +428,9 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il test controlla unicità degli identificativi, riferimenti ai parent esistenti, presenza di una sola radice e di una sola head, assenza di cicli e ordine lineare delle migrazioni `0031`–`0033`.
 - Il controllo statico integra, ma non sostituisce, il passaggio CI `alembic upgrade head` su PostgreSQL 16 e i test d'integrazione successivi.
 - Il workflow backend già prevede l'upgrade su PostgreSQL reale prima di `pytest`; l'esito per il commit corrente resta da confermare perché GitHub non ha ancora esposto run associati.
+### Verifica tenant-isolation del ruolo reconciler e casi limite custody — 27/12/2026
+- Il test PostgreSQL `backend/tests/test_reconciliation_role_integration.py` ora crea due tenant sintetici completi con organizzazione, owner, indagine, reperto, file originale e intento di scrittura.
+- Il ruolo `mosaic_reconciler` deve vedere soltanto il file e l'intento appartenenti all'installazione impostata con `mosaic.installation_id`; senza contesto non vede righe. Il test controlla inoltre `NOBYPASSRLS`, RLS ENABLE/FORCE, policy tenant, permessi SELECT e assenza di INSERT/UPDATE/DELETE.
+- Il teardown dei dati sintetici avviene con ruolo amministrativo CI; per i soli record temporanei viene disabilitato `session_replication_role` transaction-local, così da rimuovere i record protetti da trigger append-only senza alterare la configurazione persistente.
+- I test della custody coprono anche radici multiple e cicli nei collegamenti, oltre a fork, eventi scollegati e hash duplicati.
+- La run GitHub Actions associata alla revisione `a9a6ac6` è terminata con esito `failure`; i dettagli del job non sono stati resi disponibili (nessuno step riportato e log non recuperabile). Non è quindi possibile attribuire il fallimento a questi test né dichiarare superata la CI. La verifica resta aperta.
