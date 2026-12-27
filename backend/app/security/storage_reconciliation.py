@@ -154,8 +154,11 @@ def correlate_orphaned_write_intents(
     orphan_intent_matches = []
     orphan_hashes = {(item["key"], item["version_id"]): item for item in inspections}
     intents_by_key: dict[str, list[dict]] = {}
+    orphan_versions_by_key: dict[str, set[str | None]] = {}
     for intent in intents:
         intents_by_key.setdefault(intent["key"], []).append(intent)
+    for orphan in orphaned:
+        orphan_versions_by_key.setdefault(orphan["key"], set()).add(orphan["version_id"])
     for orphan in orphaned:
         for intent in intents_by_key.get(orphan["key"], []):
             inspection = orphan_hashes.get((orphan["key"], orphan["version_id"]))
@@ -171,6 +174,10 @@ def correlate_orphaned_write_intents(
                 match_status = "digest_mismatch"
             elif inspection and actual_size != intent["expected_size_bytes"]:
                 match_status = "size_mismatch"
+            elif inspection and len(orphan_versions_by_key.get(orphan["key"], set())) > 1:
+                # Più versioni orfane condividono la stessa key: anche se i byte
+                # coincidono, la riconciliazione non sceglie quale VersionId adottare.
+                match_status = "multiple_versions_require_explicit_selection"
             elif inspection:
                 match_status = "content_matches_intent"
             else:
