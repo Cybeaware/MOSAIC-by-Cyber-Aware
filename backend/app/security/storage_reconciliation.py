@@ -63,10 +63,26 @@ def compare_object_inventory(
     orphaned = observed_set - expected_set
     delete_markers = [item for item in observed if item.is_delete_marker]
 
-    by_pair = {(item.key, item.version_id): item for item in observed_versions}
+    versions_by_pair: dict[tuple[str, str | None], list[EvidenceObjectVersion]] = {}
+    for item in observed_versions:
+        versions_by_pair.setdefault((item.key, item.version_id), []).append(item)
+    duplicate_observations = []
+    for (key, version_id), items in sorted(
+        versions_by_pair.items(), key=lambda entry: (entry[0][0], entry[0][1] or "")
+    ):
+        if len(items) > 1:
+            metadata = {(item.size_bytes, item.last_modified.isoformat() if item.last_modified else None) for item in items}
+            duplicate_observations.append({
+                "key": key,
+                "version_id": version_id,
+                "observation_count": len(items),
+                "metadata_conflict": len(metadata) > 1,
+            })
+    by_pair = {pair: items[0] for pair, items in versions_by_pair.items()}
     return {
         "expected_count": len(expected_set),
         "observed_version_count": len(observed_versions),
+        "duplicate_observations": duplicate_observations,
         "missing": [
             {"key": key, "version_id": version_id}
             for key, version_id in sorted(missing, key=lambda item: (item[0], item[1] or ""))
@@ -444,7 +460,12 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 overall_issues = True
             status = (
                 "ok"
-                if not any((diff["missing"], diff["orphaned"], diff["delete_markers"]))
+                if not any((
+                    diff["missing"],
+                    diff["orphaned"],
+                    diff["delete_markers"],
+                    diff["duplicate_observations"],
+                ))
                 and not content_issues
                 and not intent_issues
                 else "review_required"
