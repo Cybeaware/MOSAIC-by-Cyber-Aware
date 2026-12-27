@@ -620,6 +620,18 @@ def test_transform_finalization_serializes_against_manual_orphan_recovery():
 
 
 
+
+def test_evidence_provenance_exports_recorded_execution_attestation_and_intent():
+    import inspect
+    from app.api.v1.evidence import get_evidence_provenance
+
+    source = inspect.getsource(get_evidence_provenance)
+    assert '"execution_attestation": item.execution_attestation' in source
+    assert '"runner_image_digest": item.runner_image_digest' in source
+    assert '"write_intent_id": str(item.write_intent_id) if item.write_intent_id else None' in source
+    assert '"execution_attestation": "operator_declared_external_execution"' not in source
+
+
 def test_manual_recovery_and_automatic_transform_share_lock_order():
     import inspect
     from app.api.v1.evidence import (
