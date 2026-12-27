@@ -162,7 +162,15 @@ def verify_manifest(
     archive_valid = False
     if size_matches and hash_matches:
         _validate_custom_archive(backup)
-        archive_valid = True
+        # Re-read after pg_restore --list: the path could have been replaced or
+        # modified between the initial digest and archive inspection.
+        post_validation_size = backup.stat().st_size
+        post_validation_hash = _sha256(backup)
+        size_matches = post_validation_size == expected_size
+        hash_matches = post_validation_hash == manifest["sha256"]
+        actual_size = post_validation_size
+        actual_hash = post_validation_hash
+        archive_valid = size_matches and hash_matches
     return {
         "status": "verified" if size_matches and hash_matches and archive_valid else "mismatch",
         "size_matches": size_matches,
