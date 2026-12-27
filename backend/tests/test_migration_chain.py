@@ -89,6 +89,7 @@ def test_latest_evidence_migrations_remain_in_linear_order():
         "0031_evidence_transformations": "0030_entity_resolution",
         "0032_evidence_transform_execution_attestation": "0031_evidence_transformations",
         "0033_evidence_storage_write_intents": "0032_evidence_transform_execution_attestation",
+        "0034_evidence_transformation_write_intent_link": "0033_evidence_storage_write_intents",
     }
     for revision, parent in expected.items():
         assert revision in revisions, f"Missing migration {revision}"
