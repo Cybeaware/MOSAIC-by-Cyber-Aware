@@ -553,6 +553,7 @@ def test_storage_intent_recovery_is_idempotent_after_committed_adoption():
     transform = inspect.getsource(execute_evidence_transformation)
     assert "EvidenceTransformation.write_intent_id == intent.id" in recovery
     assert "idempotent_replay" in recovery
+    assert "response.status_code = 200" in recovery
     assert "verified_existing = _verify_storage_intent_object(" in recovery
     assert "existing_transformation.write_intent_id" not in recovery
     assert "write_intent_id=intent.id" in recovery
