@@ -58,3 +58,68 @@ def test_backup_manifest_rejects_invalid_installation_uuid(tmp_path, monkeypatch
 
     with pytest.raises(ValueError):
         backup_artifact.create_manifest(str(backup), str(tmp_path / "manifest.json"), "not-an-uuid")
+
+def test_verify_rejects_manifest_with_invalid_digest_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["sha256"] = "not-a-sha256"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Digest SHA-256"):
+        backup_artifact.verify_manifest(str(manifest), str(backup))
+
+
+def test_verify_rejects_manifest_for_a_different_artifact_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+    renamed = tmp_path / "renamed.dump"
+    renamed.write_bytes(backup.read_bytes())
+
+    with pytest.raises(ValueError, match="nome del backup"):
+        backup_artifact.verify_manifest(str(manifest), str(renamed))
+
+
+def test_create_manifest_rejects_output_symlink_and_backup_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    target = tmp_path / "target.json"
+    target.write_text("{}", encoding="utf-8")
+    link = tmp_path / "manifest-link.json"
+    link.symlink_to(target)
+
+    with pytest.raises(ValueError, match="symlink"):
+        backup_artifact.create_manifest(
+            str(backup), str(link), "123e4567-e89b-42d3-a456-426614174000"
+        )
+    with pytest.raises(ValueError, match="sovrascrivere"):
+        backup_artifact.create_manifest(
+            str(backup), str(backup), "123e4567-e89b-42d3-a456-426614174000"
+        )
+    assert backup.read_bytes() == b"valid backup bytes"
+
+
+def test_create_manifest_writes_valid_json_without_partial_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+
+    assert json.loads(manifest.read_text(encoding="utf-8"))["artifact"] == "mosaic.dump"
+    assert not list(tmp_path.glob("*.partial"))
+
