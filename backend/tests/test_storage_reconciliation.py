@@ -310,3 +310,62 @@ def test_orphan_inspection_reports_read_errors_without_mutating_storage():
     assert result[0]["status"] == "error"
     assert result[0]["error_type"] == "OSError"
     assert result[0]["actual_hash"] is None
+
+
+
+def test_reconcile_installation_inspects_orphans_only_when_explicitly_requested(monkeypatch):
+    from app.security import storage_reconciliation as reconciliation
+
+    payload = b"orphaned but readable"
+    orphan = EvidenceObjectVersion(
+        key="installation-a/case-1/orphan.bin",
+        version_id=None,
+        size_bytes=len(payload),
+        last_modified=None,
+    )
+
+    class ReadOnlyStorage:
+        def __init__(self):
+            self.read_calls = 0
+
+        def iter_object_versions(self, prefix):
+            assert prefix == "installation-a/"
+            return iter([orphan]) if prefix else iter([])
+
+        def iter_chunks(self, key, version_id=None):
+            self.read_calls += 1
+            yield payload
+
+    storage = ReadOnlyStorage()
+    monkeypatch.setattr(
+        reconciliation,
+        "_expected_records_by_provider",
+        lambda installation_id: {"filesystem": [], "s3": []},
+    )
+    monkeypatch.setattr(
+        reconciliation,
+        "create_evidence_storage",
+        lambda backend, read_only=False: storage,
+    )
+    monkeypatch.setenv("MOSAIC_S3_BUCKET", "test-bucket")
+
+    default_report = reconciliation.reconcile_installation(
+        __import__("uuid").UUID("00000000-0000-0000-0000-000000000001")
+    )
+    assert storage.read_calls == 0
+    filesystem_default = next(
+        item for item in default_report["providers"] if item["backend"] == "filesystem"
+    )
+    assert filesystem_default["orphan_content_inspection"] == "not_requested"
+    assert filesystem_default["orphan_content_checks"] == []
+
+    inspected_report = reconciliation.reconcile_installation(
+        __import__("uuid").UUID("00000000-0000-0000-0000-000000000001"),
+        inspect_orphans=True,
+    )
+    assert storage.read_calls == 1
+    filesystem_inspected = next(
+        item for item in inspected_report["providers"] if item["backend"] == "filesystem"
+    )
+    assert filesystem_inspected["orphan_content_inspection"] == "completed"
+    assert filesystem_inspected["orphan_content_checks"][0]["actual_hash"] == hashlib.sha256(payload).hexdigest()
