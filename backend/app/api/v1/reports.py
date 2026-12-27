@@ -386,7 +386,8 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                         "notes": transformation.notes,
                         "actor_reference": transformation.actor_reference,
                         "created_at": transformation.created_at,
-                        "execution_attestation": "operator_declared_external_execution",
+                        "execution_attestation": transformation.execution_attestation,
+                        "runner_image_digest": transformation.runner_image_digest,
                     }
                     for transformation in transformations_by_evidence.get(item.id, [])
                 ],
