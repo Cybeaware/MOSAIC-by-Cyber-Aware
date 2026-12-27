@@ -735,3 +735,107 @@ def test_manual_derivative_endpoint_validates_lineage_and_verifies_persisted_byt
     assert "expected_sha256=digest.hexdigest()" in source
     assert "expected_size_bytes=size" in source
     assert "db.rollback()" in source
+
+def test_s3_recovery_verifies_the_selected_object_version_not_the_latest():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from botocore.exceptions import ClientError
+    from app.storage.evidence import S3EvidenceStorage
+
+    class Body:
+        def __init__(self, value):
+            self.value = value
+
+        def iter_chunks(self, chunk_size=1024):
+            for offset in range(0, len(self.value), chunk_size):
+                yield self.value[offset:offset + chunk_size]
+
+        def close(self):
+            pass
+
+    class VersionedS3:
+        def __init__(self):
+            self.objects = {}
+            self.latest = {}
+            self.counter = 0
+            self.read_versions = []
+
+        def get_bucket_versioning(self, **kwargs):
+            return {"Status": "Enabled"}
+
+        def put_object(self, **kwargs):
+            self.counter += 1
+            version = f"version-{self.counter}"
+            value = kwargs["Body"].read()
+            self.objects[(kwargs["Key"], version)] = value
+            self.latest[kwargs["Key"]] = version
+            return {"VersionId": version}
+
+        def head_object(self, **kwargs):
+            key = (kwargs["Key"], kwargs.get("VersionId") or self.latest.get(kwargs["Key"]))
+            if key not in self.objects:
+                raise ClientError(
+                    {"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                    "HeadObject",
+                )
+            return {}
+
+        def get_object(self, **kwargs):
+            version = kwargs.get("VersionId") or self.latest.get(kwargs["Key"])
+            self.read_versions.append(version)
+            key = (kwargs["Key"], version)
+            if key not in self.objects:
+                raise ClientError(
+                    {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                    "GetObject",
+                )
+            return {"Body": Body(self.objects[key])}
+
+    client = VersionedS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+    key = "tenant/investigation/derivative.bin"
+    first_payload = b"recovered bytes from the recorded version"
+    latest_payload = b"later replacement must not be adopted"
+
+    with TemporaryDirectory() as directory:
+        first_path = Path(directory) / "first.bin"
+        first_path.write_bytes(first_payload)
+        first = storage.store_file(
+            first_path, key, content_type="application/octet-stream",
+            sha256_hex=sha256(first_payload).hexdigest(),
+        )
+        latest_path = Path(directory) / "latest.bin"
+        latest_path.write_bytes(latest_payload)
+        latest = storage.store_file(
+            latest_path, key, content_type="application/octet-stream",
+            sha256_hex=sha256(latest_payload).hexdigest(),
+        )
+
+    intent = SimpleNamespace(
+        id=uuid4(),
+        storage_backend="s3",
+        storage_key=key,
+        expected_sha256=sha256(first_payload).hexdigest(),
+        expected_size_bytes=len(first_payload),
+    )
+    verified = _verify_storage_intent_object(storage, intent, first.version_id)
+    assert verified == {
+        "sha256": sha256(first_payload).hexdigest(),
+        "size_bytes": len(first_payload),
+    }
+    assert client.read_versions[-1] == first.version_id
+    assert latest.version_id != first.version_id
+
+    from fastapi import HTTPException
+    import pytest
+    with pytest.raises(HTTPException) as mismatch:
+        _verify_storage_intent_object(storage, intent, latest.version_id)
+    assert mismatch.value.status_code == 409
+    assert client.read_versions[-1] == latest.version_id
+
