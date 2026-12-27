@@ -123,3 +123,18 @@ def test_create_manifest_writes_valid_json_without_partial_file(tmp_path, monkey
     assert json.loads(manifest.read_text(encoding="utf-8"))["artifact"] == "mosaic.dump"
     assert not list(tmp_path.glob("*.partial"))
 
+def test_verify_rejects_signature_metadata_it_cannot_authenticate(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["signature"] = {"algorithm": "ed25519", "value": "unverified"}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="firme manifest non sono verificate"):
+        backup_artifact.verify_manifest(str(manifest), str(backup))
+
