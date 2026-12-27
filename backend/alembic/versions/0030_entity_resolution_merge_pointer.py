@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 revision = "0030_entity_resolution"
-down_revision = "0029_graph_identifier_lookup_index"
+down_revision = "0029_graph_identifier"
 branch_labels = None
 depends_on = None
 
