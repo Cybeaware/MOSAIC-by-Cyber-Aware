@@ -498,7 +498,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Un replay non considera sufficiente la sola presenza di `EvidenceFile` e `EvidenceTransformation`: carica gli eventi custody dell'evidenza, ricostruisce l'ordine tramite `previous_hash` e verifica tutti gli hash della catena.
 - Il replay richiede esattamente un evento `evidence_derivative_recovered` o `evidence_derivative_created` con lo stesso `write_intent_id` e `derivative_file_id`. Una catena non valida, un evento mancante o un riferimento ambiguo produce HTTP 409 e richiede revisione amministrativa; non viene aggiunto un evento compensativo che potrebbe mascherare una rottura.
 - La trasformazione automatica ora registra il `write_intent_id` anche nei dettagli dell'evento custody, rendendo verificabile lo stesso legame del recupero manuale.
-- Test aggiunti per catena valida, evento assente, intento non corrispondente e hash duplicato. Esecuzione CI ancora da confermare.
+- Test aggiunti per catena valida, evento assente, intento non corrispondente e hash duplicato. La CI del 27/12/2026 non ha eseguito i job: i check risultano `failure` con `runner_id=0`, `runner_name` vuoto e `steps=[]`; questo segnala che non è stato assegnato un runner e non costituisce un risultato dei test. La verifica resta quindi da eseguire su un runner funzionante.
 
 ### Collegamento tra trasformazioni e intenti di scrittura; recupero idempotente — 27/12/2026
 - Nuova migrazione `0034_evidence_transformation_write_intent_link`: `evidence_transformations.write_intent_id` collega in modo univoco una trasformazione al relativo intento durevole. La colonna è nullable per mantenere compatibilità con trasformazioni storiche/manuali precedenti.
