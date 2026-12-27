@@ -71,6 +71,14 @@ class EvidenceStorageRecoveryRequest(BaseModel):
             raise ValueError("storage_version_id non valido.")
         return value.strip() if value is not None else None
 
+    @field_validator("notes")
+    @classmethod
+    def validate_recovery_notes(cls, value):
+        normalized = value.strip()
+        if len(normalized) < 10:
+            raise ValueError("La motivazione deve contenere almeno 10 caratteri non vuoti.")
+        return normalized
+
 
 
 
