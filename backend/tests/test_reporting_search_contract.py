@@ -223,3 +223,78 @@ def test_provenance_index_preserves_storage_write_intent_on_transformation_edge(
     edge = next(item for item in index["edges"] if item["relation"] == "transformed_into")
     assert edge["write_intent_id"] == intent_id
     assert edge["tool"] == "mosaic.text_utf8_normalize"
+
+def test_zip_export_preserves_transform_attestation_and_write_intent_end_to_end():
+    import io
+    import json
+    import zipfile
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.api.v1.reports import _build_export_zip, _build_provenance_index
+
+    evidence_id, source_id, output_id, intent_id = [str(uuid4()) for _ in range(4)]
+    transformation = {
+        "id": str(uuid4()),
+        "input_file_id": source_id,
+        "output_file_id": output_id,
+        "tool_name": "mosaic.text_utf8_normalize",
+        "tool_version": "1.0.0",
+        "configuration_sha256": "a" * 64,
+        "execution_attestation": "docker_allowlisted_no_network_readonly_root",
+        "runner_image_digest": "sha256:" + "b" * 64,
+        "write_intent_id": intent_id,
+    }
+    report = {
+        "evidence": [{
+            "id": evidence_id,
+            "title": "Synthetic transformation",
+            "status": "acquired",
+            "classification_level": "internal",
+            "original_file": {
+                "filename": "source.txt",
+                "size_bytes": 4,
+                "hash_algorithm": "sha256",
+                "content_hash": "c" * 64,
+            },
+            "annotations": [],
+            "files": [
+                {"id": source_id, "role": "original", "content_hash": "c" * 64},
+                {"id": output_id, "role": "derivative", "content_hash": "d" * 64},
+            ],
+            "transformations": [transformation],
+            "transformation_lineage_integrity": {"valid": True, "issues": []},
+            "custody_chain_integrity": {"valid": True, "event_count": 1},
+            "validations": [],
+        }],
+        "entities": [],
+        "observations": [],
+        "relationships": [],
+        "correlations": [],
+        "activity_chain_integrity": {"valid": True, "event_count": 1, "verified_count": 1, "findings": []},
+    }
+    report["provenance_index"] = _build_provenance_index(report)
+    package, _, _ = _build_export_zip(
+        report,
+        SimpleNamespace(id=uuid4(), classification_level="internal"),
+    )
+
+    with zipfile.ZipFile(package) as archive:
+        exported_report = json.loads(archive.read("report.json"))
+        exported_manifest = json.loads(archive.read("evidence-manifest.json"))
+        package_manifest = json.loads(archive.read("manifest.json"))
+
+    exported_transform = exported_report["evidence"][0]["transformations"][0]
+    assert exported_transform["execution_attestation"] == transformation["execution_attestation"]
+    assert exported_transform["runner_image_digest"] == transformation["runner_image_digest"]
+    assert exported_transform["write_intent_id"] == intent_id
+
+    edge = next(
+        item for item in exported_report["provenance_index"]["edges"]
+        if item["relation"] == "transformed_into"
+    )
+    assert edge["execution_attestation"] == transformation["execution_attestation"]
+    assert edge["write_intent_id"] == intent_id
+    assert exported_manifest["provenance_index"] == report["provenance_index"]["summary"]
+    assert package_manifest["package_version"] == "1.1"
+
