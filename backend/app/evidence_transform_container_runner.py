@@ -9,6 +9,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -50,7 +51,7 @@ def run_evidence_transform_in_container(
     pinned by sha256 digest. The Docker daemon itself remains a privileged
     infrastructure dependency and must not be exposed to untrusted users.
     """
-    if os.name != "posix":
+    if sys.platform != "linux":
         raise RuntimeError("TRANSFORM_CONTAINER_REQUIRES_LINUX_HOST")
     if tool_name != TEXT_NORMALIZE_TOOL:
         raise ValueError("EVIDENCE_TRANSFORM_NOT_ALLOWLISTED")
