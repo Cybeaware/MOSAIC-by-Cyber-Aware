@@ -72,6 +72,13 @@ def test_transformation_model_matches_database_constraints_and_indexes():
     indexes = {index.name for index in table.indexes}
     assert "ix_evidence_transformations_evidence_created" in indexes
     assert EvidenceTransformation.__tablename__ == "evidence_transformations"
+    assert "write_intent_id" in table.c
+    foreign_keys = {fk.name for fk in table.foreign_key_constraints}
+    assert "fk_evidence_transformations_write_intent" in foreign_keys
+    assert any(
+        constraint.name == "uq_evidence_transformation_write_intent"
+        for constraint in table.constraints
+    )
 
 
 def test_storage_write_intent_model_matches_database_indexes():
