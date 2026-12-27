@@ -110,3 +110,6 @@ jobs:
           docker compose config --quiet
       - name: Build backend container image
         run: docker build --pull -t mosaic-backend:ci ./backend
+      - name: Build evidence transform runner image
+        working-directory: backend
+        run: docker build --pull -f Dockerfile.evidence-transform-runner -t mosaic-evidence-transform:ci .
