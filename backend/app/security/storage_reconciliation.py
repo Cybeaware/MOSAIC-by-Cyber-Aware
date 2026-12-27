@@ -163,6 +163,10 @@ def correlate_orphaned_write_intents(
             actual_size = inspection.get("actual_size_bytes") if inspection else None
             if inspection and inspection.get("status") == "error":
                 match_status = "inspection_error"
+            elif inspection and inspection.get("status") != "readable":
+                # Non basta che i byte coincidano: anche l'inventario del provider
+                # deve riportare una dimensione coerente con quella letta.
+                match_status = "inventory_metadata_mismatch"
             elif inspection and actual_hash != intent["expected_sha256"]:
                 match_status = "digest_mismatch"
             elif inspection and actual_size != intent["expected_size_bytes"]:
