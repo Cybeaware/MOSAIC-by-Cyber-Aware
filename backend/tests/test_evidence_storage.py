@@ -213,6 +213,21 @@ def test_s3_storage_reads_the_exact_requested_version_not_the_latest(tmp_path):
     assert any(call.get("VersionId") == first.version_id for call in versioned_reads)
     assert any(call.get("VersionId") == second.version_id for call in versioned_reads)
 
+@pytest.mark.parametrize("invalid_version_id", ["", "   ", "null", " NULL "])
+def test_s3_storage_rejects_ambiguous_exact_version_reads(invalid_version_id):
+    client = FakeS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+    )
+    with pytest.raises(ValueError, match="VersionId"):
+        storage.exists("installation/investigation/file.bin", invalid_version_id)
+    with pytest.raises(ValueError, match="VersionId"):
+        b"".join(storage.iter_chunks("installation/investigation/file.bin", invalid_version_id))
+    assert not any(call[0] in {"head_object", "get_object"} for call in client.calls)
+
+
 def test_s3_storage_rejects_kms_configuration_without_key_id():
     with pytest.raises(ValueError, match="KMS_KEY_ID"):
         S3EvidenceStorage(
