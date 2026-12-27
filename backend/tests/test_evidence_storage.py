@@ -412,3 +412,77 @@ def test_partial_static_aws_credentials_fail_closed(monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "")
     with pytest.raises(RuntimeError, match="configurati insieme"):
         _normalize_aws_environment_credentials()
+
+def test_s3_object_version_inventory_follows_both_pagination_markers():
+    class PaginatedS3(FakeS3):
+        def __init__(self):
+            super().__init__()
+            self.pages = [
+                {
+                    "Versions": [{
+                        "Key": "tenant/evidence/a.bin",
+                        "VersionId": "v1",
+                        "Size": 10,
+                        "LastModified": None,
+                    }],
+                    "DeleteMarkers": [],
+                    "IsTruncated": True,
+                    "NextKeyMarker": "tenant/evidence/a.bin",
+                    "NextVersionIdMarker": "v1",
+                },
+                {
+                    "Versions": [{
+                        "Key": "tenant/evidence/a.bin",
+                        "VersionId": "v2",
+                        "Size": 12,
+                        "LastModified": None,
+                    }],
+                    "DeleteMarkers": [{
+                        "Key": "tenant/evidence/b.bin",
+                        "VersionId": "delete-v1",
+                        "LastModified": None,
+                    }],
+                    "IsTruncated": False,
+                },
+            ]
+
+        def list_object_versions(self, **kwargs):
+            self.calls.append(("list_object_versions", kwargs))
+            return self.pages.pop(0)
+
+    client = PaginatedS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+
+    versions = list(storage.iter_object_versions("tenant/evidence"))
+    assert [(item.key, item.version_id, item.is_delete_marker) for item in versions] == [
+        ("tenant/evidence/a.bin", "v1", False),
+        ("tenant/evidence/a.bin", "v2", False),
+        ("tenant/evidence/b.bin", "delete-v1", True),
+    ]
+    requests = [args for name, args in client.calls if name == "list_object_versions"]
+    assert requests[0]["Prefix"] == "tenant/evidence/"
+    assert requests[0]["MaxKeys"] == 1000
+    assert "KeyMarker" not in requests[0]
+    assert requests[1]["KeyMarker"] == "tenant/evidence/a.bin"
+    assert requests[1]["VersionIdMarker"] == "v1"
+
+
+def test_s3_object_version_inventory_fails_closed_without_next_page_markers():
+    class BrokenPaginationS3(FakeS3):
+        def list_object_versions(self, **kwargs):
+            return {"Versions": [], "DeleteMarkers": [], "IsTruncated": True}
+
+    storage = S3EvidenceStorage(
+        BrokenPaginationS3(),
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+    with pytest.raises(RuntimeError, match="marker per la pagina successiva"):
+        list(storage.iter_object_versions("tenant/evidence"))
+
