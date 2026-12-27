@@ -834,15 +834,70 @@ def recover_evidence_storage_write_intent(
     _verify_storage_intent_transform(intent)
 
     existing_output = db.scalar(
-        select(EvidenceFile.id).where(EvidenceFile.id == intent.output_file_id)
+        select(EvidenceFile).where(
+            EvidenceFile.id == intent.output_file_id,
+            EvidenceFile.installation_id == actor.installation_id,
+        )
     )
     existing_transformation = db.scalar(
-        select(EvidenceTransformation.id).where(
-            EvidenceTransformation.output_file_id == intent.output_file_id
+        select(EvidenceTransformation).where(
+            EvidenceTransformation.write_intent_id == intent.id,
+            EvidenceTransformation.installation_id == actor.installation_id,
         )
     )
     if existing_output is not None or existing_transformation is not None:
-        raise HTTPException(status_code=409, detail="L'intento risulta già registrato o parzialmente adottato.")
+        if existing_output is None or existing_transformation is None:
+            raise HTTPException(status_code=409, detail="L'intento risulta adottato solo parzialmente; revisione amministrativa necessaria.")
+        expected_file_fields = (
+            existing_output.evidence_id == evidence.id
+            and existing_output.original_file_id == (
+                source.id if source.file_role == "original" else source.original_file_id
+            )
+            and existing_output.storage_backend == intent.storage_backend
+            and existing_output.storage_key == intent.storage_key
+            and existing_output.storage_version_id == payload.storage_version_id
+            and existing_output.content_hash == intent.expected_sha256
+            and existing_output.size_bytes == intent.expected_size_bytes
+            and existing_output.file_role == "derivative"
+        )
+        expected_transformation_fields = (
+            existing_transformation.evidence_id == evidence.id
+            and existing_transformation.input_file_id == source.id
+            and existing_transformation.output_file_id == intent.output_file_id
+            and existing_transformation.tool_name == intent.tool_name
+            and existing_transformation.tool_version == intent.tool_version
+            and existing_transformation.configuration_sha256 == intent.configuration_sha256
+            and existing_transformation.execution_attestation == intent.execution_attestation
+            and existing_transformation.runner_image_digest == intent.runner_image_digest
+        )
+        if not (expected_file_fields and expected_transformation_fields):
+            raise HTTPException(status_code=409, detail="I record associati all'intento non corrispondono: recupero bloccato.")
+        storage = _storage_or_503(intent.storage_backend)
+        verified_existing = _verify_storage_intent_object(
+            storage,
+            intent,
+            payload.storage_version_id,
+        )
+        if (
+            verified_existing["sha256"] != existing_output.content_hash
+            or verified_existing["size_bytes"] != existing_output.size_bytes
+        ):
+            raise HTTPException(status_code=409, detail="Il file già adottato non supera la verifica d'integrità.")
+        return {
+            "id": str(existing_output.id),
+            "evidence_id": str(existing_output.evidence_id),
+            "source_file_id": str(source.id),
+            "write_intent_id": str(intent.id),
+            "file_role": "derivative",
+            "version": existing_output.version,
+            "storage_backend": existing_output.storage_backend,
+            "storage_key": existing_output.storage_key,
+            "storage_version_id": existing_output.storage_version_id,
+            "sha256": verified_existing["sha256"],
+            "size_bytes": verified_existing["size_bytes"],
+            "recovered": True,
+            "idempotent_replay": True,
+        }
 
     storage = _storage_or_503(intent.storage_backend)
     _verify_stored_file_integrity(storage, source)
@@ -916,6 +971,7 @@ def recover_evidence_storage_write_intent(
             configuration_sha256=intent.configuration_sha256,
             execution_attestation=intent.execution_attestation,
             runner_image_digest=intent.runner_image_digest,
+            write_intent_id=intent.id,
             notes=(intent.notes + "\nRecupero manuale: " + recovery_note).strip(),
             actor_reference=str(actor.user_id),
             created_at=now,
@@ -1213,6 +1269,7 @@ def execute_evidence_transformation(
             configuration_sha256=result.configuration_sha256,
             execution_attestation=result.execution_attestation,
             runner_image_digest=image.rsplit('@', 1)[1],
+            write_intent_id=write_intent.id,
             notes=payload.notes.strip(),
             actor_reference=str(actor.user_id),
             created_at=now,
