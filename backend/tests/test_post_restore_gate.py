@@ -1,3 +1,4 @@
+import json
 from uuid import UUID, uuid4
 
 import pytest
@@ -200,7 +201,7 @@ def test_load_snapshot_rejects_duplicate_deletion_registry_ids(tmp_path):
          "scope_id": None, "status": "pending"},
     ])
     path = tmp_path / "registry.json"
-    path.write_text(__import__("json").dumps(data), encoding="utf-8")
+    path.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(ValueError, match="ID duplicati"):
         _load_snapshot(str(path))
@@ -214,7 +215,7 @@ def test_load_snapshot_rejects_duplicate_active_legal_hold_ids(tmp_path):
         {"id": hold_id, "scope_type": "resource", "scope_id": scope_id},
     ])
     path = tmp_path / "registry.json"
-    path.write_text(__import__("json").dumps(data), encoding="utf-8")
+    path.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(ValueError, match="ID duplicati"):
         _load_snapshot(str(path))
