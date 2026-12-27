@@ -94,6 +94,29 @@ def test_filesystem_storage_moves_atomically_and_reads_in_chunks(tmp_path):
     "key",
     ["../secret.txt", "/absolute/key", "a//b", "a/./b", "a\\b"],
 )
+def test_filesystem_storage_never_overwrites_an_existing_object(tmp_path):
+    storage = FilesystemEvidenceStorage(tmp_path / "evidence-store")
+    key = "installation/investigation/file.bin"
+    target = tmp_path / "evidence-store" / key
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"previous immutable content")
+
+    source = tmp_path / "retry.tmp"
+    source.write_bytes(b"new retry content")
+
+    with pytest.raises(FileExistsError):
+        storage.store_file(
+            source,
+            key,
+            content_type="application/octet-stream",
+            sha256_hex=sha256(b"new retry content").hexdigest(),
+        )
+
+    assert target.read_bytes() == b"previous immutable content"
+    assert source.read_bytes() == b"new retry content"
+    assert list(target.parent.glob(".file.bin.*.partial")) == []
+
+
 def test_storage_rejects_unsafe_object_keys(tmp_path, key):
     storage = FilesystemEvidenceStorage(tmp_path / "evidence")
     with pytest.raises(ValueError, match="Storage key"):
