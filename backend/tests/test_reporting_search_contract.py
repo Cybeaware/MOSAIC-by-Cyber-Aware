@@ -190,3 +190,36 @@ def test_provenance_index_links_evidence_files_observations_and_entities_determi
         (f"evidence:{evidence_id}", f"observation:{observation_id}", "supports_observation"),
         (f"observation:{observation_id}", f"entity:{entity_id}", "describes_entity"),
     }
+
+
+def test_provenance_index_preserves_storage_write_intent_on_transformation_edge():
+    from uuid import uuid4
+
+    from app.api.v1.reports import _build_provenance_index
+
+    evidence_id, source_id, output_id, intent_id = [str(uuid4()) for _ in range(4)]
+    report = {
+        "evidence": [{
+            "id": evidence_id,
+            "title": "Recovery replay",
+            "files": [],
+            "transformations": [{
+                "input_file_id": source_id,
+                "output_file_id": output_id,
+                "tool_name": "mosaic.text_utf8_normalize",
+                "tool_version": "1.0.0",
+                "configuration_sha256": "a" * 64,
+                "execution_attestation": "docker_allowlisted_no_network_readonly_root",
+                "write_intent_id": intent_id,
+            }],
+        }],
+        "entities": [],
+        "observations": [],
+        "relationships": [],
+        "correlations": [],
+    }
+
+    index = _build_provenance_index(report)
+    edge = next(item for item in index["edges"] if item["relation"] == "transformed_into")
+    assert edge["write_intent_id"] == intent_id
+    assert edge["tool"] == "mosaic.text_utf8_normalize"
