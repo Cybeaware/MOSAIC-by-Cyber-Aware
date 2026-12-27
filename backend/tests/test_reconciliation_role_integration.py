@@ -46,7 +46,24 @@ def test_reconciliation_role_is_read_only_and_cannot_bypass_rls():
             assert role.can_insert_write_intents is False
             assert role.can_update_write_intents is False
             assert role.can_delete_write_intents is False
-            # Senza mosaic.installation_id la policy FORCE RLS non espone righe.
+            rls = connection.execute(text("""
+                SELECT c.relrowsecurity, c.relforcerowsecurity,
+                       EXISTS (
+                           SELECT 1 FROM pg_policies p
+                           WHERE p.schemaname = 'evidence'
+                             AND p.tablename = 'storage_write_intents'
+                             AND p.policyname = 'rls_storage_write_intents_installation_scope'
+                       ) AS has_installation_policy
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'evidence'
+                  AND c.relname = 'storage_write_intents'
+            """)).one()
+            assert rls.relrowsecurity is True
+            assert rls.relforcerowsecurity is True
+            assert rls.has_installation_policy is True
+
+            # Senza mosaic.installation_id la policy non espone righe.
             assert connection.execute(
                 text("SELECT count(*) FROM evidence.evidence_files")
             ).scalar_one() == 0
