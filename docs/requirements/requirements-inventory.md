@@ -349,3 +349,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Gli archi descrivono esclusivamente collegamenti registrati nel database: reperto/file, reperto/osservazione, osservazione/entità, input/output di trasformazione, estremi di relazioni e correlazioni.
 - Ogni nodo usa identificativi namespaced (ad esempio `evidence:<id>`, `file:<id>`, `entity:<id>`); i nodi e gli archi sono ordinati deterministicamente. L'indice non deduce relazioni mancanti e non trasforma correlazioni pendenti in relazioni verificate.
 - Il manifest ZIP riporta i conteggi di nodi e archi per agevolare controlli automatici. L'indice è un riepilogo di riferimenti e non contiene i byte dei file originali né sostituisce le verifiche di integrità delle singole catene.
+
+
+### Visualizzatore frontend della provenienza investigativa
+- La sezione **Reports & Search** consente di caricare l'indice tramite `GET /api/v1/investigations/{investigation_id}/report`, usando la sessione autenticata e i controlli di autorizzazione del backend.
+- L'analista può selezionare un reperto come nodo iniziale; la UI percorre gli archi in entrambe le direzioni e mostra il componente connesso, i nodi coinvolti e le relazioni/trasformazioni registrate.
+- Sono visualizzati i metadati disponibili (tipo nodo, identificativo, hash file, fonte, stato di revisione, confidenza e tool/versione/config digest per le trasformazioni).
+- Il cambio di reperto ricalcola il sottoinsieme mostrato sul client; non modifica dati né crea nuove correlazioni.
+- Limite: il visualizzatore rappresenta una lista strutturata di nodi e archi, non un motore di inferenza. La connettività indica solo la presenza di riferimenti registrati e non dimostra causalità, autenticità o completezza.
