@@ -22,32 +22,70 @@ SNAPSHOT_FORMAT = "mosaic-deletion-registry-export-v1"
 VALID_DELETION_STATUSES = {"pending", "held", "completed", "cancelled"}
 
 
+def _validate_unique_records(items: object, label: str) -> list[dict]:
+    if not isinstance(items, list):
+        raise ValueError(f"{label} deve essere un array.")
+    normalized = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError(f"Ogni record in {label} deve essere un oggetto.")
+        try:
+            record_id = str(UUID(item["id"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"ID non valido in {label}.") from exc
+        if record_id in seen:
+            raise ValueError(f"ID duplicato in {label}: {record_id}.")
+        seen.add(record_id)
+        normalized.append({**item, "id": record_id})
+    return normalized
+
+
+def _validate_snapshot_data(data: object) -> dict:
+    if not isinstance(data, dict) or data.get("format") != SNAPSHOT_FORMAT:
+        raise ValueError("Formato export registro esterno non supportato.")
+    try:
+        installation_id = str(UUID(data["installation_id"]))
+        exported_at = datetime.fromisoformat(str(data["exported_at"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Installation ID o timestamp snapshot non valido.") from exc
+    if exported_at.tzinfo is None:
+        raise ValueError("exported_at deve includere il fuso orario.")
+
+    entries = _validate_unique_records(data.get("entries"), "entries")
+    holds = _validate_unique_records(data.get("active_legal_holds"), "active_legal_holds")
+    for item in entries:
+        try:
+            UUID(item["target_id"])
+            if item.get("scope_id") is not None:
+                UUID(item["scope_id"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Target o scope non valido nello snapshot.") from exc
+        if item.get("status") not in VALID_DELETION_STATUSES:
+            raise ValueError("Stato cancellazione non valido nello snapshot.")
+        if not isinstance(item.get("target_type"), str) or not item["target_type"].strip():
+            raise ValueError("Tipo target non valido nello snapshot.")
+    for item in holds:
+        try:
+            UUID(item["scope_id"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Scope legal hold non valido nello snapshot.") from exc
+        if item.get("scope_type") not in {"investigation", "resource"}:
+            raise ValueError("Scope legal hold non valido nello snapshot.")
+    return {
+        **data,
+        "installation_id": installation_id,
+        "entries": entries,
+        "active_legal_holds": holds,
+    }
+
+
 def _load_snapshot(path: str) -> dict:
     source = Path(path).expanduser()
     if source.is_symlink():
         raise ValueError("Il file registro esterno non può essere un symlink.")
     data = json.loads(source.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("format") != SNAPSHOT_FORMAT:
-        raise ValueError("Formato export registro esterno non supportato.")
-    UUID(data["installation_id"])
-    exported_at = datetime.fromisoformat(data["exported_at"].replace("Z", "+00:00"))
-    if exported_at.tzinfo is None:
-        raise ValueError("exported_at deve includere il fuso orario.")
-    if not isinstance(data.get("entries"), list) or not isinstance(data.get("active_legal_holds"), list):
-        raise ValueError("Snapshot incompleto: entries e active_legal_holds devono essere array.")
-    for item in data["entries"]:
-        UUID(item["id"])
-        UUID(item["target_id"])
-        if item.get("scope_id"):
-            UUID(item["scope_id"])
-        if item.get("status") not in VALID_DELETION_STATUSES:
-            raise ValueError("Stato cancellazione non valido nello snapshot.")
-    for item in data["active_legal_holds"]:
-        UUID(item["id"])
-        UUID(item["scope_id"])
-        if item.get("scope_type") not in {"investigation", "resource"}:
-            raise ValueError("Scope legal hold non valido nello snapshot.")
-    return data
+    return _validate_snapshot_data(data)
 
 
 def build_restore_gate_report(
@@ -56,11 +94,12 @@ def build_restore_gate_report(
     restored_holds: list[dict],
     external_snapshot: dict,
 ) -> dict:
-    if external_snapshot.get("format") != SNAPSHOT_FORMAT:
-        raise ValueError("Formato snapshot non supportato.")
+    external_snapshot = _validate_snapshot_data(external_snapshot)
     if UUID(external_snapshot["installation_id"]) != installation_id:
         raise ValueError("Installation ID dello snapshot diverso dal database ripristinato.")
 
+    restored_entries = _validate_unique_records(restored_entries, "record ripristinati")
+    restored_holds = _validate_unique_records(restored_holds, "legal hold ripristinati")
     db_entries = {item["id"]: item for item in restored_entries}
     db_holds = {item["id"]: item for item in restored_holds}
     blockers = []
