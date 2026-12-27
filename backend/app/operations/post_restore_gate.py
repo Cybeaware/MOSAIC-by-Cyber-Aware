@@ -57,9 +57,8 @@ def _validate_snapshot_data(data: object) -> dict:
     holds = _validate_unique_records(data.get("active_legal_holds"), "active_legal_holds")
     for item in entries:
         try:
-            UUID(item["target_id"])
-            if item.get("scope_id") is not None:
-                UUID(item["scope_id"])
+            item["target_id"] = str(UUID(item["target_id"]))
+            item["scope_id"] = str(UUID(item["scope_id"])) if item.get("scope_id") is not None else None
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("Target o scope non valido nello snapshot.") from exc
         if item.get("status") not in VALID_DELETION_STATUSES:
@@ -68,7 +67,7 @@ def _validate_snapshot_data(data: object) -> dict:
             raise ValueError("Tipo target non valido nello snapshot.")
     for item in holds:
         try:
-            UUID(item["scope_id"])
+            item["scope_id"] = str(UUID(item["scope_id"]))
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("Scope legal hold non valido nello snapshot.") from exc
         if item.get("scope_type") not in {"investigation", "resource"}:
@@ -90,49 +89,7 @@ def _load_snapshot(path: str) -> dict:
     if source.stat().st_size > MAX_EXTERNAL_REGISTRY_BYTES:
         raise ValueError("Lo snapshot del registro esterno supera il limite di 10 MiB.")
     data = json.loads(source.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("format") != SNAPSHOT_FORMAT:
-        raise ValueError("Formato export registro esterno non supportato.")
-    UUID(data["installation_id"])
-    exported_at_value = data.get("exported_at")
-    if not isinstance(exported_at_value, str):
-        raise ValueError("exported_at deve essere una stringa ISO 8601.")
-    try:
-        exported_at = datetime.fromisoformat(exported_at_value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError("exported_at non è un timestamp ISO 8601 valido.") from exc
-    if exported_at.tzinfo is None:
-        raise ValueError("exported_at deve includere il fuso orario.")
-    if not isinstance(data.get("entries"), list) or not isinstance(data.get("active_legal_holds"), list):
-        raise ValueError("Snapshot incompleto: entries e active_legal_holds devono essere array.")
-
-    seen_entry_ids: set[str] = set()
-    for item in data["entries"]:
-        if not isinstance(item, dict):
-            raise ValueError("Ogni voce del deletion registry deve essere un oggetto.")
-        entry_id = str(UUID(item["id"]))
-        UUID(item["target_id"])
-        if entry_id in seen_entry_ids:
-            raise ValueError("Snapshot contiene ID duplicati nel deletion registry.")
-        seen_entry_ids.add(entry_id)
-        if not isinstance(item.get("target_type"), str) or not item["target_type"].strip():
-            raise ValueError("target_type mancante o non valido nello snapshot.")
-        if item.get("scope_id"):
-            UUID(item["scope_id"])
-        if item.get("status") not in VALID_DELETION_STATUSES:
-            raise ValueError("Stato cancellazione non valido nello snapshot.")
-
-    seen_hold_ids: set[str] = set()
-    for item in data["active_legal_holds"]:
-        if not isinstance(item, dict):
-            raise ValueError("Ogni legal hold attivo deve essere un oggetto.")
-        hold_id = str(UUID(item["id"]))
-        UUID(item["scope_id"])
-        if hold_id in seen_hold_ids:
-            raise ValueError("Snapshot contiene ID duplicati nei legal hold.")
-        seen_hold_ids.add(hold_id)
-        if item.get("scope_type") not in {"investigation", "resource"}:
-            raise ValueError("Scope legal hold non valido nello snapshot.")
-    return data
+    return _validate_snapshot_data(data)
 
 
 def build_restore_gate_report(
@@ -147,6 +104,25 @@ def build_restore_gate_report(
 
     restored_entries = _validate_unique_records(restored_entries, "record ripristinati")
     restored_holds = _validate_unique_records(restored_holds, "legal hold ripristinati")
+    for item in restored_entries:
+        try:
+            item["target_id"] = str(UUID(item["target_id"]))
+            item["scope_id"] = str(UUID(item["scope_id"])) if item.get("scope_id") is not None else None
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Target o scope non valido nei record ripristinati.") from exc
+        if item.get("status") not in VALID_DELETION_STATUSES:
+            raise ValueError("Stato cancellazione non valido nei record ripristinati.")
+        if not isinstance(item.get("target_type"), str) or not item["target_type"].strip():
+            raise ValueError("Tipo target non valido nei record ripristinati.")
+    for item in restored_holds:
+        try:
+            item["scope_id"] = str(UUID(item["scope_id"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Scope legal hold non valido nei record ripristinati.") from exc
+        if item.get("scope_type") not in {"investigation", "resource"}:
+            raise ValueError("Scope legal hold non valido nei record ripristinati.")
+        if item.get("status") not in {"active", "released"}:
+            raise ValueError("Stato legal hold non valido nei record ripristinati.")
     db_entries = {item["id"]: item for item in restored_entries}
     db_holds = {item["id"]: item for item in restored_holds}
     blockers = []
