@@ -1,6 +1,6 @@
 """Index investigation-scoped normalized identifiers for exact lookup.
 
-Revision ID: 0029_graph_identifier_lookup_index
+Revision ID: 0029_graph_identifier
 """
 from alembic import op
 
