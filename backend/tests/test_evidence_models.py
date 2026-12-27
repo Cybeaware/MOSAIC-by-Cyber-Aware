@@ -11,6 +11,7 @@ def test_evidence_domain_tables_are_registered():
         "evidence.evidence_annotations",
         "evidence.evidence_validations",
         "evidence.storage_write_intents",
+        "evidence.evidence_transformations",
     }
     assert expected.issubset(set(Base.metadata.tables))
 
