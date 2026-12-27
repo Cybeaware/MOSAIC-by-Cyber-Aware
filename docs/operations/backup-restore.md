@@ -41,10 +41,11 @@ python -m app.operations.backup_artifact create-manifest \
 
 python -m app.operations.backup_artifact verify \
   --manifest "<path-to-dump.manifest.json>" \
-  --backup "<path-to-dump>"
+  --backup "<path-to-dump>" \\
+  --installation-id "<expected-installation-uuid>"
 ```
 
-Il comando controlla che `pg_restore --list` riconosca l'archivio custom, calcola SHA-256 in streaming e confronta dimensione e digest durante la verifica. Il manifest prodotto non è firmato: per uso reale va firmato o autenticato con un sistema KMS/HSM e conservato separatamente dal dump. Un manifest e un dump modificabili dallo stesso attore non costituiscono una radice di fiducia.
+Il comando controlla che `pg_restore --list` riconosca l'archivio custom, calcola SHA-256 in streaming e confronta dimensione e digest durante la verifica. Il parametro `--installation-id` è obbligatorio anche in verifica: il manifest viene rifiutato se il suo installation ID non coincide con quello atteso dall'operatore (confronto UUID normalizzato). Il manifest prodotto non è firmato: per uso reale va firmato o autenticato con un sistema KMS/HSM e conservato separatamente dal dump. Un manifest e un dump modificabili dallo stesso attore non costituiscono una radice di fiducia.
 
 Ulteriori protezioni del verificatore:
 - valida schema, UUID installazione, timestamp con fuso, nome file, dimensione positiva e SHA-256 esadecimale prima di confrontare i byte;
