@@ -297,7 +297,14 @@ class S3EvidenceStorage:
             raise ValueError("Storage prefix non valido.")
         key_marker = None
         version_id_marker = None
+        seen_markers: set[tuple[str | None, str | None]] = set()
         while True:
+            marker_pair = (key_marker, version_id_marker)
+            if marker_pair in seen_markers:
+                raise RuntimeError(
+                    "Il provider S3 ha restituito marker di paginazione ripetuti; inventario interrotto."
+                )
+            seen_markers.add(marker_pair)
             args = {
                 "Bucket": self.bucket,
                 "Prefix": normalized,
@@ -330,8 +337,12 @@ class S3EvidenceStorage:
             next_version = page.get("NextVersionIdMarker")
             if not next_key and not next_version:
                 raise RuntimeError("Il provider S3 non ha restituito marker per la pagina successiva.")
-            key_marker = next_key
-            version_id_marker = next_version
+            next_pair = (next_key, next_version)
+            if next_pair in seen_markers:
+                raise RuntimeError(
+                    "Il provider S3 ha restituito marker di paginazione ripetuti; inventario interrotto."
+                )
+            key_marker, version_id_marker = next_pair
 
     def iter_chunks(
         self,
