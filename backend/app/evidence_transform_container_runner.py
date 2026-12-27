@@ -70,6 +70,7 @@ def run_evidence_transform_in_container(
     config_digest = canonical_configuration_sha256(configuration)
     with tempfile.TemporaryDirectory(prefix="mosaic-transform-") as root_text:
         root = Path(root_text)
+        os.chmod(root, 0o711)
         input_dir = root / "input"
         output_dir = root / "output"
         input_dir.mkdir(mode=0o755)
@@ -89,7 +90,7 @@ def run_evidence_transform_in_container(
         os.chmod(input_dir / "request.json", 0o444)
 
         command = [
-            docker, "run", "--rm",
+            docker, "run", "--rm", "--pull=never",
             "--network=none",
             "--read-only",
             "--cap-drop=ALL",
