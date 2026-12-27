@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -440,3 +441,14 @@ def test_restore_gate_blocks_if_schema_revision_cannot_be_verified():
 
     assert merged["status"] == "blocked"
     assert merged["blockers"][0]["type"] == "database_schema_revision_not_verified"
+
+
+
+def test_all_alembic_revision_ids_fit_postgresql_version_column():
+    from alembic.script import ScriptDirectory
+
+    migration_dir = Path(__file__).resolve().parents[1] / "alembic"
+    revisions = list(ScriptDirectory(str(migration_dir)).walk_revisions())
+
+    assert revisions
+    assert all(len(item.revision) <= 32 for item in revisions)
