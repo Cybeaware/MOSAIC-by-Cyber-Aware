@@ -97,10 +97,12 @@ def test_custody_chain_order_rejects_multiple_roots_and_closed_cycles():
     assert ordered == []
     assert links_valid is False
 
-    first = _event(evidence_id, uuid4(), "placeholder", "cycle_a", instant)
-    second = _event(evidence_id, uuid4(), first.event_hash, "cycle_b", instant)
-    # Ricostruisce un ciclo chiuso: il primo punta al digest del secondo.
-    first = _event(evidence_id, first.id, second.event_hash, "cycle_a", instant)
+    first = _event(evidence_id, uuid4(), None, "cycle_a", instant)
+    second = _event(evidence_id, uuid4(), None, "cycle_b", instant)
+    # La funzione di ordinamento verifica il grafo dei link; l'integrità
+    # crittografica dei singoli eventi viene controllata separatamente.
+    first.previous_hash = second.event_hash
+    second.previous_hash = first.event_hash
     ordered, links_valid = _order_custody_events([first, second])
     assert ordered == []
     assert links_valid is False
