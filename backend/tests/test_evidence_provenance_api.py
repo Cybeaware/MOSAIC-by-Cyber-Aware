@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.postgres_main import app
 from app.models import EvidenceTransformation
-from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity, _verify_storage_intent_object
+from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity, _verify_storage_intent_object, _verify_storage_object_content
 from app.api.v1.reports import _ordered_custody_export
 
 
@@ -553,3 +553,80 @@ def test_transform_finalization_serializes_against_manual_orphan_recovery():
     assert intent_lock < recovered_check < evidence_lock
     assert "EvidenceFile.id == derivative_id" in source
     assert "Il derivato è già stato adottato tramite recupero." in source
+
+
+def test_storage_object_content_verification_uses_exact_s3_version_and_checks_digest():
+    import pytest
+    from fastapi import HTTPException
+
+    payload = b"verified manual derivative"
+    digest = sha256(payload).hexdigest()
+
+    class Storage:
+        def __init__(self, content):
+            self.content = content
+            self.calls = []
+
+        def exists(self, key, version_id):
+            self.calls.append(("exists", key, version_id))
+            return True
+
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            self.calls.append(("iter_chunks", key, version_id))
+            yield self.content[:7]
+            yield self.content[7:]
+
+    storage = Storage(payload)
+    result = _verify_storage_object_content(
+        storage,
+        storage_backend="s3",
+        storage_key="tenant/case/derivative.bin",
+        expected_sha256=digest,
+        expected_size_bytes=len(payload),
+        version_id=" exact-version-9 ",
+        reference_id="test-manual-derivative",
+    )
+    assert result == {"sha256": digest, "size_bytes": len(payload)}
+    assert storage.calls == [
+        ("exists", "tenant/case/derivative.bin", "exact-version-9"),
+        ("iter_chunks", "tenant/case/derivative.bin", "exact-version-9"),
+    ]
+
+    with pytest.raises(HTTPException) as missing_version:
+        _verify_storage_object_content(
+            storage,
+            storage_backend="s3",
+            storage_key="tenant/case/derivative.bin",
+            expected_sha256=digest,
+            expected_size_bytes=len(payload),
+            version_id=None,
+            reference_id="test-manual-derivative",
+        )
+    assert missing_version.value.status_code == 422
+
+    with pytest.raises(HTTPException) as mismatch:
+        _verify_storage_object_content(
+            Storage(b"tampered derivative"),
+            storage_backend="s3",
+            storage_key="tenant/case/derivative.bin",
+            expected_sha256=digest,
+            expected_size_bytes=len(payload),
+            version_id="exact-version-9",
+            reference_id="test-manual-derivative",
+        )
+    assert mismatch.value.status_code == 409
+
+
+def test_manual_derivative_endpoint_validates_lineage_and_verifies_persisted_bytes():
+    import inspect
+    from app.api.v1.evidence import create_evidence_derivative
+
+    source = inspect.getsource(create_evidence_derivative)
+    assert 'source.file_role not in {"original", "normalized", "derivative"}' in source
+    assert 'root_original_id = source.id if source.file_role == "original" else source.original_file_id' in source
+    assert "if root_original_id is None:" in source
+    assert "verified_output = _verify_storage_object_content(" in source
+    assert "version_id=stored_object.version_id" in source
+    assert "expected_sha256=digest.hexdigest()" in source
+    assert "expected_size_bytes=size" in source
+    assert "db.rollback()" in source
