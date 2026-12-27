@@ -519,3 +519,10 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La relazione è protetta da FK e vincolo UNIQUE: un intento può essere collegato al massimo a una trasformazione. I test statici verificano mapping, migrazione, linkage in entrambi i percorsi e contratto di replay idempotente.
 - L'export investigativo e il provenance index espongono il riferimento all'intento sulla trasformazione, così il collegamento resta consultabile anche dopo esportazione e ricostruzione della genealogia.
 - I test sono stati aggiunti ma non ancora eseguiti in un ambiente PostgreSQL/CI; la concorrenza reale, il crash recovery e la verifica su provider S3 restano da validare end-to-end.
+
+### Hardening manifest backup PostgreSQL — 27/12/2026
+- Il verificatore valida schema e tipi del manifest, UUID installazione, timestamp timezone-aware, nome artefatto, dimensione positiva e SHA-256 lowercase a 64 caratteri prima del confronto dei byte.
+- Il nome del dump deve coincidere con quello dichiarato; firme non supportate sono rifiutate esplicitamente, non ignorate né presentate come verificate.
+- La creazione rifiuta output symlink e sovrascrittura del dump, usa un temporaneo esclusivo nella stessa directory con permessi restrittivi, fsync e replace atomico; i temporanei sono rimossi in caso di errore.
+- Test aggiunti per digest malformato, nome artefatto diverso, symlink/overwrite, JSON atomico e metadati firma non autenticabili. Esecuzione locale/CI da confermare: i runner GitHub osservati non hanno ricevuto job (runner_id=0, steps vuoti).
+- Limite invariato: manifest non firmato, nessun restore reale o verifica di completezza DB/storage; la prova end-to-end di disaster recovery resta aperta.
