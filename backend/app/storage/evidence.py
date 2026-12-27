@@ -241,7 +241,9 @@ class S3EvidenceStorage:
             response = self.client.put_object(Body=body, **args)
         version_id = response.get("VersionId")
         if self.require_versioning and (
-            not version_id or str(version_id).strip().lower() == "null"
+            version_id is None
+            or not str(version_id).strip()
+            or str(version_id).strip().lower() == "null"
         ):
             # Non registrare mai un oggetto che non possiamo puntare a una
             # versione immutabile. Il ruolo runtime non esegue delete: l'oggetto
