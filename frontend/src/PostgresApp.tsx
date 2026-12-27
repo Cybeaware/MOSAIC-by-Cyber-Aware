@@ -47,6 +47,12 @@ type EvidenceItem = {
   classification_level: string; created_at: string; filename?: string
   size_bytes?: number; sha256?: string; storage_backend?: 'filesystem' | 's3' | null
 }
+type StorageRecoveryCandidate = {
+  intent_id: string; evidence_id: string; source_file_id: string; output_file_id: string
+  storage_backend: 'filesystem' | 's3'; storage_key: string; expected_sha256: string
+  expected_size_bytes: number; tool_name: string; tool_version: string; created_at: string
+  status: string
+}
 type EntityItem = {
   id: string; entity_type: string; display_label: string
   resolution_status: string; version: number
@@ -239,6 +245,11 @@ export default function PostgresApp() {
   const [derivativeNotes, setDerivativeNotes] = useState('')
   const [derivativeFile, setDerivativeFile] = useState<File | null>(null)
   const [derivativeSubmitting, setDerivativeSubmitting] = useState(false)
+  const [storageRecoveryCandidates, setStorageRecoveryCandidates] = useState<StorageRecoveryCandidate[]>([])
+  const [selectedRecoveryIntentId, setSelectedRecoveryIntentId] = useState('')
+  const [recoveryStorageVersionId, setRecoveryStorageVersionId] = useState('')
+  const [recoveryNotes, setRecoveryNotes] = useState('')
+  const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [entities, setEntities] = useState<EntityItem[]>([])
   const [relationships, setRelationships] = useState<RelationshipItem[]>([])
   const [selectedGraphEntityId, setSelectedGraphEntityId] = useState('')
@@ -857,6 +868,74 @@ export default function PostgresApp() {
       setError(e instanceof Error ? e.message : 'Impossibile eseguire la normalizzazione UTF-8.')
     } finally {
       setDerivativeSubmitting(false)
+    }
+  }
+
+  async function loadStorageRecoveryCandidates() {
+    setRecoveryBusy(true)
+    try {
+      const result = await api<{candidates:StorageRecoveryCandidate[]}>(
+        '/api/v1/evidence/storage-write-intents/recovery-candidates'
+      )
+      setStorageRecoveryCandidates(result.candidates || [])
+      setSelectedRecoveryIntentId(current =>
+        (result.candidates || []).some(item => item.intent_id === current)
+          ? current
+          : (result.candidates?.[0]?.intent_id || '')
+      )
+      setRecoveryStorageVersionId('')
+      setNotice(`Candidati di recupero caricati: ${result.candidates?.length || 0}. Lo storage non è stato modificato.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile caricare i candidati di recupero.')
+    } finally {
+      setRecoveryBusy(false)
+    }
+  }
+
+  async function recoverStorageWriteIntent(event: FormEvent) {
+    event.preventDefault()
+    const candidate = storageRecoveryCandidates.find(item => item.intent_id === selectedRecoveryIntentId)
+    if (!candidate) {
+      setError('Seleziona un intento di recupero.')
+      return
+    }
+    if (candidate.storage_backend === 's3' && !recoveryStorageVersionId.trim()) {
+      setError('Per S3 devi indicare il VersionId esatto dell’oggetto.')
+      return
+    }
+    if (recoveryNotes.trim().length < 10) {
+      setError('Inserisci una motivazione di almeno 10 caratteri.')
+      return
+    }
+    const accepted = window.confirm(
+      'Confermi l’adozione del file orfano? MOSAIC verificherà SHA-256 e dimensione e registrerà il recupero nella catena di custodia.'
+    )
+    if (!accepted) return
+
+    setRecoveryBusy(true)
+    try {
+      await api('/api/v1/evidence/storage-write-intents/' + candidate.intent_id + '/recover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          confirmation: 'ADOPT_VERIFIED_ORPHAN',
+          storage_version_id: candidate.storage_backend === 's3' ? recoveryStorageVersionId.trim() : null,
+          notes: recoveryNotes.trim()
+        })
+      })
+      setRecoveryNotes('')
+      setRecoveryStorageVersionId('')
+      await loadStorageRecoveryCandidates()
+      if (provenanceEvidenceId) {
+        const refreshed = await api<Record<string, unknown>>('/api/v1/evidence/' + provenanceEvidenceId + '/provenance')
+        setEvidenceProvenance(refreshed)
+      }
+      if (selectedInvestigationId) await loadInvestigationData(selectedInvestigationId)
+      setNotice('File orfano recuperato dopo verifica SHA-256 e dimensione. Catena di custodia aggiornata.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Recupero del file orfano non riuscito.')
+    } finally {
+      setRecoveryBusy(false)
     }
   }
 
@@ -2625,6 +2704,44 @@ export default function PostgresApp() {
                   </form>
                   {evidenceAnnotations.length===0 ? <p className="pg-muted">Nessuna annotazione registrata.</p> : <div className="pg-annotation-list">{evidenceAnnotations.map(note=><article key={note.id}><div><b>{note.annotation_type==='fact'?'Fatto':note.annotation_type==='interpretation'?'Interpretazione':'Opinione'}</b><small>{note.actor_reference} · {formatDate(note.created_at)}</small></div><p>{note.content}</p></article>)}</div>}
                 </div></div>}
+            </section>
+            <section className="pg-panel pg-annotation-area">
+              <div className="pg-panel-head">
+                <div><h2>Recupero controllato dello storage</h2><p>Procedura riservata a Owner con MFA. Elenca gli intenti non ancora associati a un file e permette l’adozione solo dopo verifica completa.</p></div>
+                <button className="pg-secondary" type="button" onClick={() => void loadStorageRecoveryCandidates()} disabled={recoveryBusy}>
+                  <RefreshCw size={14}/>{recoveryBusy ? 'Verifica…' : 'Carica candidati'}
+                </button>
+              </div>
+              {storageRecoveryCandidates.length === 0
+                ? <p className="pg-muted">Nessun candidato caricato. La consultazione è in sola lettura e non modifica lo storage.</p>
+                : <form className="pg-stack-form" onSubmit={recoverStorageWriteIntent}>
+                    <label>Intento da recuperare
+                      <select value={selectedRecoveryIntentId} onChange={event => { setSelectedRecoveryIntentId(event.target.value); setRecoveryStorageVersionId('') }} required>
+                        {storageRecoveryCandidates.map(item => <option key={item.intent_id} value={item.intent_id}>
+                          {item.storage_backend.toUpperCase()} · {item.tool_name} {item.tool_version} · {item.intent_id.slice(0, 8)}
+                        </option>)}
+                      </select>
+                    </label>
+                    {(() => {
+                      const candidate = storageRecoveryCandidates.find(item => item.intent_id === selectedRecoveryIntentId)
+                      if (!candidate) return null
+                      return <div className="pg-module">
+                        <div>
+                          <b>{candidate.status.replace(/_/g, ' ')}</b>
+                          <small>Chiave: <code>{candidate.storage_key}</code></small>
+                          <small>SHA-256 atteso: <code>{candidate.expected_sha256}</code></small>
+                          <small>Dimensione attesa: {formatSize(candidate.expected_size_bytes)} · Indagine: {candidate.evidence_id}</small>
+                        </div>
+                      </div>
+                    })()}
+                    {storageRecoveryCandidates.find(item => item.intent_id === selectedRecoveryIntentId)?.storage_backend === 's3' &&
+                      <label>VersionId S3 esatto<input value={recoveryStorageVersionId} onChange={event => setRecoveryStorageVersionId(event.target.value)} maxLength={1024} required placeholder="VersionId restituito dal provider"/></label>}
+                    <label>Motivazione del recupero<textarea rows={2} minLength={10} maxLength={2000} value={recoveryNotes} onChange={event => setRecoveryNotes(event.target.value)} required placeholder="Spiega perché questo oggetto deve essere associato all’intento…"/></label>
+                    <button className="pg-primary compact" type="submit" disabled={recoveryBusy || !selectedRecoveryIntentId || recoveryNotes.trim().length < 10 || (storageRecoveryCandidates.find(item => item.intent_id === selectedRecoveryIntentId)?.storage_backend === 's3' && !recoveryStorageVersionId.trim())}>
+                      <ShieldCheck size={14}/>{recoveryBusy ? 'Verifica e registrazione…' : 'Verifica e recupera file'}
+                    </button>
+                  </form>}
+              <p className="pg-muted">Il recupero non riscrive né cancella byte. Se digest, dimensione o VersionId non corrispondono, il server rifiuta l’operazione.</p>
             </section>
             <p className="pg-disclaimer">La corrispondenza SHA-256 prova l’integrità dei byte rispetto all’impronta registrata, non l’autenticità della fonte o la veridicità del contenuto.</p>
           </>}
