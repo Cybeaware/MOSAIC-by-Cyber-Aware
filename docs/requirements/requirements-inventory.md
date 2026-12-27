@@ -353,6 +353,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 ### Visualizzatore frontend della provenienza investigativa
 - La sezione **Reports & Search** consente di caricare l'indice tramite `GET /api/v1/investigations/{investigation_id}/report`, usando la sessione autenticata e i controlli di autorizzazione del backend.
+- La UI consente anche il download diretto del report JSON, oltre agli export ZIP, PDF e DOCX; il JSON scaricato contiene l'indice completo di provenienza restituito dal backend.
 - L'analista può selezionare un reperto come nodo iniziale; la UI percorre gli archi in entrambe le direzioni e mostra il componente connesso, i nodi coinvolti e le relazioni/trasformazioni registrate.
 - Sono visualizzati i metadati disponibili (tipo nodo, identificativo, hash file, fonte, stato di revisione, confidenza e tool/versione/config digest per le trasformazioni).
 - Il cambio di reperto ricalcola il sottoinsieme mostrato sul client; non modifica dati né crea nuove correlazioni.
