@@ -583,3 +583,33 @@ def test_write_intent_does_not_choose_between_multiple_orphan_s3_versions():
         for item in matches
     )
     assert result["unmatched_write_intents"] == []
+
+
+def test_write_intent_correlation_preserves_inspection_limit_statuses():
+    from app.security.storage_reconciliation import correlate_orphaned_write_intents
+
+    key = "installation-a/case-1/normalized.bin"
+    intent = {
+        "intent_id": "intent-limited",
+        "output_file_id": "output-limited",
+        "key": key,
+        "expected_sha256": hashlib.sha256(b"expected").hexdigest(),
+        "expected_size_bytes": 8,
+    }
+    observed = [EvidenceObjectVersion(key, "v-limit", 8, None)]
+    for inspection_status in ("inspection_limit_exceeded", "inspection_budget_exceeded"):
+        result = correlate_orphaned_write_intents(
+            [{"key": key, "version_id": "v-limit", "size_bytes": 8}],
+            [intent],
+            [{
+                "key": key,
+                "version_id": "v-limit",
+                "status": inspection_status,
+                "actual_hash": None,
+                "actual_size_bytes": None,
+            }],
+            observed,
+        )
+        match = result["orphan_write_intent_matches"][0]
+        assert match["status"] == inspection_status
+        assert match["automatic_recovery"] is False
