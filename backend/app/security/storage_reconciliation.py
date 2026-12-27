@@ -390,6 +390,7 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
     write_intents = _write_intents_by_provider(installation_id)
     providers = []
     overall_issues = False
+    orphan_inspection_budget_remaining = MAX_ORPHAN_INSPECTION_TOTAL_BYTES
 
     for backend in ("filesystem", "s3"):
         records = expected_records[backend]
@@ -412,9 +413,19 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
             diff = compare_object_inventory(expected_items, observed)
             content_checks = _verify_expected_contents(storage, records, observed)
             orphan_content_checks = (
-                _inspect_orphaned_contents(storage, diff["orphaned"])
-                if inspect_orphans else []
+                _inspect_orphaned_contents(
+                    storage,
+                    diff["orphaned"],
+                    max_total_bytes=max(1, orphan_inspection_budget_remaining),
+                )
+                if inspect_orphans and orphan_inspection_budget_remaining > 0 else []
             )
+            if inspect_orphans:
+                orphan_inspection_budget_remaining = max(
+                    0,
+                    orphan_inspection_budget_remaining
+                    - sum(item.get("bytes_inspected", 0) for item in orphan_content_checks),
+                )
             content_issues = (
                 any(item["status"] != "match" for item in content_checks)
                 or any(item["status"] != "readable" for item in orphan_content_checks)
