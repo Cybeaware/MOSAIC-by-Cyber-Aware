@@ -87,6 +87,25 @@ def test_custody_chain_order_rejects_forks_and_disconnected_events():
     assert links_valid is False
 
 
+def test_custody_chain_order_rejects_multiple_roots_and_closed_cycles():
+    evidence_id = uuid4()
+    instant = datetime.now(timezone.utc)
+
+    root_a = _event(evidence_id, uuid4(), None, "acquired_a", instant)
+    root_b = _event(evidence_id, uuid4(), None, "acquired_b", instant)
+    ordered, links_valid = _order_custody_events([root_a, root_b])
+    assert ordered == []
+    assert links_valid is False
+
+    first = _event(evidence_id, uuid4(), "placeholder", "cycle_a", instant)
+    second = _event(evidence_id, uuid4(), first.event_hash, "cycle_b", instant)
+    # Ricostruisce un ciclo chiuso: il primo punta al digest del secondo.
+    first = _event(evidence_id, first.id, second.event_hash, "cycle_a", instant)
+    ordered, links_valid = _order_custody_events([first, second])
+    assert ordered == []
+    assert links_valid is False
+
+
 def test_custody_chain_order_rejects_duplicate_event_hashes():
     evidence_id = uuid4()
     event = _event(evidence_id, uuid4(), None, "acquired", datetime.now(timezone.utc))
