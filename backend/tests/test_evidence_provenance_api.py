@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.postgres_main import app
 from app.models import EvidenceTransformation
-from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity
+from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity, _verify_storage_intent_object
 from app.api.v1.reports import _ordered_custody_export
 
 
@@ -308,3 +308,122 @@ def test_derivative_source_integrity_rejects_oversized_storage_stream_early():
     with pytest.raises(HTTPException) as captured:
         _verify_stored_file_integrity(Storage(), source)
     assert captured.value.status_code == 409
+
+
+
+def test_storage_intent_recovery_requires_exact_provider_version_and_verified_digest():
+    from fastapi import HTTPException
+    import pytest
+
+    payload = b"orphaned transformed bytes"
+    intent = SimpleNamespace(
+        id=uuid4(),
+        storage_backend="s3",
+        storage_key="tenant/investigation/derivative.bin",
+        expected_sha256=sha256(payload).hexdigest(),
+        expected_size_bytes=len(payload),
+    )
+
+    class Storage:
+        def __init__(self, content):
+            self.content = content
+            self.requested = None
+
+        def exists(self, key, version_id):
+            self.requested = (key, version_id)
+            return True
+
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            assert (key, version_id) == self.requested
+            yield self.content[:5]
+            yield self.content[5:]
+
+    storage = Storage(payload)
+    verified = _verify_storage_intent_object(storage, intent, "version-exact-7")
+    assert verified == {"sha256": sha256(payload).hexdigest(), "size_bytes": len(payload)}
+    assert storage.requested == (intent.storage_key, "version-exact-7")
+
+    with pytest.raises(HTTPException) as missing_version:
+        _verify_storage_intent_object(storage, intent, None)
+    assert missing_version.value.status_code == 422
+
+    with pytest.raises(HTTPException) as null_version:
+        _verify_storage_intent_object(storage, intent, "null")
+    assert null_version.value.status_code == 422
+
+
+def test_storage_intent_recovery_rejects_mismatch_and_oversized_content():
+    from fastapi import HTTPException
+    import pytest
+
+    expected = b"expected bytes"
+    intent = SimpleNamespace(
+        id=uuid4(),
+        storage_backend="filesystem",
+        storage_key="tenant/investigation/derivative.bin",
+        expected_sha256=sha256(expected).hexdigest(),
+        expected_size_bytes=len(expected),
+    )
+
+    class Storage:
+        def __init__(self, content):
+            self.content = content
+
+        def exists(self, key, version_id):
+            return True
+
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            yield self.content
+
+    with pytest.raises(HTTPException) as mismatch:
+        _verify_storage_intent_object(Storage(b"tampered bytes"), intent, None)
+    assert mismatch.value.status_code == 409
+
+    with pytest.raises(HTTPException) as too_large:
+        _verify_storage_intent_object(Storage(expected + b"x"), intent, None)
+    assert too_large.value.status_code == 409
+
+
+def test_storage_intent_recovery_rejects_missing_objects_and_invalid_metadata():
+    from fastapi import HTTPException
+    import pytest
+
+    intent = SimpleNamespace(
+        id=uuid4(),
+        storage_backend="filesystem",
+        storage_key="tenant/investigation/derivative.bin",
+        expected_sha256="g" * 64,
+        expected_size_bytes=5,
+    )
+
+    class MissingStorage:
+        def exists(self, key, version_id):
+            return False
+
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            raise AssertionError("Non deve leggere un oggetto assente")
+            yield b""
+
+    with pytest.raises(HTTPException) as invalid_metadata:
+        _verify_storage_intent_object(MissingStorage(), intent, None)
+    assert invalid_metadata.value.status_code == 409
+
+    intent.expected_sha256 = sha256(b"data").hexdigest()
+    with pytest.raises(HTTPException) as missing_object:
+        _verify_storage_intent_object(MissingStorage(), intent, None)
+    assert missing_object.value.status_code == 409
+
+
+def test_storage_write_intent_recovery_route_is_owner_mfa_protected_and_authenticated():
+    route = "/api/v1/evidence/storage-write-intents/{intent_id}/recover"
+    operation = app.openapi()["paths"][route]["post"]
+    assert operation["responses"]["201"]["description"] == "Successful Response"
+    response = TestClient(app).post(
+        route.format(intent_id=uuid4()),
+        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
+        json={
+            "confirmation": "ADOPT_VERIFIED_ORPHAN",
+            "notes": "Synthetic recovery test note",
+        },
+    )
+    assert response.status_code == 401
