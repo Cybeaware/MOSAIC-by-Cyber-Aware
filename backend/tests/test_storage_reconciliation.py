@@ -405,6 +405,41 @@ def test_write_intent_correlates_orphan_only_after_digest_and_size_inspection():
     assert result["unmatched_write_intents"] == []
 
 
+def test_write_intent_does_not_match_when_provider_inventory_size_is_inconsistent():
+    from app.security.storage_reconciliation import correlate_orphaned_write_intents
+
+    payload = b"expected normalized output"
+    digest = hashlib.sha256(payload).hexdigest()
+    key = "installation-a/case-1/normalized.bin"
+    intent = {
+        "intent_id": "intent-inventory-mismatch",
+        "output_file_id": "output-inventory-mismatch",
+        "key": key,
+        "expected_sha256": digest,
+        "expected_size_bytes": len(payload),
+    }
+    # I byte letti corrispondono all'intento, ma la dimensione pubblicata
+    # dall'inventario provider non corrisponde a quella effettiva.
+    orphan = {"key": key, "version_id": "v10", "size_bytes": len(payload) + 1}
+    inspection = {
+        "key": key,
+        "version_id": "v10",
+        "status": "size_mismatch",
+        "actual_hash": digest,
+        "actual_size_bytes": len(payload),
+    }
+
+    result = correlate_orphaned_write_intents(
+        [orphan],
+        [intent],
+        [inspection],
+        [EvidenceObjectVersion(key, "v10", len(payload) + 1, None)],
+    )
+
+    assert result["orphan_write_intent_matches"][0]["status"] == "inventory_metadata_mismatch"
+    assert result["orphan_write_intent_matches"][0]["automatic_recovery"] is False
+
+
 def test_write_intent_flags_digest_mismatch_and_unobserved_object_without_mutation():
     from app.security.storage_reconciliation import correlate_orphaned_write_intents
 
