@@ -41,7 +41,7 @@ python -m app.operations.backup_artifact create-manifest \
 
 python -m app.operations.backup_artifact verify \
   --manifest "<path-to-dump.manifest.json>" \
-  --backup "<path-to-dump>" \\
+  --backup "<path-to-dump>" \
   --installation-id "<expected-installation-uuid>"
 ```
 
