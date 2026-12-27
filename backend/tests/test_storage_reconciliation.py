@@ -369,3 +369,67 @@ def test_reconcile_installation_inspects_orphans_only_when_explicitly_requested(
     )
     assert filesystem_inspected["orphan_content_inspection"] == "completed"
     assert filesystem_inspected["orphan_content_checks"][0]["actual_hash"] == hashlib.sha256(payload).hexdigest()
+
+
+
+def test_write_intent_correlates_orphan_only_after_digest_and_size_inspection():
+    from app.security.storage_reconciliation import correlate_orphaned_write_intents
+
+    payload = b"durable intent output"
+    digest = hashlib.sha256(payload).hexdigest()
+    key = "installation-a/case-1/normalized.bin"
+    intent = {
+        "intent_id": "intent-1",
+        "output_file_id": "output-1",
+        "key": key,
+        "expected_sha256": digest,
+        "expected_size_bytes": len(payload),
+    }
+    orphan = {"key": key, "version_id": "v9", "size_bytes": len(payload)}
+    inspection = {
+        "key": key,
+        "version_id": "v9",
+        "status": "readable",
+        "actual_hash": digest,
+        "actual_size_bytes": len(payload),
+    }
+    result = correlate_orphaned_write_intents(
+        [orphan],
+        [intent],
+        [inspection],
+        [EvidenceObjectVersion(key, "v9", len(payload), None)],
+    )
+
+    assert result["orphan_write_intent_matches"][0]["status"] == "content_matches_intent"
+    assert result["orphan_write_intent_matches"][0]["automatic_recovery"] is False
+    assert result["unmatched_write_intents"] == []
+
+
+def test_write_intent_flags_digest_mismatch_and_unobserved_object_without_mutation():
+    from app.security.storage_reconciliation import correlate_orphaned_write_intents
+
+    key = "installation-a/case-1/normalized.bin"
+    intent = {
+        "intent_id": "intent-2",
+        "output_file_id": "output-2",
+        "key": key,
+        "expected_sha256": hashlib.sha256(b"expected").hexdigest(),
+        "expected_size_bytes": 8,
+    }
+    orphan = {"key": key, "version_id": None, "size_bytes": 8}
+    inspection = {
+        "key": key,
+        "version_id": None,
+        "status": "readable",
+        "actual_hash": hashlib.sha256(b"tampered").hexdigest(),
+        "actual_size_bytes": 8,
+    }
+    mismatch = correlate_orphaned_write_intents(
+        [orphan], [intent], [inspection],
+        [EvidenceObjectVersion(key, None, 8, None)],
+    )
+    assert mismatch["orphan_write_intent_matches"][0]["status"] == "digest_mismatch"
+
+    absent = correlate_orphaned_write_intents([], [intent], [], [])
+    assert absent["unmatched_write_intents"][0]["status"] == "object_not_observed"
+    assert absent["unmatched_write_intents"][0]["automatic_recovery"] is False
