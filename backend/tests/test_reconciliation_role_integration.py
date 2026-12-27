@@ -27,7 +27,11 @@ def test_reconciliation_role_is_read_only_and_cannot_bypass_rls():
                        has_table_privilege(current_user, 'evidence.evidence_files', 'SELECT') AS can_select,
                        has_table_privilege(current_user, 'evidence.evidence_files', 'INSERT') AS can_insert,
                        has_table_privilege(current_user, 'evidence.evidence_files', 'UPDATE') AS can_update,
-                       has_table_privilege(current_user, 'evidence.evidence_files', 'DELETE') AS can_delete
+                       has_table_privilege(current_user, 'evidence.evidence_files', 'DELETE') AS can_delete,
+                       has_table_privilege(current_user, 'evidence.storage_write_intents', 'SELECT') AS can_select_write_intents,
+                       has_table_privilege(current_user, 'evidence.storage_write_intents', 'INSERT') AS can_insert_write_intents,
+                       has_table_privilege(current_user, 'evidence.storage_write_intents', 'UPDATE') AS can_update_write_intents,
+                       has_table_privilege(current_user, 'evidence.storage_write_intents', 'DELETE') AS can_delete_write_intents
                 FROM pg_roles AS r
                 WHERE r.rolname = current_user
             """)).one()
@@ -38,8 +42,16 @@ def test_reconciliation_role_is_read_only_and_cannot_bypass_rls():
             assert role.can_insert is False
             assert role.can_update is False
             assert role.can_delete is False
+            assert role.can_select_write_intents is True
+            assert role.can_insert_write_intents is False
+            assert role.can_update_write_intents is False
+            assert role.can_delete_write_intents is False
+            # Senza mosaic.installation_id la policy FORCE RLS non espone righe.
             assert connection.execute(
                 text("SELECT count(*) FROM evidence.evidence_files")
+            ).scalar_one() == 0
+            assert connection.execute(
+                text("SELECT count(*) FROM evidence.storage_write_intents")
             ).scalar_one() == 0
 
         with pytest.raises(DBAPIError):
@@ -48,15 +60,28 @@ def test_reconciliation_role_is_read_only_and_cannot_bypass_rls():
                     text("UPDATE evidence.evidence_files SET storage_key='forbidden' WHERE false")
                 )
 
+        with pytest.raises(DBAPIError):
+            with reconciler.begin() as connection:
+                connection.execute(
+                    text("UPDATE evidence.storage_write_intents SET notes='forbidden' WHERE false")
+                )
+
         with admin.begin() as connection:
             grants = connection.execute(text("""
                 SELECT
                     has_table_privilege('mosaic_reconciler', 'evidence.evidence_files', 'SELECT'),
                     has_table_privilege('mosaic_reconciler', 'evidence.evidence_files', 'INSERT'),
                     has_table_privilege('mosaic_reconciler', 'evidence.evidence_files', 'UPDATE'),
-                    has_table_privilege('mosaic_reconciler', 'evidence.evidence_files', 'DELETE')
+                    has_table_privilege('mosaic_reconciler', 'evidence.evidence_files', 'DELETE'),
+                    has_table_privilege('mosaic_reconciler', 'evidence.storage_write_intents', 'SELECT'),
+                    has_table_privilege('mosaic_reconciler', 'evidence.storage_write_intents', 'INSERT'),
+                    has_table_privilege('mosaic_reconciler', 'evidence.storage_write_intents', 'UPDATE'),
+                    has_table_privilege('mosaic_reconciler', 'evidence.storage_write_intents', 'DELETE')
             """)).one()
-            assert grants == (True, False, False, False)
+            assert grants == (
+                True, False, False, False,
+                True, False, False, False,
+            )
     finally:
         reconciler.dispose()
         admin.dispose()
