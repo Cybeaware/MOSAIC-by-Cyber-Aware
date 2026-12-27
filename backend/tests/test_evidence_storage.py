@@ -486,3 +486,32 @@ def test_s3_object_version_inventory_fails_closed_without_next_page_markers():
     with pytest.raises(RuntimeError, match="marker per la pagina successiva"):
         list(storage.iter_object_versions("tenant/evidence"))
 
+def test_s3_object_version_inventory_rejects_repeated_pagination_markers():
+    class RepeatingMarkerS3(FakeS3):
+        def __init__(self):
+            super().__init__()
+            self.page_calls = 0
+
+        def list_object_versions(self, **kwargs):
+            self.page_calls += 1
+            return {
+                "Versions": [],
+                "DeleteMarkers": [],
+                "IsTruncated": True,
+                "NextKeyMarker": "tenant/evidence/file.bin",
+                "NextVersionIdMarker": "version-1",
+            }
+
+    client = RepeatingMarkerS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+
+    with pytest.raises(RuntimeError, match="marker di paginazione ripetuti"):
+        list(storage.iter_object_versions("tenant/evidence"))
+
+    assert client.page_calls == 2
+
