@@ -213,7 +213,7 @@ def test_postgres_serializes_concurrent_derivative_adoption_and_custody_event():
                         (id, evidence_id, installation_id, actor_type, actor_reference,
                          event_type, occurred_at, details, previous_hash, event_hash)
                     VALUES (:id, :evidence, :installation, 'system', 'ci-concurrency',
-                            'evidence_derivative_created', :occurred_at, :details,
+                            'evidence_derivative_created', :occurred_at, CAST(:details AS jsonb),
                             NULL, :event_hash)
                 """), {"id": event_id, "evidence": evidence_id,
                        "installation": installation_id, "occurred_at": occurred_at,
