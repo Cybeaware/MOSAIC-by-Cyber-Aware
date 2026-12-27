@@ -215,6 +215,8 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
     tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
     tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
     configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_attestation: Mapped[str] = mapped_column(String(100), nullable=False, default="operator_declared_external_execution")
+    runner_image_digest: Mapped[str | None] = mapped_column(String(255), nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
