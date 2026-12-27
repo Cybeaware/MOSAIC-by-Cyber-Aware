@@ -332,6 +332,25 @@ def test_derivative_source_integrity_rejects_oversized_storage_stream_early():
 
 
 
+def test_storage_recovery_notes_must_be_nonblank_and_are_normalized():
+    import pytest
+    from pydantic import ValidationError
+    from app.api.v1.evidence import EvidenceStorageRecoveryRequest
+
+    valid = EvidenceStorageRecoveryRequest(
+        confirmation="ADOPT_VERIFIED_ORPHAN",
+        notes="   Recovery approved after digest verification   ",
+    )
+    assert valid.notes == "Recovery approved after digest verification"
+
+    for notes in ("          ", "short"):
+        with pytest.raises(ValidationError):
+            EvidenceStorageRecoveryRequest(
+                confirmation="ADOPT_VERIFIED_ORPHAN",
+                notes=notes,
+            )
+
+
 def test_storage_intent_recovery_accepts_only_the_pinned_builtin_transform_identity():
     import pytest
     from fastapi import HTTPException
