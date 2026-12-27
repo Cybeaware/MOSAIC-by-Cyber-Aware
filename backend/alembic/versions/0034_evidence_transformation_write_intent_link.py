@@ -1,6 +1,6 @@
 """Link committed evidence transformations to their durable storage intent.
 
-Revision ID: 0034_evidence_transformation_write_intent_link
+Revision ID: 0034_transform_write_intent
 """
 from alembic import op
 import sqlalchemy as sa
