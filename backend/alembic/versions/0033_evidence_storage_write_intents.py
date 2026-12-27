@@ -1,6 +1,6 @@
 """Persist immutable evidence storage write intents before object upload.
 
-Revision ID: 0033_evidence_storage_write_intents
+Revision ID: 0033_storage_write_intents
 """
 from alembic import op
 import sqlalchemy as sa
