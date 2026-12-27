@@ -619,6 +619,23 @@ def test_transform_finalization_serializes_against_manual_orphan_recovery():
     assert "Il derivato è già stato adottato tramite recupero." in source
 
 
+
+def test_manual_recovery_and_automatic_transform_share_lock_order():
+    import inspect
+    from app.api.v1.evidence import (
+        execute_evidence_transformation,
+        recover_evidence_storage_write_intent,
+    )
+
+    for operation in (recover_evidence_storage_write_intent, execute_evidence_transformation):
+        source = inspect.getsource(operation)
+        intent_lock = source.index("select(EvidenceStorageWriteIntent)")
+        evidence_lock = source.index("select(Evidence).where(")
+        assert intent_lock < evidence_lock
+        assert ".with_for_update()" in source[intent_lock:evidence_lock]
+        assert ".with_for_update()" in source[evidence_lock:]
+
+
 def test_storage_object_content_verification_uses_exact_s3_version_and_checks_digest():
     import pytest
     from fastapi import HTTPException
