@@ -4,7 +4,7 @@ Revision ID: 0029_graph_identifier_lookup_index
 """
 from alembic import op
 
-revision = "0029_graph_identifier_lookup_index"
+revision = "0029_graph_identifier"
 down_revision = "0028_data_residency_regions"
 branch_labels = None
 depends_on = None
