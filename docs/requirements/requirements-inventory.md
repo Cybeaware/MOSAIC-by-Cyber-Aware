@@ -489,6 +489,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 
 ### Verifica del recupero S3 su VersionId esatto — 27/12/2026
+- L'iteratore interrompe ora anche le paginazioni che ripetono una coppia `KeyMarker`/`VersionIdMarker`, evitando loop infiniti o inventari bloccati su provider difettosi. Un test controlla il rifiuto dopo il rilevamento della coppia ripetuta.
 - Estesi i test dell'inventario versioni S3: paginazione con `KeyMarker` e `VersionIdMarker`, inclusione esplicita dei delete marker e arresto fail-closed se il provider dichiara una pagina successiva senza marker validi.
 
 - Aggiunto un test che usa l'adapter S3 e un provider sintetico versionato: scrive due contenuti differenti sulla stessa object key e conserva i rispettivi VersionId.
