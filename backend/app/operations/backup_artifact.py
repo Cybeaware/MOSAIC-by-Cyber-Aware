@@ -134,7 +134,11 @@ def create_manifest(backup_path: str, output_path: str, installation_id: str) ->
     return manifest
 
 
-def verify_manifest(manifest_path: str, backup_path: str) -> dict:
+def verify_manifest(
+    manifest_path: str,
+    backup_path: str,
+    expected_installation_id: str | None = None,
+) -> dict:
     manifest_file = _regular_file(manifest_path)
     backup = _regular_file(backup_path)
     try:
@@ -142,6 +146,13 @@ def verify_manifest(manifest_path: str, backup_path: str) -> dict:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("Il manifest non contiene JSON UTF-8 valido.") from exc
     manifest = _validate_manifest(raw_manifest)
+    if expected_installation_id is not None:
+        try:
+            expected_installation = str(UUID(expected_installation_id))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Installation ID atteso non valido.") from exc
+        if manifest["installation_id"] != expected_installation:
+            raise ValueError("Installation ID del manifest diverso da quello atteso.")
     if backup.name != manifest["artifact"]:
         raise ValueError("Il nome del backup non corrisponde all'artefatto dichiarato nel manifest.")
     expected_size = manifest["size_bytes"]
@@ -176,13 +187,14 @@ def main() -> int:
     verify = sub.add_parser("verify")
     verify.add_argument("--manifest", required=True)
     verify.add_argument("--backup", required=True)
+    verify.add_argument("--installation-id", required=True)
     args = parser.parse_args()
     try:
         if args.command == "create-manifest":
             result = create_manifest(args.backup, args.output, args.installation_id)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
-        result = verify_manifest(args.manifest, args.backup)
+        result = verify_manifest(args.manifest, args.backup, args.installation_id)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["status"] == "verified" else 2
     except (OSError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
