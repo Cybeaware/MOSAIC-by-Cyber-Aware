@@ -113,11 +113,30 @@ class FilesystemEvidenceStorage:
                 shutil.copyfileobj(input_stream, output_stream, length=DEFAULT_CHUNK_BYTES)
                 output_stream.flush()
                 os.fsync(output_stream.fileno())
-            os.replace(temporary, target)
+            # Pubblicazione atomica senza sostituzione: os.replace() potrebbe
+            # sovrascrivere un oggetto già scritto da un tentativo precedente.
+            # Il link hard-link è creato solo se il nome target non esiste.
+            os.link(temporary, target)
+            temporary.unlink()
+            if os.name == "posix":
+                directory_fd = os.open(target.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
             try:
                 source.unlink(missing_ok=True)
             except Exception:
+                # Il target è stato creato da questa invocazione; in caso di
+                # staging non rimovibile si tenta il rollback locale, senza
+                # toccare eventuali oggetti preesistenti.
                 target.unlink(missing_ok=True)
+                if os.name == "posix":
+                    directory_fd = os.open(target.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
                 raise
         except Exception:
             temporary.unlink(missing_ok=True)
