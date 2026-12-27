@@ -269,6 +269,7 @@ def test_orphan_inspection_calculates_sha256_and_size_without_expected_digest():
         "actual_hash": hashlib.sha256(payload).hexdigest(),
         "listed_size_bytes": len(payload),
         "actual_size_bytes": len(payload),
+        "bytes_inspected": len(payload),
         "last_modified": None,
     }]
 
@@ -290,6 +291,76 @@ def test_orphan_inspection_flags_size_mismatch_without_claiming_hash_match():
     assert result[0]["actual_hash"] == hashlib.sha256(b"actual bytes").hexdigest()
     assert result[0]["listed_size_bytes"] == 99
     assert result[0]["actual_size_bytes"] == len(b"actual bytes")
+
+
+def test_orphan_inspection_enforces_per_object_and_total_byte_budgets():
+    from app.security.storage_reconciliation import _inspect_orphaned_contents
+
+    key_a = "installation-a/case-1/large-a.bin"
+    key_b = "installation-a/case-1/large-b.bin"
+
+    class CountingStorage:
+        def __init__(self):
+            self.reads = []
+
+        def iter_chunks(self, key, version_id=None):
+            self.reads.append((key, version_id))
+            yield b"123456"
+            yield b"7890"
+
+    storage = CountingStorage()
+    result = _inspect_orphaned_contents(
+        storage,
+        [
+            {"key": key_a, "version_id": "v1", "size_bytes": 10, "last_modified": None},
+            {"key": key_b, "version_id": "v2", "size_bytes": 10, "last_modified": None},
+        ],
+        max_object_bytes=20,
+        max_total_bytes=12,
+    )
+
+    assert result[0]["status"] == "readable"
+    assert result[0]["bytes_inspected"] == 10
+    assert result[1]["status"] == "inspection_budget_exceeded"
+    assert result[1]["bytes_inspected"] == 0
+    assert storage.reads == [(key_a, "v1")]
+
+    too_large_storage = CountingStorage()
+    too_large = _inspect_orphaned_contents(
+        too_large_storage,
+        [{"key": key_a, "version_id": "v1", "size_bytes": 21, "last_modified": None}],
+        max_object_bytes=20,
+        max_total_bytes=100,
+    )
+    assert too_large[0]["status"] == "inspection_limit_exceeded"
+    assert too_large[0]["actual_hash"] is None
+    assert too_large_storage.reads == []
+
+
+def test_orphan_inspection_stops_if_actual_stream_exceeds_object_limit():
+    from app.security.storage_reconciliation import _inspect_orphaned_contents
+
+    class OversizedStream:
+        def __init__(self):
+            self.yielded = 0
+
+        def iter_chunks(self, key, version_id=None):
+            self.yielded += 1
+            yield b"123456"
+            self.yielded += 1
+            yield b"789012"
+
+    storage = OversizedStream()
+    result = _inspect_orphaned_contents(
+        storage,
+        [{"key": "installation-a/case-1/object.bin", "version_id": "v1", "size_bytes": 1, "last_modified": None}],
+        max_object_bytes=8,
+        max_total_bytes=100,
+    )
+    assert result[0]["status"] == "inspection_limit_exceeded"
+    assert result[0]["actual_hash"] is None
+    assert result[0]["bytes_inspected"] == 6
+    assert storage.yielded == 2
 
 
 def test_orphan_inspection_reports_read_errors_without_mutating_storage():
