@@ -488,6 +488,8 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 
 ### Verifica della catena di custodia durante il replay idempotente — 27/12/2026
+- Aggiunto un test d'integrazione del pacchetto ZIP che costruisce l'indice di provenienza, genera l'export e riapre `report.json`, `evidence-manifest.json` e `manifest.json`: verifica che attestazione container, digest immagine, write intent e arco `transformed_into` sopravvivano senza perdita o riscrittura.
+
 - Corretto anche l'endpoint JSON `GET /api/v1/evidence/{id}/provenance`: non etichetta più tutte le trasformazioni come esecuzioni esterne. Esporta l'attestazione realmente registrata, il digest dell'immagine runner e il collegamento all'intento di scrittura; i record storici senza intento continuano a restituire `null` per `write_intent_id`.
 
 - Aggiunto `backend/tests/test_evidence_concurrency_integration.py`, eseguito sul PostgreSQL 16 della CI: due thread contendono lo stesso `storage_write_intent`, acquisiscono il lock transazionale nello stesso ordine previsto dagli endpoint, e verificano che venga registrato un solo file derivato, una sola trasformazione collegata e un solo evento custody. Il test crea e rimuove dati sintetici in una transazione amministrativa isolata.
