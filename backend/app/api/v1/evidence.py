@@ -154,7 +154,7 @@ def _verify_storage_object_content(
     if storage_backend == "filesystem" and version_id is not None:
         raise HTTPException(status_code=422, detail="Il filesystem non supporta version ID.")
     if storage_backend == "s3" and (
-        not version_id or version_id.strip().lower() == "null"
+        not version_id or not version_id.strip() or version_id.strip().lower() == "null"
     ):
         raise HTTPException(status_code=422, detail="Per S3 è obbligatorio il VersionId esatto.")
     exact_version_id = version_id.strip() if version_id is not None else None
