@@ -12,6 +12,9 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import os
+import re
+import tempfile
 from uuid import UUID
 
 
@@ -47,6 +50,37 @@ def _validate_custom_archive(path: Path) -> None:
         raise ValueError("pg_restore --list non riconosce un archivio custom valido.")
 
 
+def _validate_manifest(manifest: object) -> dict:
+    if not isinstance(manifest, dict):
+        raise ValueError("Il manifest deve essere un oggetto JSON.")
+    if manifest.get("format") != "mosaic-postgresql-backup-manifest-v1":
+        raise ValueError("Formato manifest non supportato.")
+    try:
+        installation_id = str(UUID(manifest["installation_id"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Installation ID mancante o non valido nel manifest.") from exc
+    if manifest.get("hash_algorithm") != "sha256":
+        raise ValueError("Algoritmo digest del manifest non supportato.")
+    expected_hash = manifest.get("sha256")
+    if not isinstance(expected_hash, str) or re.fullmatch(r"[0-9a-f]{64}", expected_hash) is None:
+        raise ValueError("Digest SHA-256 del manifest non valido.")
+    expected_size = manifest.get("size_bytes")
+    if isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size <= 0:
+        raise ValueError("Dimensione backup del manifest non valida.")
+    artifact = manifest.get("artifact")
+    if not isinstance(artifact, str) or not artifact or Path(artifact).name != artifact:
+        raise ValueError("Nome artefatto nel manifest non valido.")
+    if manifest.get("archive_validation") != "pg_restore_list_success":
+        raise ValueError("Il manifest non attesta una validazione archivio supportata.")
+    try:
+        generated_at = datetime.fromisoformat(str(manifest["generated_at"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Timestamp generazione manifest non valido.") from exc
+    if generated_at.tzinfo is None:
+        raise ValueError("Il timestamp del manifest deve includere il fuso orario.")
+    return {**manifest, "installation_id": installation_id}
+
+
 def create_manifest(backup_path: str, output_path: str, installation_id: str) -> dict:
     installation = UUID(installation_id)
     backup = _regular_file(backup_path)
@@ -67,27 +101,46 @@ def create_manifest(backup_path: str, output_path: str, installation_id: str) ->
             "Questo comando non crea, cifra, trasferisce o ripristina backup.",
         ],
     }
-    destination = Path(output_path).expanduser().resolve()
+    destination_input = Path(output_path).expanduser()
+    if destination_input.is_symlink():
+        raise ValueError("Il percorso di output del manifest non può essere un symlink.")
+    destination = destination_input.resolve()
+    if destination == backup:
+        raise ValueError("Il manifest non può sovrascrivere l'artefatto backup.")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(destination.name + ".partial")
-    temporary.write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(destination)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".partial", dir=destination.parent
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as temporary:
+            temporary.write(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\\n")
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_name, destination)
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except FileNotFoundError:
+            pass
+        raise
     return manifest
 
 
 def verify_manifest(manifest_path: str, backup_path: str) -> dict:
     manifest_file = _regular_file(manifest_path)
     backup = _regular_file(backup_path)
-    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    if manifest.get("format") != "mosaic-postgresql-backup-manifest-v1":
-        raise ValueError("Formato manifest non supportato.")
-    if manifest.get("hash_algorithm") != "sha256":
-        raise ValueError("Algoritmo digest del manifest non supportato.")
-    expected_size = manifest.get("size_bytes")
+    try:
+        raw_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Il manifest non contiene JSON UTF-8 valido.") from exc
+    manifest = _validate_manifest(raw_manifest)
+    if backup.name != manifest["artifact"]:
+        raise ValueError("Il nome del backup non corrisponde all'artefatto dichiarato nel manifest.")
+    expected_size = manifest["size_bytes"]
     actual_size = backup.stat().st_size
     actual_hash = _sha256(backup)
     size_matches = actual_size == expected_size
-    hash_matches = actual_hash == manifest.get("sha256")
+    hash_matches = actual_hash == manifest["sha256"]
     archive_valid = False
     if size_matches and hash_matches:
         _validate_custom_archive(backup)
@@ -99,9 +152,9 @@ def verify_manifest(manifest_path: str, backup_path: str) -> dict:
         "archive_valid": archive_valid,
         "expected_size_bytes": expected_size,
         "actual_size_bytes": actual_size,
-        "expected_sha256": manifest.get("sha256"),
+        "expected_sha256": manifest["sha256"],
         "actual_sha256": actual_hash,
-        "installation_id": manifest.get("installation_id"),
+        "installation_id": manifest["installation_id"],
     }
 
 
