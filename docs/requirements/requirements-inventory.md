@@ -477,3 +477,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La pubblicazione hard-link richiede che staging e target siano nello stesso filesystem; sono creati nella stessa directory. Se il filesystem non supporta hard-link, l'operazione fallisce in modo conservativo anziché ricadere su una sostituzione.
 - Aggiunto un test che ripete un upload sulla stessa chiave e verifica che il file precedente resti identico, il nuovo staging resti disponibile e il temporaneo venga pulito.
 - Restano da eseguire i test nel runner CI e una prova d'integrazione sul filesystem effettivamente usato in deployment; la semantica e il supporto hard-link dipendono dal filesystem/volume sottostante.
+
+
+### Hardening dei confini di upload S3 e dei riferimenti VersionId — 27/12/2026
+- Il provider S3 rifiuta ora VersionId assente, vuoto, composto da soli spazi o uguale a `null` (anche con maiuscole/minuscole e spazi esterni) quando il versioning è richiesto. Non elimina l'oggetto PUT: senza un riferimento esatto resta un candidato orfano da esaminare.
+- Anche le letture puntuali `head_object` e `get_object` rifiutano VersionId vuoti o `null`, invece di accettare un identificatore ambiguo. L'assenza di VersionId resta ammessa solo per operazioni esplicitamente non puntuali, non per il recupero amministrativo.
+- Se il PUT S3 riesce ma la rimozione dello staging fallisce, l'adapter conserva l'errore e non tenta alcun delete remoto. La versione restituita dal provider resta leggibile tramite VersionId; l'intento durevole, scritto prima del PUT, permette al reconciler di rilevare l'oggetto orfano.
+- Se la risposta del PUT non contiene un VersionId utilizzabile, lo staging locale viene mantenuto e non viene creato un riferimento DB al file. Un eventuale oggetto remoto rimane intatto per la riconciliazione; nessun tentativo automatico di cancellazione o adozione viene effettuato.
+- Test aggiunti per VersionId null/blank, letture esatte e fallimento simulato della pulizia dello staging dopo un PUT riuscito. I test sono stati aggiunti ma devono ancora essere eseguiti nel CI e su un provider S3 reale compatibile.
