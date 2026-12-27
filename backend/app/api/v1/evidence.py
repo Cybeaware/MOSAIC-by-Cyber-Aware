@@ -17,7 +17,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select, text
@@ -669,6 +669,61 @@ async def create_evidence_derivative(
         "transformation_execution": "externally_performed_and_actor_declared",
     }
 
+
+
+@router.get("/api/v1/evidence/storage-write-intents/recovery-candidates")
+def list_evidence_storage_recovery_candidates(
+    limit: int = Query(default=50, ge=1, le=100),
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Elenca intenti non ancora adottati visibili all'Owner; non ispeziona né muta lo storage."""
+    _require_storage_recovery_owner(actor)
+    rows = db.scalars(
+        select(EvidenceStorageWriteIntent)
+        .outerjoin(
+            EvidenceFile,
+            EvidenceFile.id == EvidenceStorageWriteIntent.output_file_id,
+        )
+        .where(
+            EvidenceStorageWriteIntent.installation_id == actor.installation_id,
+            EvidenceFile.id.is_(None),
+        )
+        .order_by(
+            EvidenceStorageWriteIntent.created_at.desc(),
+            EvidenceStorageWriteIntent.id.desc(),
+        )
+        .limit(limit)
+    ).all()
+
+    candidates = []
+    for intent in rows:
+        try:
+            _evidence_context(db, actor, str(intent.evidence_id), "evidence.upload")
+        except HTTPException as exc:
+            if exc.status_code in {403, 404}:
+                continue
+            raise
+        candidates.append({
+            "intent_id": str(intent.id),
+            "evidence_id": str(intent.evidence_id),
+            "source_file_id": str(intent.source_file_id),
+            "output_file_id": str(intent.output_file_id),
+            "storage_backend": intent.storage_backend,
+            "storage_key": intent.storage_key,
+            "expected_sha256": intent.expected_sha256,
+            "expected_size_bytes": intent.expected_size_bytes,
+            "tool_name": intent.tool_name,
+            "tool_version": intent.tool_version,
+            "created_at": intent.created_at,
+            "status": "requires_manual_storage_verification",
+        })
+    return {
+        "installation_id": str(actor.installation_id),
+        "count": len(candidates),
+        "read_only": True,
+        "candidates": candidates,
+    }
 
 
 @router.post(
