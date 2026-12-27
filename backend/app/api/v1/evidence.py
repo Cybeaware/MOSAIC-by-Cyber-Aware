@@ -1871,7 +1871,9 @@ def get_evidence_provenance(
                 "notes": item.notes,
                 "actor_reference": item.actor_reference,
                 "created_at": item.created_at,
-                "execution_attestation": "operator_declared_external_execution",
+                "execution_attestation": item.execution_attestation,
+                "runner_image_digest": item.runner_image_digest,
+                "write_intent_id": str(item.write_intent_id) if item.write_intent_id else None,
             } for item in transformations
         ],
         "validations": [
