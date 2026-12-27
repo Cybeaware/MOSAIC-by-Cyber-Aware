@@ -143,3 +143,50 @@ def test_report_activity_chain_integrity_detects_broken_links_and_hashes():
     assert invalid["valid"] is False
     assert invalid["verified_count"] == 1
     assert any(item["code"] == "event_hash_mismatch" for item in invalid["findings"])
+
+
+
+def test_provenance_index_links_evidence_files_observations_and_entities_deterministically():
+    from uuid import uuid4
+
+    from app.api.v1.reports import _build_provenance_index
+
+    evidence_id, file_id, entity_id, observation_id = [str(uuid4()) for _ in range(4)]
+    report = {
+        "evidence": [{
+            "id": evidence_id, "title": "Synthetic evidence",
+            "files": [{
+                "id": file_id, "role": "original", "filename": "sample.txt",
+                "content_hash": "a" * 64,
+            }],
+            "transformations": [],
+        }],
+        "entities": [{
+            "id": entity_id, "entity_type": "domain",
+            "display_label": "example.test", "resolution_status": "under_review",
+        }],
+        "observations": [{
+            "id": observation_id, "entity_id": entity_id, "evidence_id": evidence_id,
+            "observation_kind": "suggestion", "confidence": 0.5,
+            "source_reference": "job:synthetic",
+        }],
+        "relationships": [],
+        "correlations": [],
+    }
+
+    first = _build_provenance_index(report)
+    second = _build_provenance_index(report)
+    assert first == second
+    assert first["summary"] == {
+        "node_count": 4, "edge_count": 3, "evidence_count": 1,
+        "file_count": 1, "entity_count": 1, "observation_count": 1,
+        "relationship_count": 0, "correlation_count": 0,
+    }
+    assert {
+        (item["source"], item["target"], item["relation"])
+        for item in first["edges"]
+    } == {
+        (f"evidence:{evidence_id}", f"file:{file_id}", "contains_file"),
+        (f"evidence:{evidence_id}", f"observation:{observation_id}", "supports_observation"),
+        (f"observation:{observation_id}", f"entity:{entity_id}", "describes_entity"),
+    }
