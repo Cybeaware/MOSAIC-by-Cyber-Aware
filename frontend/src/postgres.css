@@ -200,3 +200,28 @@
 .pg-activity-content p{margin:5px 0}
 .pg-activity-content small{display:block;overflow-wrap:anywhere;line-height:1.5}
 .pg-activity-content code{display:block;margin-top:6px;font-size:9px;color:#7f9cc8;overflow-wrap:anywhere}
+
+
+/* Investigation provenance explorer */
+.pg-provenance-explorer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 18px;
+}
+.pg-provenance-column { min-width: 0; }
+.pg-provenance-column h3 {
+  margin: 0 0 12px;
+  color: var(--pg-text, inherit);
+  font-size: 13px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.pg-provenance-column .pg-module { align-items: flex-start; }
+.pg-provenance-column code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  .pg-provenance-explorer { grid-template-columns: minmax(0, 1fr); }
+}
