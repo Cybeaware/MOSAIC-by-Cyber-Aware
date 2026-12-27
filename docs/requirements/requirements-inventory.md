@@ -526,3 +526,8 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La creazione rifiuta output symlink e sovrascrittura del dump, usa un temporaneo esclusivo nella stessa directory con permessi restrittivi, fsync e replace atomico; i temporanei sono rimossi in caso di errore.
 - Test aggiunti per digest malformato, nome artefatto diverso, symlink/overwrite, JSON atomico e metadati firma non autenticabili. Esecuzione locale/CI da confermare: i runner GitHub osservati non hanno ricevuto job (runner_id=0, steps vuoti).
 - Limite invariato: manifest non firmato, nessun restore reale o verifica di completezza DB/storage; la prova end-to-end di disaster recovery resta aperta.
+
+### Hardening gate post-restore — 27/12/2026
+- Il parser dello snapshot indipendente rifiuta symlink e percorsi non regolari, file oltre 10 MiB, record non-oggetto, ID duplicati nel deletion registry o nei legal hold, target type/stati non validi e UUID non validi.
+- Restano obbligatori timestamp timezone-aware, corrispondenza installation ID e confronto di identità/stato. Il gate rimane read-only e non autorizza mai il cutover automatico.
+- Test aggiunti per ID duplicati nelle due raccolte e superamento del limite dimensionale. Test CI non verificabili finché i runner non eseguono i job.
