@@ -113,7 +113,7 @@ def create_manifest(backup_path: str, output_path: str, installation_id: str) ->
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as temporary:
-            temporary.write(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\\n")
+            temporary.write(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
             temporary.flush()
             os.fsync(temporary.fileno())
         os.replace(temporary_name, destination)
