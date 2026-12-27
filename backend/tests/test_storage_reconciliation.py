@@ -671,3 +671,33 @@ def test_reconcile_shares_orphan_inspection_budget_across_storage_providers(monk
     assert s3["orphan_content_checks"][0]["status"] == "inspection_budget_exceeded"
     assert s3["orphan_content_checks"][0]["bytes_inspected"] == 0
     assert storage.reads == [("00000000-0000-0000-0000-000000000001/orphan.bin", None)]
+
+
+def test_inventory_flags_duplicate_provider_versions_and_metadata_conflicts():
+    moment = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
+    key = "installation-a/case-1/evidence.bin"
+    observed = [
+        EvidenceObjectVersion(key, "version-1", 10, moment),
+        EvidenceObjectVersion(key, "version-1", 11, moment),
+    ]
+
+    result = compare_object_inventory({(key, "version-1")}, observed)
+
+    assert result["observed_version_count"] == 2
+    assert result["duplicate_observations"] == [{
+        "key": key,
+        "version_id": "version-1",
+        "observation_count": 2,
+        "metadata_conflict": True,
+    }]
+
+
+def test_inventory_duplicate_observation_with_same_metadata_is_still_reported():
+    moment = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
+    key = "installation-a/case-1/evidence.bin"
+    item = EvidenceObjectVersion(key, "version-1", 10, moment)
+
+    result = compare_object_inventory({(key, "version-1")}, [item, item])
+
+    assert result["duplicate_observations"][0]["metadata_conflict"] is False
+    assert result["duplicate_observations"][0]["observation_count"] == 2
