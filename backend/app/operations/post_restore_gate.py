@@ -93,7 +93,13 @@ def _load_snapshot(path: str) -> dict:
     if not isinstance(data, dict) or data.get("format") != SNAPSHOT_FORMAT:
         raise ValueError("Formato export registro esterno non supportato.")
     UUID(data["installation_id"])
-    exported_at = datetime.fromisoformat(data["exported_at"].replace("Z", "+00:00"))
+    exported_at_value = data.get("exported_at")
+    if not isinstance(exported_at_value, str):
+        raise ValueError("exported_at deve essere una stringa ISO 8601.")
+    try:
+        exported_at = datetime.fromisoformat(exported_at_value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("exported_at non è un timestamp ISO 8601 valido.") from exc
     if exported_at.tzinfo is None:
         raise ValueError("exported_at deve includere il fuso orario.")
     if not isinstance(data.get("entries"), list) or not isinstance(data.get("active_legal_holds"), list):
