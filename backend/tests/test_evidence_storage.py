@@ -241,6 +241,33 @@ def test_s3_storage_can_be_explicitly_configured_without_bucket_versioning(tmp_p
     assert stored.version_id == "version-1"
 
 
+@pytest.mark.parametrize("invalid_version_id", [None, "", "   ", "null", " NULL "])
+def test_s3_storage_rejects_missing_or_blank_version_id_without_cleanup(tmp_path, invalid_version_id):
+    class InvalidVersionS3(FakeS3):
+        def put_object(self, **kwargs):
+            super().put_object(**kwargs)
+            return {"VersionId": invalid_version_id}
+
+    client = InvalidVersionS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+    source = tmp_path / "untracked.bin"
+    source.write_bytes(b"retain staging for safe recovery")
+    with pytest.raises(RuntimeError, match="VersionId"):
+        storage.store_file(
+            source,
+            "installation/investigation/file.bin",
+            content_type="application/octet-stream",
+            sha256_hex=sha256(source.read_bytes()).hexdigest(),
+        )
+    assert source.exists() is True
+    assert not any(call[0] == "delete_object" for call in client.calls)
+
+
 def test_storage_factory_builds_s3_adapter_from_environment(monkeypatch):
     from app.storage import evidence as storage_module
 
