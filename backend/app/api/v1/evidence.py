@@ -832,6 +832,11 @@ def recover_evidence_storage_write_intent(
     if source.storage_backend != intent.storage_backend:
         raise HTTPException(status_code=409, detail="Provider sorgente e intento non coerenti.")
     _verify_storage_intent_transform(intent)
+    if source.file_role not in {"original", "normalized", "derivative"}:
+        raise HTTPException(status_code=409, detail="Ruolo del file sorgente non valido.")
+    root_original_id = source.id if source.file_role == "original" else source.original_file_id
+    if root_original_id is None:
+        raise HTTPException(status_code=409, detail="Lineage del file sorgente incompleta.")
 
     existing_output = db.scalar(
         select(EvidenceFile).where(
@@ -850,9 +855,7 @@ def recover_evidence_storage_write_intent(
             raise HTTPException(status_code=409, detail="L'intento risulta adottato solo parzialmente; revisione amministrativa necessaria.")
         expected_file_fields = (
             existing_output.evidence_id == evidence.id
-            and existing_output.original_file_id == (
-                source.id if source.file_role == "original" else source.original_file_id
-            )
+            and existing_output.original_file_id == root_original_id
             and existing_output.storage_backend == intent.storage_backend
             and existing_output.storage_key == intent.storage_key
             and existing_output.storage_version_id == payload.storage_version_id
@@ -873,6 +876,7 @@ def recover_evidence_storage_write_intent(
         if not (expected_file_fields and expected_transformation_fields):
             raise HTTPException(status_code=409, detail="I record associati all'intento non corrispondono: recupero bloccato.")
         storage = _storage_or_503(intent.storage_backend)
+        _verify_stored_file_integrity(storage, source)
         verified_existing = _verify_storage_intent_object(
             storage,
             intent,
@@ -906,11 +910,7 @@ def recover_evidence_storage_write_intent(
         intent,
         payload.storage_version_id,
     )
-    if source.file_role not in {"original", "normalized", "derivative"}:
-        raise HTTPException(status_code=409, detail="Ruolo del file sorgente non valido.")
-    root_original_id = source.id if source.file_role == "original" else source.original_file_id
-    if root_original_id is None:
-        raise HTTPException(status_code=409, detail="Lineage del file sorgente incompleta.")
+    _verify_stored_file_integrity(storage, source)
 
     # Lock condiviso con gli endpoint di creazione derivati: evita versioni duplicate.
     db.scalar(
