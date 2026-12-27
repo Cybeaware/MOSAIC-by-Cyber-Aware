@@ -311,6 +311,34 @@ def test_derivative_source_integrity_rejects_oversized_storage_stream_early():
 
 
 
+def test_storage_intent_recovery_accepts_only_the_pinned_builtin_transform_identity():
+    import pytest
+    from fastapi import HTTPException
+    from app.api.v1.evidence import _verify_storage_intent_transform
+
+    valid = SimpleNamespace(
+        tool_name="mosaic.text_utf8_normalize",
+        tool_version="1.0.0",
+        execution_attestation="docker_allowlisted_no_network_readonly_root",
+        runner_image_digest="sha256:" + "a" * 64,
+        configuration_sha256="b" * 64,
+    )
+    _verify_storage_intent_transform(valid)
+
+    for field, value in (
+        ("tool_name", "arbitrary.shell.command"),
+        ("tool_version", "9.9.9"),
+        ("execution_attestation", "operator_declared_external_execution"),
+        ("runner_image_digest", "mutable:latest"),
+        ("configuration_sha256", "not-a-digest"),
+    ):
+        candidate = SimpleNamespace(**vars(valid))
+        setattr(candidate, field, value)
+        with pytest.raises(HTTPException) as rejected:
+            _verify_storage_intent_transform(candidate)
+        assert rejected.value.status_code == 409
+
+
 def test_storage_intent_recovery_requires_exact_provider_version_and_verified_digest():
     from fastapi import HTTPException
     import pytest
