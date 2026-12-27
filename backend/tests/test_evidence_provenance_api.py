@@ -427,3 +427,32 @@ def test_storage_write_intent_recovery_route_is_owner_mfa_protected_and_authenti
         },
     )
     assert response.status_code == 401
+
+
+
+def test_storage_orphan_recovery_requires_owner_role_and_verified_mfa():
+    from fastapi import HTTPException
+    import pytest
+    from app.api.v1.evidence import _require_storage_recovery_owner
+
+    owner = SimpleNamespace(
+        mfa_verified=True,
+        memberships=(SimpleNamespace(role_code="Owner", status="active"),),
+    )
+    _require_storage_recovery_owner(owner)
+
+    admin = SimpleNamespace(
+        mfa_verified=True,
+        memberships=(SimpleNamespace(role_code="Admin", status="active"),),
+    )
+    with pytest.raises(HTTPException) as not_owner:
+        _require_storage_recovery_owner(admin)
+    assert not_owner.value.status_code == 403
+
+    owner_without_mfa = SimpleNamespace(
+        mfa_verified=False,
+        memberships=(SimpleNamespace(role_code="Owner", status="active"),),
+    )
+    with pytest.raises(HTTPException) as no_mfa:
+        _require_storage_recovery_owner(owner_without_mfa)
+    assert no_mfa.value.status_code == 403
