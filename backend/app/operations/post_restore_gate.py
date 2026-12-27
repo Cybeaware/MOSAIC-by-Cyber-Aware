@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 
 from app.db.session import tenant_session
-from app.models import DeletionRegistryEntry, LegalHold
+from app.models import DeletionRegistryEntry, Installation, LegalHold
 
 
 SNAPSHOT_FORMAT = "mosaic-deletion-registry-export-v1"
@@ -238,6 +238,20 @@ def compare_schema_revisions(expected_heads: list[str], database_revisions: list
     }
 
 
+def attach_installation_identity_check(report: dict, installation_record_found: bool) -> dict:
+    """Require the restored database to contain the requested installation row."""
+    if installation_record_found is not True:
+        report["blockers"].append({
+            "type": "installation_identity_not_verified",
+        })
+        report["status"] = "blocked"
+    report["installation_identity"] = {
+        "status": "verified" if installation_record_found is True else "missing_or_unverified",
+        "record_found": installation_record_found is True,
+    }
+    return report
+
+
 def attach_schema_revision_check(report: dict, schema_report: dict) -> dict:
     if not isinstance(schema_report, dict) or schema_report.get("status") != "ok":
         report["blockers"].append({
@@ -288,6 +302,9 @@ def attach_storage_reconciliation(report: dict, storage_report: dict) -> dict:
 
 def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict:
     with tenant_session(installation_id) as db:
+        installation_record_found = db.scalar(
+            select(Installation.id).where(Installation.id == installation_id)
+        ) == installation_id
         entries = db.scalars(select(DeletionRegistryEntry).where(
             DeletionRegistryEntry.installation_id == installation_id
         )).all()
@@ -321,6 +338,7 @@ def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict
             "scope_id": str(row.scope_id), "status": row.status,
         } for row in holds]
     report = build_restore_gate_report(installation_id, restored_entries, restored_holds, snapshot)
+    report = attach_installation_identity_check(report, installation_record_found)
     report = attach_schema_revision_check(report, schema_report)
 
     # Run after closing the registry session: the reconciler opens its own
