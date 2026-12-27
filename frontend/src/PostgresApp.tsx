@@ -129,7 +129,7 @@ type ProvenanceIndex = {
   summary: Record<string, number>
 }
 type InvestigationReport = {
-  investigation_id: string
+  investigation: { id: string; title: string; status: string; classification_level: string }
   provenance_index: ProvenanceIndex
 }
 type IntegrityReport = {
