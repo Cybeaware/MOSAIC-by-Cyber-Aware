@@ -52,7 +52,8 @@ def upgrade() -> None:
         sa.CheckConstraint("length(expected_sha256) = 64 AND expected_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_sha256"),
         sa.CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_config_sha256"),
         sa.CheckConstraint("execution_attestation IN ('docker_allowlisted_no_network_readonly_root')", name="valid_storage_intent_attestation"),
-        sa.CheckConstraint("runner_image_digest ~ '^sha256:[0-9a-f]{64}
+        sa.CheckConstraint("runner_image_digest ~ '^sha256:[0-9a-f]{64}$'", name="valid_storage_intent_runner_digest"),
+        schema="evidence",
     )
     op.create_index(
         "ix_storage_write_intents_installation_created",
