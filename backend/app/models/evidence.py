@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Integer,
+    Index,
     LargeBinary,
     String,
     Text,
@@ -203,8 +204,16 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
             name="fk_evidence_transformations_output_scope",
         ),
         UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
+        Index("ix_evidence_transformations_evidence_created", "installation_id", "evidence_id", "created_at"),
         CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
         CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_transformation_config_sha256"),
+        CheckConstraint(
+            "execution_attestation IN ('operator_declared_external_execution', "
+            "'builtin_allowlisted_in_process_not_sandboxed', "
+            "'builtin_allowlisted_spawn_process_not_os_sandbox', "
+            "'docker_allowlisted_no_network_readonly_root')",
+            name="valid_transformation_execution_attestation",
+        ),
         { "schema": "evidence" },
     )
 
@@ -242,6 +251,7 @@ class EvidenceStorageWriteIntent(UUIDPrimaryKey, Base):
         ),
         UniqueConstraint("output_file_id", name="uq_storage_write_intents_output"),
         UniqueConstraint("storage_backend", "storage_key", name="uq_storage_write_intents_storage_key"),
+        Index("ix_storage_write_intents_installation_created", "installation_id", "created_at"),
         CheckConstraint("storage_backend IN ('filesystem', 's3')", name="valid_storage_intent_backend"),
         CheckConstraint("expected_size_bytes >= 0", name="valid_storage_intent_size"),
         CheckConstraint("length(expected_sha256) = 64 AND expected_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_sha256"),
