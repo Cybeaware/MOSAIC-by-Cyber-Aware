@@ -230,3 +230,22 @@ def test_load_snapshot_rejects_oversized_external_registry(tmp_path):
     with pytest.raises(ValueError, match="10 MiB"):
         _load_snapshot(str(path))
 
+def test_load_snapshot_rejects_non_string_export_timestamp(tmp_path):
+    data = snapshot()
+    data["exported_at"] = {"unexpected": "object"}
+    path = tmp_path / "registry.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="stringa ISO 8601"):
+        _load_snapshot(str(path))
+
+
+def test_load_snapshot_rejects_invalid_export_timestamp(tmp_path):
+    data = snapshot()
+    data["exported_at"] = "not-a-timestamp"
+    path = tmp_path / "registry.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="timestamp ISO 8601"):
+        _load_snapshot(str(path))
+
