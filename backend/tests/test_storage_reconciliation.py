@@ -242,3 +242,71 @@ def test_reconciliation_preserves_invalid_digest_status():
     )]
     result = _verify_expected_contents(ChunkStorage({(key, None): [b"data"]}), expected, observed)
     assert result[0]["status"] == "invalid_expected_digest"
+
+
+
+def test_orphan_inspection_calculates_sha256_and_size_without_expected_digest():
+    from app.security.storage_reconciliation import _inspect_orphaned_contents
+
+    payload = b"unreferenced object bytes"
+    key = "installation-a/case-1/orphan.bin"
+    storage = ChunkStorage({(key, "v9"): [payload[:7], payload[7:]]})
+    orphaned = [{
+        "key": key,
+        "version_id": "v9",
+        "size_bytes": len(payload),
+        "last_modified": None,
+    }]
+
+    result = _inspect_orphaned_contents(storage, orphaned)
+
+    assert result == [{
+        "key": key,
+        "version_id": "v9",
+        "status": "readable",
+        "algorithm": "sha256",
+        "expected_hash": None,
+        "actual_hash": hashlib.sha256(payload).hexdigest(),
+        "listed_size_bytes": len(payload),
+        "actual_size_bytes": len(payload),
+        "last_modified": None,
+    }]
+
+
+def test_orphan_inspection_flags_size_mismatch_without_claiming_hash_match():
+    from app.security.storage_reconciliation import _inspect_orphaned_contents
+
+    key = "installation-a/case-1/orphan.bin"
+    storage = ChunkStorage({(key, None): [b"actual bytes"]})
+    result = _inspect_orphaned_contents(storage, [{
+        "key": key,
+        "version_id": None,
+        "size_bytes": 99,
+        "last_modified": None,
+    }])
+
+    assert result[0]["status"] == "size_mismatch"
+    assert result[0]["expected_hash"] is None
+    assert result[0]["actual_hash"] == hashlib.sha256(b"actual bytes").hexdigest()
+    assert result[0]["listed_size_bytes"] == 99
+    assert result[0]["actual_size_bytes"] == len(b"actual bytes")
+
+
+def test_orphan_inspection_reports_read_errors_without_mutating_storage():
+    from app.security.storage_reconciliation import _inspect_orphaned_contents
+
+    class BrokenStorage:
+        def iter_chunks(self, key, version_id=None):
+            raise OSError("provider unavailable")
+            yield b""
+
+    result = _inspect_orphaned_contents(BrokenStorage(), [{
+        "key": "installation-a/case-1/orphan.bin",
+        "version_id": "v9",
+        "size_bytes": 12,
+        "last_modified": None,
+    }])
+
+    assert result[0]["status"] == "error"
+    assert result[0]["error_type"] == "OSError"
+    assert result[0]["actual_hash"] is None
