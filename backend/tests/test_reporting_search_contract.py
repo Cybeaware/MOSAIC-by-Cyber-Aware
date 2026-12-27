@@ -294,6 +294,7 @@ def test_zip_export_preserves_transform_attestation_and_write_intent_end_to_end(
         if item["relation"] == "transformed_into"
     )
     assert edge["execution_attestation"] == transformation["execution_attestation"]
+    assert edge["runner_image_digest"] == transformation["runner_image_digest"]
     assert edge["write_intent_id"] == intent_id
     assert exported_manifest["provenance_index"] == report["provenance_index"]["summary"]
     assert package_manifest["package_version"] == "1.1"
