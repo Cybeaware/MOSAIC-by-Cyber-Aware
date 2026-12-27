@@ -295,42 +295,13 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 any(item["status"] != "match" for item in content_checks)
                 or any(item["status"] != "readable" for item in orphan_content_checks)
             )
-            orphan_intent_matches = []
-            orphan_hashes = {
-                (item["key"], item["version_id"]): item
-                for item in orphan_content_checks
-            }
-            intents_by_key: dict[str, list[dict]] = {}
-            for intent in write_intents[backend]:
-                intents_by_key.setdefault(intent["key"], []).append(intent)
-            for orphan in diff["orphaned"]:
-                for intent in intents_by_key.get(orphan["key"], []):
-                    inspection = orphan_hashes.get((orphan["key"], orphan["version_id"]))
-                    actual_hash = inspection.get("actual_hash") if inspection else None
-                    actual_size = inspection.get("actual_size_bytes") if inspection else None
-                    if inspection and inspection.get("status") == "error":
-                        match_status = "inspection_error"
-                    elif inspection and actual_hash != intent["expected_sha256"]:
-                        match_status = "digest_mismatch"
-                    elif inspection and actual_size != intent["expected_size_bytes"]:
-                        match_status = "size_mismatch"
-                    elif inspection:
-                        match_status = "content_matches_intent"
-                    else:
-                        match_status = "candidate_requires_content_verification"
-                    orphan_intent_matches.append({
-                        "intent_id": intent["intent_id"],
-                        "output_file_id": intent["output_file_id"],
-                        "key": orphan["key"],
-                        "version_id": orphan["version_id"],
-                        "expected_sha256": intent["expected_sha256"],
-                        "expected_size_bytes": intent["expected_size_bytes"],
-                        "actual_sha256": actual_hash,
-                        "actual_size_bytes": actual_size,
-                        "status": match_status,
-                        "automatic_recovery": False,
-                    })
-            if orphan_intent_matches:
+            intent_correlations = correlate_orphaned_write_intents(
+                diff["orphaned"],
+                write_intents[backend],
+                orphan_content_checks,
+                observed,
+            )
+            if intent_correlations["orphan_write_intent_matches"] or intent_correlations["unmatched_write_intents"]:
                 overall_issues = True
             status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) and not content_issues else "review_required"
             if status != "ok":
@@ -344,7 +315,7 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 "orphan_content_inspection": "completed" if inspect_orphans else "not_requested",
                 "orphan_content_checks": orphan_content_checks,
                 "write_intent_count": len(write_intents[backend]),
-                "orphan_write_intent_matches": orphan_intent_matches,
+                **intent_correlations,
             })
         except Exception as exc:
             logger.exception(
