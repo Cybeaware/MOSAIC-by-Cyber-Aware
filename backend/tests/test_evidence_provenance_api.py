@@ -604,6 +604,18 @@ def test_storage_object_content_verification_uses_exact_s3_version_and_checks_di
         )
     assert missing_version.value.status_code == 422
 
+    with pytest.raises(HTTPException) as blank_version:
+        _verify_storage_object_content(
+            storage,
+            storage_backend="s3",
+            storage_key="tenant/case/derivative.bin",
+            expected_sha256=digest,
+            expected_size_bytes=len(payload),
+            version_id="   ",
+            reference_id="test-manual-derivative",
+        )
+    assert blank_version.value.status_code == 422
+
     with pytest.raises(HTTPException) as mismatch:
         _verify_storage_object_content(
             Storage(b"tampered derivative"),
