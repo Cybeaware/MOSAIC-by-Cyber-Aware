@@ -436,3 +436,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il teardown dei dati sintetici avviene con ruolo amministrativo CI; per i soli record temporanei viene disabilitato `session_replication_role` transaction-local, così da rimuovere i record protetti da trigger append-only senza alterare la configurazione persistente.
 - I test della custody coprono anche radici multiple e cicli nei collegamenti, oltre a fork, eventi scollegati e hash duplicati.
 - La run GitHub Actions associata alla revisione `a9a6ac6` è terminata con esito `failure`; i dettagli del job non sono stati resi disponibili (nessuno step riportato e log non recuperabile). Non è quindi possibile attribuire il fallimento a questi test né dichiarare superata la CI. La verifica resta aperta.
+
+
+### Versioni S3 multiple per un intento di scrittura — 27/12/2026
+- Il reconciler conta le versioni orfane osservate per ciascuna storage key prima di correlare gli intenti durevoli.
+- Se più VersionId orfani condividono la stessa key, il report non etichetta nessuna versione come corrispondenza direttamente adottabile, anche quando ciascun contenuto presenta lo SHA-256 e la dimensione attesi: usa lo stato `multiple_versions_require_explicit_selection`.
+- L'operatore deve scegliere esplicitamente il VersionId esatto; l'endpoint di recupero rilegge quella versione specifica e ripete la verifica SHA-256/dimensione prima di registrare il derivato. Non viene selezionata automaticamente la versione più recente.
+- Aggiunto un test con due versioni S3 aventi gli stessi byte: entrambe restano candidate ambigue e nessuna attiva il recupero automatico.
+- Il controllo non sostituisce la verifica sul provider reale né i test end-to-end con S3 versioning abilitato.
