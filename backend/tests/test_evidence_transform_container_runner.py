@@ -61,6 +61,7 @@ def test_container_runner_builds_restricted_docker_command_and_verifies_output(m
         output_mount = next(item for item in command if item.startswith("type=bind,src=") and ",dst=/output" in item)
         output_dir = output_mount.split("src=", 1)[1].split(",dst=", 1)[0]
         from pathlib import Path
+        assert Path(output_dir).stat().st_mode & 0o777 == 0o777
         (Path(output_dir) / "output.bin").write_bytes(output)
         response = {
             "ok": True,
@@ -92,3 +93,22 @@ def test_container_runner_builds_restricted_docker_command_and_verifies_output(m
     assert captured["kwargs"]["stdin"] is runner.subprocess.DEVNULL
     assert result.output_bytes == output
     assert result.execution_attestation == "docker_allowlisted_no_network_readonly_root"
+
+
+
+def test_container_runner_rejects_oversized_configuration_before_docker(monkeypatch):
+    import app.evidence_transform_container_runner as runner
+
+    monkeypatch.setattr(runner.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Docker must not start")),
+    )
+    with pytest.raises(ValueError, match="CONFIGURATION_TOO_LARGE"):
+        run_evidence_transform_in_container(
+            TEXT_NORMALIZE_TOOL,
+            b"small",
+            {"newline": "lf", "strip_utf8_bom": True, "extra": "x" * (70 * 1024)},
+            image="registry.example/mosaic-transform@sha256:" + "c" * 64,
+        )
