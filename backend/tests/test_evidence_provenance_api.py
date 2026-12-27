@@ -456,3 +456,15 @@ def test_storage_orphan_recovery_requires_owner_role_and_verified_mfa():
     with pytest.raises(HTTPException) as no_mfa:
         _require_storage_recovery_owner(owner_without_mfa)
     assert no_mfa.value.status_code == 403
+
+
+
+def test_storage_recovery_candidate_listing_is_read_only_and_authenticated():
+    route = "/api/v1/evidence/storage-write-intents/recovery-candidates"
+    operation = app.openapi()["paths"][route]["get"]
+    assert operation["responses"]["200"]["description"] == "Successful Response"
+    response = TestClient(app).get(
+        route,
+        headers={"X-MOSAIC-Installation-ID": str(uuid4())},
+    )
+    assert response.status_code == 401
