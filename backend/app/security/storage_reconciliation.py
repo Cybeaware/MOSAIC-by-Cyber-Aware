@@ -143,9 +143,9 @@ def _inspect_orphaned_contents(
                 "remaining_budget_bytes": max(0, remaining),
             })
             continue
+        actual_size = 0
         try:
             digest = hashlib.sha256()
-            actual_size = 0
             limit_hit = False
             for chunk in storage.iter_chunks(key, version_id):
                 if not isinstance(chunk, (bytes, bytearray, memoryview)):
@@ -175,6 +175,7 @@ def _inspect_orphaned_contents(
                 "bytes_inspected": actual_size,
             })
         except Exception as exc:
+            total_inspected_bytes += actual_size
             logger.exception(
                 "Orphan storage object inspection failed for key=%s version_id=%s",
                 key,
@@ -185,7 +186,7 @@ def _inspect_orphaned_contents(
                 "status": "error",
                 "actual_hash": None,
                 "actual_size_bytes": None,
-                "bytes_inspected": 0,
+                "bytes_inspected": actual_size,
                 "error_type": type(exc).__name__,
             })
     return checks
