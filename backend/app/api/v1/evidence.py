@@ -48,6 +48,14 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
 
 
+class EvidenceTransformRequest(BaseModel):
+    tool_name: str = Field(min_length=1, max_length=120)
+    configuration: dict
+    notes: str = Field(default="", max_length=5000)
+
+
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -580,6 +588,217 @@ async def create_evidence_derivative(
         "tool_version": tool_version.strip(),
         "configuration_sha256": configuration_sha256.lower(),
         "transformation_execution": "externally_performed_and_actor_declared",
+    }
+
+
+
+@router.post(
+    "/api/v1/evidence/{evidence_id}/files/{source_file_id}/transform",
+    status_code=201,
+)
+def execute_evidence_transformation(
+    evidence_id: str,
+    source_file_id: str,
+    payload: EvidenceTransformRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Esegue una trasformazione allowlistata nel container dedicato e registra il derivato.
+
+    L'immagine deve essere configurata con digest SHA-256; non sono accettati
+    tag mobili o tool/command forniti dall'utente.
+    """
+    from app.evidence_transform_container_runner import run_evidence_transform_in_container
+
+    evidence = _evidence_context(db, actor, evidence_id, "evidence.upload")
+    source = db.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.id == source_file_id,
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="File sorgente non trovato.")
+    if source.size_bytes > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Il file sorgente supera il limite di 25 MB.")
+    image = os.environ.get("MOSAIC_EVIDENCE_TRANSFORM_IMAGE", "").strip()
+    if not image:
+        raise HTTPException(
+            status_code=503,
+            detail="Runner container delle trasformazioni non configurato.",
+        )
+
+    storage = _storage_or_503(source.storage_backend)
+    try:
+        if not storage.exists(source.storage_key, source.storage_version_id):
+            raise HTTPException(status_code=409, detail="Il file sorgente non è presente nello storage.")
+        _verify_stored_file_integrity(storage, source)
+        source_parts = []
+        source_size = 0
+        for chunk in storage.iter_chunks(
+            source.storage_key,
+            source.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ):
+            source_size += len(chunk)
+            if source_size > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Il file sorgente supera il limite di 25 MB.")
+            source_parts.append(chunk)
+        if source_size != source.size_bytes:
+            raise HTTPException(status_code=409, detail="Dimensione sorgente non coerente con i metadati.")
+        source_bytes = b"".join(source_parts)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Lettura del file sorgente per trasformazione fallita: %s", source.id)
+        raise HTTPException(status_code=503, detail="Impossibile leggere il file sorgente.") from exc
+
+    try:
+        result = run_evidence_transform_in_container(
+            payload.tool_name,
+            source_bytes,
+            payload.configuration,
+            image=image,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Tempo massimo della trasformazione superato.") from exc
+    except ValueError as exc:
+        code = str(exc)
+        status = 409 if "DIGEST_MISMATCH" in code else 422
+        raise HTTPException(status_code=status, detail="Richiesta di trasformazione non valida o integrità non verificata.") from exc
+    except RuntimeError as exc:
+        logger.exception("Runner container trasformazione non disponibile per evidence %s", evidence.id)
+        raise HTTPException(status_code=503, detail="Runner container delle trasformazioni non disponibile.") from exc
+
+    if result.source_sha256 != source.content_hash.lower():
+        raise HTTPException(status_code=409, detail="Hash sorgente cambiato durante la trasformazione.")
+    if len(result.output_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Il file derivato supera il limite di 25 MB.")
+
+    derivative_id = uuid4()
+    now = _now()
+    storage_key = f"{actor.installation_id}/{evidence.investigation_id}/{derivative_id}.bin"
+    temporary_path = _staging_path(derivative_id)
+    stored_object = None
+    output_digest = sha256(result.output_bytes).hexdigest()
+    filename = f"{Path(source.original_filename).stem[:220] or 'evidence'}.normalized.txt"
+
+    try:
+        with temporary_path.open("xb") as destination:
+            destination.write(result.output_bytes)
+            destination.flush()
+            os.fsync(destination.fileno())
+        try:
+            stored_object = storage.store_file(
+                temporary_path,
+                storage_key,
+                content_type="text/plain; charset=utf-8",
+                sha256_hex=output_digest,
+            )
+        except Exception as exc:
+            logger.exception("Persistenza del derivato trasformato fallita: %s", derivative_id)
+            raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
+
+        db.scalar(select(Evidence).where(Evidence.id == evidence.id).with_for_update())
+        previous_versions = db.scalars(
+            select(EvidenceFile).where(
+                EvidenceFile.evidence_id == evidence.id,
+                EvidenceFile.installation_id == actor.installation_id,
+                EvidenceFile.file_role == "derivative",
+            )
+        ).all()
+        next_version = max((item.version for item in previous_versions), default=0) + 1
+        db.add(EvidenceFile(
+            id=derivative_id,
+            evidence_id=evidence.id,
+            acquisition_id=source.acquisition_id,
+            installation_id=actor.installation_id,
+            original_file_id=source.id if source.file_role == "original" else source.original_file_id,
+            file_role="derivative",
+            version=next_version,
+            storage_key=storage_key,
+            storage_backend=storage.backend_name,
+            storage_version_id=stored_object.version_id,
+            original_filename=filename,
+            media_type="text/plain; charset=utf-8",
+            size_bytes=len(result.output_bytes),
+            content_hash=output_digest,
+            hash_algorithm="sha256",
+            created_at=now,
+        ))
+        db.flush()
+        db.add(EvidenceTransformation(
+            evidence_id=evidence.id,
+            installation_id=actor.installation_id,
+            input_file_id=source.id,
+            output_file_id=derivative_id,
+            tool_name=result.tool_name,
+            tool_version=result.tool_version,
+            configuration_sha256=result.configuration_sha256,
+            execution_attestation=result.execution_attestation,
+            runner_image_digest=image,
+            notes=payload.notes.strip(),
+            actor_reference=str(actor.user_id),
+            created_at=now,
+        ))
+        _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_created", {
+            "source_file_id": str(source.id),
+            "source_sha256": result.source_sha256,
+            "derivative_file_id": str(derivative_id),
+            "derivative_sha256": output_digest,
+            "derivative_size_bytes": len(result.output_bytes),
+            "tool_name": result.tool_name,
+            "tool_version": result.tool_version,
+            "configuration_sha256": result.configuration_sha256,
+            "execution_attestation": result.execution_attestation,
+            "runner_image_digest": image,
+            "notes": payload.notes.strip(),
+        })
+        append_resource_access_event(
+            db,
+            installation_id=actor.installation_id,
+            actor_user_id=actor.user_id,
+            action="evidence.derivative.execute",
+            resource_type="evidence",
+            resource_id=evidence.id,
+            details={
+                "source_file_id": str(source.id),
+                "derivative_file_id": str(derivative_id),
+                "source_sha256": result.source_sha256,
+                "derivative_sha256": output_digest,
+                "tool_name": result.tool_name,
+                "tool_version": result.tool_version,
+                "execution_attestation": result.execution_attestation,
+                "runner_image_digest": image,
+            },
+        )
+        db.commit()
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        if stored_object is not None:
+            logger.error(
+                "Transformed evidence object uploaded but DB transaction failed; reconciliation required: backend=%s key=%s version_id=%s",
+                storage.backend_name, storage_key, stored_object.version_id,
+            )
+        raise
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+    return {
+        "id": str(derivative_id),
+        "evidence_id": str(evidence.id),
+        "source_file_id": str(source.id),
+        "file_role": "derivative",
+        "version": next_version,
+        "filename": filename,
+        "size_bytes": len(result.output_bytes),
+        "sha256": output_digest,
+        "tool_name": result.tool_name,
+        "tool_version": result.tool_version,
+        "configuration_sha256": result.configuration_sha256,
+        "execution_attestation": result.execution_attestation,
+        "runner_image_digest": image,
     }
 
 
