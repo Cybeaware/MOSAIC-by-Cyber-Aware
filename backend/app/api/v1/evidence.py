@@ -597,6 +597,27 @@ async def create_evidence_derivative(
 
         # Serializza la numerazione dei derivati per questa evidenza. Il lock viene
         # acquisito dopo l'upload per non bloccare altre richieste durante lo streaming.
+        # Usa lo stesso ordine di lock della procedura di recupero:
+        # prima l'intento, poi l'evidenza. Così un Owner non può adottare
+        # l'oggetto mentre la richiesta originale sta registrando il derivato.
+        locked_intent = db.scalar(
+            select(EvidenceStorageWriteIntent)
+            .where(
+                EvidenceStorageWriteIntent.id == write_intent.id,
+                EvidenceStorageWriteIntent.installation_id == actor.installation_id,
+            )
+            .with_for_update()
+        )
+        if locked_intent is None:
+            raise HTTPException(status_code=409, detail="Intento di scrittura non più disponibile.")
+        already_recovered = db.scalar(
+            select(EvidenceFile.id).where(
+                EvidenceFile.id == derivative_id,
+                EvidenceFile.installation_id == actor.installation_id,
+            )
+        )
+        if already_recovered is not None:
+            raise HTTPException(status_code=409, detail="Il derivato è già stato adottato tramite recupero.")
         db.scalar(select(Evidence).where(Evidence.id == evidence.id).with_for_update())
         previous_versions = db.scalars(
             select(EvidenceFile).where(
