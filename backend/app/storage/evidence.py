@@ -181,6 +181,13 @@ class FilesystemEvidenceStorage:
                 yield chunk
 
 
+def _validate_exact_s3_version_id(version_id: str | None) -> None:
+    if version_id is not None and (
+        not str(version_id).strip() or str(version_id).strip().lower() == "null"
+    ):
+        raise ValueError("S3 VersionId vuoto o null: specificare una versione esatta valida.")
+
+
 class S3EvidenceStorage:
     backend_name = "s3"
 
@@ -268,6 +275,7 @@ class S3EvidenceStorage:
 
     def exists(self, key: str, version_id: str | None = None) -> bool:
         _validate_key(key)
+        _validate_exact_s3_version_id(version_id)
         args = {"Bucket": self.bucket, "Key": key}
         if version_id:
             args["VersionId"] = version_id
@@ -333,6 +341,7 @@ class S3EvidenceStorage:
         chunk_bytes: int = DEFAULT_CHUNK_BYTES,
     ) -> Iterator[bytes]:
         _validate_key(key)
+        _validate_exact_s3_version_id(version_id)
         args = {"Bucket": self.bucket, "Key": key}
         if version_id:
             args["VersionId"] = version_id
