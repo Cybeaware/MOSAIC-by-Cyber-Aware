@@ -359,9 +359,19 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 orphan_content_checks,
                 observed,
             )
-            if intent_correlations["orphan_write_intent_matches"] or intent_correlations["unmatched_write_intents"]:
+            intent_issues = bool(
+                intent_correlations["orphan_write_intent_matches"]
+                or intent_correlations["unmatched_write_intents"]
+            )
+            if intent_issues:
                 overall_issues = True
-            status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) and not content_issues else "review_required"
+            status = (
+                "ok"
+                if not any((diff["missing"], diff["orphaned"], diff["delete_markers"]))
+                and not content_issues
+                and not intent_issues
+                else "review_required"
+            )
             if status != "ok":
                 overall_issues = True
             providers.append({
