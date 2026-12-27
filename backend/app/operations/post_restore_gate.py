@@ -213,6 +213,43 @@ def build_restore_gate_report(
     }
 
 
+def attach_storage_reconciliation(report: dict, storage_report: dict) -> dict:
+    """Merge a read-only storage inventory into the restore gate, failing closed."""
+    if not isinstance(storage_report, dict):
+        raise ValueError("Report riconciliazione storage non valido.")
+    if storage_report.get("installation_id") != report["installation_id"]:
+        raise ValueError("Installation ID riconciliazione storage non corrispondente.")
+    if storage_report.get("read_only") is not True:
+        raise ValueError("La riconciliazione storage deve essere esplicitamente read-only.")
+    providers = storage_report.get("providers")
+    if not isinstance(providers, list):
+        raise ValueError("Inventario provider storage non valido.")
+
+    storage_blockers = []
+    for provider in providers:
+        if not isinstance(provider, dict) or provider.get("status") != "ok":
+            storage_blockers.append({
+                "type": "storage_provider_not_verified",
+                "backend": provider.get("backend") if isinstance(provider, dict) else None,
+                "provider_status": provider.get("status") if isinstance(provider, dict) else "invalid",
+            })
+    if storage_report.get("status") != "ok" or storage_blockers:
+        if not storage_blockers:
+            storage_blockers.append({"type": "storage_reconciliation_not_clean"})
+        report["blockers"].extend(storage_blockers)
+        report["status"] = "blocked"
+    report["storage_reconciliation"] = storage_report
+    report["counts"]["storage_providers"] = len(providers)
+    report["counts"]["storage_providers_verified"] = sum(
+        1 for provider in providers
+        if isinstance(provider, dict) and provider.get("status") == "ok"
+    )
+    report["limitations"].append(
+        "La riconciliazione storage è read-only e confronta solo le versioni visibili ai provider e i riferimenti registrati; non prova completezza storica o autenticità."
+    )
+    return report
+
+
 def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict:
     with tenant_session(installation_id) as db:
         entries = db.scalars(select(DeletionRegistryEntry).where(
@@ -231,7 +268,23 @@ def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict
             "id": str(row.id), "scope_type": row.scope_type,
             "scope_id": str(row.scope_id), "status": row.status,
         } for row in holds]
-    return build_restore_gate_report(installation_id, restored_entries, restored_holds, snapshot)
+    report = build_restore_gate_report(installation_id, restored_entries, restored_holds, snapshot)
+
+    # Run after closing the registry session: the reconciler opens its own
+    # tenant-scoped read-only sessions and reads provider inventories.
+    try:
+        from app.security.storage_reconciliation import reconcile_installation
+
+        storage_report = reconcile_installation(installation_id, inspect_orphans=False)
+    except Exception as exc:
+        storage_report = {
+            "installation_id": str(installation_id),
+            "status": "error",
+            "read_only": True,
+            "providers": [],
+            "error_type": type(exc).__name__,
+        }
+    return attach_storage_reconciliation(report, storage_report)
 
 
 def main() -> int:
