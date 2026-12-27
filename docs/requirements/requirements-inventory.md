@@ -460,3 +460,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - La verifica è condivisa con il recupero degli intenti durevoli; filesystem rifiuta VersionId, S3 richiede un VersionId non nullo e ogni lettura è limitata alla versione esplicita.
 - In caso di errore nella transazione DB, la sessione viene annullata e l'oggetto rimane intatto per la riconciliazione amministrativa; l'API non tenta cancellazioni compensative.
 - Aggiunti test di contratto per lineage, lettura della versione S3 esatta, digest/dimensione e rollback. L'esecuzione effettiva dei test e la verifica end-to-end con provider S3 restano da confermare in CI/infrastruttura.
+
+
+### Budget di lettura per l'ispezione degli oggetti orfani — 27/12/2026
+- L'opzione amministrativa `--inspect-orphans` resta read-only, ma ora ha limiti espliciti per contenere costi, durata e volume di lettura: massimo 25 MiB per oggetto e 100 MiB complessivi per esecuzione.
+- Gli oggetti che superano il limite dichiarato dall'inventario non vengono letti; se il flusso supera il limite durante la lettura, l'ispezione si interrompe senza pubblicare un digest parziale come se fosse completo.
+- Il budget complessivo tiene conto anche dei byte già letti prima di errori provider. Gli oggetti successivi oltre budget sono segnalati come `inspection_budget_exceeded`; quelli oltre limite per oggetto come `inspection_limit_exceeded`.
+- La correlazione con gli intenti conserva questi stati e non li confonde con una mancata corrispondenza di dimensione. Nessuno stato abilita il recupero automatico o modifica lo storage.
+- Test aggiunti per limite per oggetto, budget aggregato, arresto su stream sovradimensionato e propagazione dello stato nella correlazione. I test sono stati aggiunti al repository, ma non risultano ancora esecuzioni GitHub Actions per questo aggiornamento.
