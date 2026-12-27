@@ -618,7 +618,33 @@ async def create_evidence_derivative(
         )
         if already_recovered is not None:
             raise HTTPException(status_code=409, detail="Il derivato è già stato adottato tramite recupero.")
-        db.scalar(select(Evidence).where(Evidence.id == evidence.id).with_for_update())
+        # Stesso ordine di lock del recupero manuale: prima l'intento,
+        # poi l'evidenza. Serializza la finalizzazione con l'adozione Owner.
+        locked_intent = db.scalar(
+            select(EvidenceStorageWriteIntent)
+            .where(
+                EvidenceStorageWriteIntent.id == write_intent.id,
+                EvidenceStorageWriteIntent.installation_id == actor.installation_id,
+            )
+            .with_for_update()
+        )
+        if locked_intent is None:
+            raise HTTPException(status_code=409, detail="Intento di scrittura non più disponibile.")
+        already_recovered = db.scalar(
+            select(EvidenceFile.id).where(
+                EvidenceFile.id == derivative_id,
+                EvidenceFile.installation_id == actor.installation_id,
+            )
+        )
+        if already_recovered is not None:
+            raise HTTPException(status_code=409, detail="Il derivato è già stato adottato tramite recupero.")
+
+        db.scalar(
+            select(Evidence).where(
+                Evidence.id == evidence.id,
+                Evidence.installation_id == actor.installation_id,
+            ).with_for_update()
+        )
         previous_versions = db.scalars(
             select(EvidenceFile).where(
                 EvidenceFile.evidence_id == evidence.id,
