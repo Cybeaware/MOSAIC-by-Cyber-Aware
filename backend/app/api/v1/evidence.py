@@ -679,6 +679,7 @@ async def create_evidence_derivative(
             created_at=now,
         ))
         _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_created", {
+            "write_intent_id": str(write_intent.id),
             "source_file_id": str(source.id),
             "source_sha256": source.content_hash.lower(),
             "derivative_file_id": str(derivative_id),
@@ -887,6 +888,22 @@ def recover_evidence_storage_write_intent(
             or verified_existing["size_bytes"] != existing_output.size_bytes
         ):
             raise HTTPException(status_code=409, detail="Il file già adottato non supera la verifica d'integrità.")
+        custody_events = db.scalars(
+            select(CustodyEvent).where(
+                CustodyEvent.evidence_id == evidence.id,
+                CustodyEvent.installation_id == actor.installation_id,
+            )
+        ).all()
+        if not _verify_recovery_custody_record(
+            custody_events,
+            evidence.id,
+            intent.id,
+            existing_output.id,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="La catena di custodia non documenta in modo integro questo intento; revisione amministrativa necessaria.",
+            )
         return {
             "id": str(existing_output.id),
             "evidence_id": str(existing_output.evidence_id),
@@ -1552,6 +1569,21 @@ def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
         previous_hash = event.event_hash
     return True
 
+
+
+def _verify_recovery_custody_record(events: list, evidence_id: UUID, intent_id: UUID, output_file_id: UUID) -> bool:
+    """Require one valid custody event that accounts for an adopted write intent."""
+    ordered, links_valid = _order_custody_events(events)
+    if not links_valid or not _custody_chain_integrity(ordered, evidence_id):
+        return False
+    matches = [
+        event for event in ordered
+        if event.event_type in {"evidence_derivative_recovered", "evidence_derivative_created"}
+        and isinstance(event.details, dict)
+        and event.details.get("write_intent_id") == str(intent_id)
+        and event.details.get("derivative_file_id") == str(output_file_id)
+    ]
+    return len(matches) == 1
 
 def _transformation_lineage_integrity(files: list, transformations: list) -> dict:
     """Checks graph consistency using immutable file metadata and transformation edges.
