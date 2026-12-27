@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db.session import tenant_session
 from app.models import DeletionRegistryEntry, LegalHold
@@ -213,6 +213,42 @@ def build_restore_gate_report(
     }
 
 
+def compare_schema_revisions(expected_heads: list[str], database_revisions: list[str]) -> dict:
+    """Require the restored DB Alembic revision set to equal this code's heads."""
+    if not isinstance(expected_heads, list) or not expected_heads or any(
+        not isinstance(item, str) or not item.strip() for item in expected_heads
+    ):
+        raise ValueError("Head Alembic attese non valide.")
+    if not isinstance(database_revisions, list) or any(
+        not isinstance(item, str) or not item.strip() for item in database_revisions
+    ):
+        raise ValueError("Revisioni Alembic database non valide.")
+    if len(set(expected_heads)) != len(expected_heads):
+        raise ValueError("Head Alembic attese duplicate.")
+    if len(set(database_revisions)) != len(database_revisions):
+        raise ValueError("Revisioni Alembic database duplicate.")
+    expected = sorted(expected_heads)
+    actual = sorted(database_revisions)
+    return {
+        "status": "ok" if actual == expected else "mismatch",
+        "expected_heads": expected,
+        "database_revisions": actual,
+        "missing_heads": sorted(set(expected) - set(actual)),
+        "unexpected_revisions": sorted(set(actual) - set(expected)),
+    }
+
+
+def attach_schema_revision_check(report: dict, schema_report: dict) -> dict:
+    if not isinstance(schema_report, dict) or schema_report.get("status") != "ok":
+        report["blockers"].append({
+            "type": "database_schema_revision_not_verified",
+            "schema_status": schema_report.get("status") if isinstance(schema_report, dict) else "invalid",
+        })
+        report["status"] = "blocked"
+    report["schema_revisions"] = schema_report
+    return report
+
+
 def attach_storage_reconciliation(report: dict, storage_report: dict) -> dict:
     """Merge a read-only storage inventory into the restore gate, failing closed."""
     if not isinstance(storage_report, dict):
@@ -258,6 +294,22 @@ def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict
         holds = db.scalars(select(LegalHold).where(
             LegalHold.installation_id == installation_id
         )).all()
+        try:
+            from alembic.script import ScriptDirectory
+
+            migration_dir = Path(__file__).resolve().parents[2] / "alembic"
+            expected_heads = ScriptDirectory(str(migration_dir)).get_heads()
+            database_revisions = list(db.execute(
+                text("SELECT version_num FROM alembic_version ORDER BY version_num")
+            ).scalars())
+            schema_report = compare_schema_revisions(expected_heads, database_revisions)
+        except Exception as exc:
+            schema_report = {
+                "status": "error",
+                "error_type": type(exc).__name__,
+                "expected_heads": [],
+                "database_revisions": [],
+            }
         restored_entries = [{
             "id": str(row.id), "target_type": row.target_type,
             "target_id": str(row.target_id),
@@ -269,6 +321,7 @@ def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict
             "scope_id": str(row.scope_id), "status": row.status,
         } for row in holds]
     report = build_restore_gate_report(installation_id, restored_entries, restored_holds, snapshot)
+    report = attach_schema_revision_check(report, schema_report)
 
     # Run after closing the registry session: the reconciler opens its own
     # tenant-scoped read-only sessions and reads provider inventories.
