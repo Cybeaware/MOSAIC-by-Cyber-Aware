@@ -561,6 +561,50 @@ def test_storage_intent_recovery_is_idempotent_after_committed_adoption():
     assert "non corrispondono: recupero bloccato" in recovery
 
 
+
+def test_recovery_replay_requires_exactly_one_valid_custody_event():
+    import inspect
+    from app.api.v1.evidence import (
+        _verify_recovery_custody_record,
+        recover_evidence_storage_write_intent,
+    )
+
+    recovery_source = inspect.getsource(recover_evidence_storage_write_intent)
+    assert "select(CustodyEvent)" in recovery_source
+    assert "_verify_recovery_custody_record(" in recovery_source
+    assert "catena di custodia non documenta" in recovery_source
+
+    intent_id = uuid4()
+    output_id = uuid4()
+    evidence_id = uuid4()
+    event = SimpleNamespace(
+        id=uuid4(),
+        evidence_id=evidence_id,
+        actor_reference="owner-1",
+        event_type="evidence_derivative_recovered",
+        details={"write_intent_id": str(intent_id), "derivative_file_id": str(output_id)},
+        occurred_at=datetime.now(timezone.utc),
+        previous_hash=None,
+        event_hash="",
+    )
+    body = {
+        "event_id": str(event.id),
+        "evidence_id": str(evidence_id),
+        "actor_reference": event.actor_reference,
+        "event_type": event.event_type,
+        "details": event.details,
+        "occurred_at": event.occurred_at.isoformat(),
+        "previous_hash": None,
+    }
+    event.event_hash = sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    assert _verify_recovery_custody_record([event], evidence_id, intent_id, output_id)
+    assert not _verify_recovery_custody_record([], evidence_id, intent_id, output_id)
+    assert not _verify_recovery_custody_record([event], evidence_id, uuid4(), output_id)
+    assert not _verify_recovery_custody_record([event, event], evidence_id, intent_id, output_id)
+
+
 def test_transform_finalization_serializes_against_manual_orphan_recovery():
     import inspect
     from app.api.v1.evidence import execute_evidence_transformation
