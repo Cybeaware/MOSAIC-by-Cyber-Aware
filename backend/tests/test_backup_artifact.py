@@ -139,3 +139,52 @@ def test_verify_rejects_signature_metadata_it_cannot_authenticate(tmp_path, monk
     with pytest.raises(ValueError, match="firme manifest non sono verificate"):
         backup_artifact.verify_manifest(str(manifest), str(backup))
 
+
+
+def test_verify_requires_expected_installation_to_match_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+
+    with pytest.raises(ValueError, match="Installation ID del manifest diverso"):
+        backup_artifact.verify_manifest(
+            str(manifest),
+            str(backup),
+            "123e4567-e89b-42d3-a456-426614174099",
+        )
+
+
+def test_verify_rejects_invalid_expected_installation_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+
+    with pytest.raises(ValueError, match="Installation ID atteso non valido"):
+        backup_artifact.verify_manifest(str(manifest), str(backup), "not-a-uuid")
+
+
+def test_verify_accepts_expected_installation_id_with_equivalent_uuid_casing(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"valid backup bytes")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+
+    result = backup_artifact.verify_manifest(
+        str(manifest),
+        str(backup),
+        "123E4567-E89B-42D3-A456-426614174000",
+    )
+
+    assert result["status"] == "verified"
+    assert result["installation_id"] == "123e4567-e89b-42d3-a456-426614174000"
