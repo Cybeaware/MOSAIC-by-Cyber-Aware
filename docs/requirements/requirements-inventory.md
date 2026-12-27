@@ -452,3 +452,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Se la trasformazione ottiene per prima il lock, il recupero attende e poi trova l'output già registrato. Entrambi i percorsi mantengono la transazione DB per file, trasformazione, custody e audit.
 - Aggiunto un test di contratto che controlla l'ordine dei lock e il controllo anti-duplicato.
 - Il test non sostituisce una prova concorrente su PostgreSQL con due sessioni e fault injection; questa rimane una verifica end-to-end da eseguire nell'ambiente CI/integrazione.
+
+
+### Verifica post-upload anche per i derivati manuali — 27/12/2026
+- Il percorso di caricamento manuale di un derivato valida ora il ruolo del file sorgente e risolve esplicitamente il file originale di radice prima di creare la lineage; non usa più un identificatore non inizializzato.
+- Dopo l'upload, l'API rilegge l'oggetto dallo storage usando il VersionId restituito dal provider (quando S3) e confronta SHA-256 e dimensione con i byte ricevuti. I metadati persistiti derivano dal contenuto riletto e verificato.
+- La verifica è condivisa con il recupero degli intenti durevoli; filesystem rifiuta VersionId, S3 richiede un VersionId non nullo e ogni lettura è limitata alla versione esplicita.
+- In caso di errore nella transazione DB, la sessione viene annullata e l'oggetto rimane intatto per la riconciliazione amministrativa; l'API non tenta cancellazioni compensative.
+- Aggiunti test di contratto per lineage, lettura della versione S3 esatta, digest/dimensione e rollback. L'esecuzione effettiva dei test e la verifica end-to-end con provider S3 restano da confermare in CI/infrastruttura.
