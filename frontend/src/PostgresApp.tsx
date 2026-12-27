@@ -2739,7 +2739,7 @@ export default function PostgresApp() {
             <section className="pg-welcome"><div><div className="pg-eyebrow">INVESTIGATION INTELLIGENCE / EXPORT</div><h1>Reports & Search<span>.</span></h1><p>Ricerca limitata alle risorse dell’indagine autorizzata ed export tracciati.</p></div><div className="pg-counter"><BookOpen size={18}/><b>{searchResults ? Object.values(searchResults.results).reduce((sum, items) => sum + items.length, 0) : 0}</b><small>risultati ricerca</small></div></section>
             <div className="pg-toolbar">
               <label className="pg-select-label">Indagine
-                <select value={selectedInvestigationId} onChange={event => { setSelectedInvestigationId(event.target.value); setSearchResults(null) }}>
+                <select value={selectedInvestigationId} onChange={event => { setSelectedInvestigationId(event.target.value); setSearchResults(null); setInvestigationReport(null); setProvenanceSelectedEvidenceId('') }}>
                   <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                 </select>
               </label>
@@ -2782,7 +2782,7 @@ export default function PostgresApp() {
                     <div className="pg-provenance-column">
                       <h3>Relazioni e trasformazioni</h3>
                       {selectedProvenanceEdges.length ? selectedProvenanceEdges.map((edge,index) => <article className="pg-module" key={edge.source + edge.relation + edge.target + index}>
-                        <div><b>{edge.relation.replaceAll('_', ' ')}</b><small>{edge.source} → {edge.target}</small>
+                        <div><b>{edge.relation.split('_').join(' ')}</b><small>{edge.source} → {edge.target}</small>
                           {edge.tool && <p>Strumento: {edge.tool}{edge.tool_version ? ' · ' + edge.tool_version : ''}</p>}
                           {edge.configuration_sha256 && <p><code>Config SHA-256: {edge.configuration_sha256}</code></p>}
                         </div>
