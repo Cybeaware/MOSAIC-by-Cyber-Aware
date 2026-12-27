@@ -17,7 +17,7 @@ def test_create_and_verify_backup_manifest(tmp_path, monkeypatch):
         str(manifest),
         "123e4567-e89b-42d3-a456-426614174000",
     )
-    verified = backup_artifact.verify_manifest(str(manifest), str(backup))
+    verified = backup_artifact.verify_manifest(str(manifest), str(backup), "123e4567-e89b-42d3-a456-426614174000")
 
     assert created["sha256"] == hashlib.sha256(backup.read_bytes()).hexdigest()
     assert verified["status"] == "verified"
@@ -34,7 +34,7 @@ def test_verify_detects_backup_tampering(tmp_path, monkeypatch):
     )
     backup.write_bytes(b"tampered")
 
-    result = backup_artifact.verify_manifest(str(manifest), str(backup))
+    result = backup_artifact.verify_manifest(str(manifest), str(backup), "123e4567-e89b-42d3-a456-426614174000")
 
     assert result["status"] == "mismatch"
     assert result["hash_matches"] is False
@@ -72,7 +72,7 @@ def test_verify_rejects_manifest_with_invalid_digest_metadata(tmp_path, monkeypa
     manifest.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(ValueError, match="Digest SHA-256"):
-        backup_artifact.verify_manifest(str(manifest), str(backup))
+        backup_artifact.verify_manifest(str(manifest), str(backup), "123e4567-e89b-42d3-a456-426614174000")
 
 
 def test_verify_rejects_manifest_for_a_different_artifact_name(tmp_path, monkeypatch):
@@ -87,7 +87,7 @@ def test_verify_rejects_manifest_for_a_different_artifact_name(tmp_path, monkeyp
     renamed.write_bytes(backup.read_bytes())
 
     with pytest.raises(ValueError, match="nome del backup"):
-        backup_artifact.verify_manifest(str(manifest), str(renamed))
+        backup_artifact.verify_manifest(str(manifest), str(renamed), "123e4567-e89b-42d3-a456-426614174000")
 
 
 def test_create_manifest_rejects_output_symlink_and_backup_overwrite(tmp_path, monkeypatch):
@@ -137,7 +137,7 @@ def test_verify_rejects_signature_metadata_it_cannot_authenticate(tmp_path, monk
     manifest.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(ValueError, match="firme manifest non sono verificate"):
-        backup_artifact.verify_manifest(str(manifest), str(backup))
+        backup_artifact.verify_manifest(str(manifest), str(backup), "123e4567-e89b-42d3-a456-426614174000")
 
 
 
