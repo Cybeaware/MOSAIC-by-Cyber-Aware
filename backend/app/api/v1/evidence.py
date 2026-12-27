@@ -603,7 +603,7 @@ async def create_evidence_derivative(
             evidence_id=evidence.id,
             acquisition_id=source.acquisition_id,
             installation_id=actor.installation_id,
-            original_file_id=source.id if source.file_role == "original" else source.original_file_id,
+            original_file_id=root_original_id,
             file_role="derivative",
             version=next_version,
             storage_key=storage_key,
@@ -957,6 +957,11 @@ def execute_evidence_transformation(
     )
     if source is None:
         raise HTTPException(status_code=404, detail="File sorgente non trovato.")
+    if source.file_role not in {"original", "normalized", "derivative"}:
+        raise HTTPException(status_code=409, detail="Ruolo del file sorgente non valido.")
+    root_original_id = source.id if source.file_role == "original" else source.original_file_id
+    if root_original_id is None:
+        raise HTTPException(status_code=409, detail="Lineage del file sorgente incompleta.")
     if source.size_bytes > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Il file sorgente supera il limite di 25 MB.")
     image = os.environ.get("MOSAIC_EVIDENCE_TRANSFORM_IMAGE", "").strip()
@@ -1169,6 +1174,7 @@ def execute_evidence_transformation(
         )
         db.commit()
     except Exception:
+        db.rollback()
         temporary_path.unlink(missing_ok=True)
         if stored_object is not None:
             logger.error(
