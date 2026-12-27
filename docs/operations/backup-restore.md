@@ -46,6 +46,12 @@ python -m app.operations.backup_artifact verify \
 
 Il comando controlla che `pg_restore --list` riconosca l'archivio custom, calcola SHA-256 in streaming e confronta dimensione e digest durante la verifica. Il manifest prodotto non è firmato: per uso reale va firmato o autenticato con un sistema KMS/HSM e conservato separatamente dal dump. Un manifest e un dump modificabili dallo stesso attore non costituiscono una radice di fiducia.
 
+Ulteriori protezioni del verificatore:
+- valida schema, UUID installazione, timestamp con fuso, nome file, dimensione positiva e SHA-256 esadecimale prima di confrontare i byte;
+- richiede che il nome dell'artefatto corrisponda al file verificato e rifiuta metadati di firma non supportati (non simula una verifica crittografica);
+- rifiuta symlink per input/output, impedisce che il manifest sovrascriva il dump e pubblica il JSON con file temporaneo esclusivo, permessi restrittivi e sostituzione atomica;
+- il manifest resta non firmato: la protezione del file temporaneo e il digest non sostituiscono una firma autenticata o una copia immutabile indipendente.
+
 ## 4. Storage evidenze
 
 Il dump PostgreSQL contiene riferimenti, hash, version ID e metadati, non i file evidenza. Configurare separatamente:
