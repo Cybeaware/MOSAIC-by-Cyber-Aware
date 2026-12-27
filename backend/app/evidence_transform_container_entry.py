@@ -14,7 +14,7 @@ from app.evidence_transform_runner import (
     run_evidence_transform,
 )
 
-MAX_REQUEST_BYTES = 64 * 1024
+MAX_REQUEST_BYTES = 128 * 1024
 
 
 def main() -> int:
