@@ -489,6 +489,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 
 ### Verifica del recupero S3 su VersionId esatto — 27/12/2026
+- L'indice di provenienza esportato include ora anche `runner_image_digest` nell'arco `transformed_into`, oltre a tool/versione, digest configurazione, attestazione e write intent. Il test ZIP end-to-end verifica tutti questi riferimenti.
 - L'iteratore interrompe ora anche le paginazioni che ripetono una coppia `KeyMarker`/`VersionIdMarker`, evitando loop infiniti o inventari bloccati su provider difettosi. Un test controlla il rifiuto dopo il rilevamento della coppia ripetuta.
 - Estesi i test dell'inventario versioni S3: paginazione con `KeyMarker` e `VersionIdMarker`, inclusione esplicita dei delete marker e arresto fail-closed se il provider dichiara una pagina successiva senza marker validi.
 
