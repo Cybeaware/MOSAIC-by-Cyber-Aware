@@ -910,7 +910,6 @@ def recover_evidence_storage_write_intent(
         intent,
         payload.storage_version_id,
     )
-    _verify_stored_file_integrity(storage, source)
 
     # Lock condiviso con gli endpoint di creazione derivati: evita versioni duplicate.
     db.scalar(
