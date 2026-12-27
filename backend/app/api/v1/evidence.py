@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
@@ -30,6 +30,7 @@ from app.models import (
     EvidenceAnnotation,
     EvidenceFile,
     EvidenceTransformation,
+    EvidenceStorageWriteIntent,
     EvidenceValidation,
 )
 from app.security.classification import level_name, most_restrictive
@@ -683,6 +684,45 @@ def execute_evidence_transformation(
     stored_object = None
     output_digest = sha256(result.output_bytes).hexdigest()
     filename = f"{Path(source.original_filename).stem[:220] or 'evidence'}.normalized.txt"
+
+    # Scrive prima un'intenzione durevole e immutabile. Se il processo si
+    # interrompe dopo l'upload ma prima del commit finale, il reconciler può
+    # associare la versione orfana a questa operazione senza dedurre il tool
+    # dal solo nome del file.
+    db.add(EvidenceStorageWriteIntent(
+        evidence_id=evidence.id,
+        installation_id=actor.installation_id,
+        source_file_id=source.id,
+        output_file_id=derivative_id,
+        storage_backend=storage.backend_name,
+        storage_key=storage_key,
+        expected_sha256=output_digest,
+        expected_size_bytes=len(result.output_bytes),
+        tool_name=result.tool_name,
+        tool_version=result.tool_version,
+        configuration_sha256=result.configuration_sha256,
+        execution_attestation=result.execution_attestation,
+        runner_image_digest=image.rsplit("@", 1)[1],
+        actor_reference=str(actor.user_id),
+        notes=payload.notes.strip(),
+        created_at=now,
+    ))
+    try:
+        db.flush()
+        db.commit()
+        # get_db usa un tenant context SET LOCAL: ripristinarlo nella nuova
+        # transazione aperta dopo il commit dell'intento.
+        db.execute(
+            text("SELECT set_config('mosaic.installation_id', :scope, true)"),
+            {"scope": str(actor.installation_id)},
+        )
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Registrazione durevole dell'intento di storage fallita")
+        raise HTTPException(
+            status_code=503,
+            detail="Impossibile registrare in modo durevole l'operazione di trasformazione.",
+        ) from exc
 
     try:
         with temporary_path.open("xb") as destination:
