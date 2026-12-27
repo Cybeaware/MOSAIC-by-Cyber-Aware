@@ -19,7 +19,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 
 from app.db.session import SessionLocal
-from app.models import EvidenceFile
+from app.models import EvidenceFile, EvidenceStorageWriteIntent
 from app.storage.evidence import EvidenceObjectVersion, create_evidence_storage
 
 
@@ -170,6 +170,39 @@ def _expected_records_by_provider(installation_id: UUID) -> dict[str, list[dict]
     return result
 
 
+def _write_intents_by_provider(installation_id: UUID) -> dict[str, list[dict]]:
+    """Legge il registro immutabile delle scritture pianificate per tenant."""
+    result: dict[str, list[dict]] = {"filesystem": [], "s3": []}
+    with SessionLocal.begin() as db:
+        db.execute(
+            text("SELECT set_config('mosaic.installation_id', :scope, true)"),
+            {"scope": str(installation_id)},
+        )
+        rows = db.scalars(
+            select(EvidenceStorageWriteIntent).where(
+                EvidenceStorageWriteIntent.installation_id == installation_id
+            ).order_by(EvidenceStorageWriteIntent.created_at.asc(), EvidenceStorageWriteIntent.id.asc())
+        ).all()
+        for row in rows:
+            if row.storage_backend not in result:
+                raise RuntimeError(
+                    f"Provider non supportato nell'intento storage {row.id}: {row.storage_backend}"
+                )
+            result[row.storage_backend].append({
+                "intent_id": str(row.id),
+                "evidence_id": str(row.evidence_id),
+                "source_file_id": str(row.source_file_id),
+                "output_file_id": str(row.output_file_id),
+                "key": row.storage_key,
+                "expected_sha256": row.expected_sha256,
+                "expected_size_bytes": row.expected_size_bytes,
+                "tool_name": row.tool_name,
+                "tool_version": row.tool_version,
+                "created_at": row.created_at.isoformat(),
+            })
+    return result
+
+
 def _expected_by_provider(installation_id: UUID) -> dict[str, set[tuple[str, str | None]]]:
     """Compatibilità con i consumer che richiedono il solo inventario."""
     records = _expected_records_by_provider(installation_id)
@@ -231,6 +264,7 @@ def _verify_expected_contents(storage, expected_records: list[dict], observed_ve
 
 def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = False) -> dict:
     expected_records = _expected_records_by_provider(installation_id)
+    write_intents = _write_intents_by_provider(installation_id)
     providers = []
     overall_issues = False
 
@@ -261,6 +295,43 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 any(item["status"] != "match" for item in content_checks)
                 or any(item["status"] != "readable" for item in orphan_content_checks)
             )
+            orphan_intent_matches = []
+            orphan_hashes = {
+                (item["key"], item["version_id"]): item
+                for item in orphan_content_checks
+            }
+            intents_by_key: dict[str, list[dict]] = {}
+            for intent in write_intents[backend]:
+                intents_by_key.setdefault(intent["key"], []).append(intent)
+            for orphan in diff["orphaned"]:
+                for intent in intents_by_key.get(orphan["key"], []):
+                    inspection = orphan_hashes.get((orphan["key"], orphan["version_id"]))
+                    actual_hash = inspection.get("actual_hash") if inspection else None
+                    actual_size = inspection.get("actual_size_bytes") if inspection else None
+                    if inspection and inspection.get("status") == "error":
+                        match_status = "inspection_error"
+                    elif inspection and actual_hash != intent["expected_sha256"]:
+                        match_status = "digest_mismatch"
+                    elif inspection and actual_size != intent["expected_size_bytes"]:
+                        match_status = "size_mismatch"
+                    elif inspection:
+                        match_status = "content_matches_intent"
+                    else:
+                        match_status = "candidate_requires_content_verification"
+                    orphan_intent_matches.append({
+                        "intent_id": intent["intent_id"],
+                        "output_file_id": intent["output_file_id"],
+                        "key": orphan["key"],
+                        "version_id": orphan["version_id"],
+                        "expected_sha256": intent["expected_sha256"],
+                        "expected_size_bytes": intent["expected_size_bytes"],
+                        "actual_sha256": actual_hash,
+                        "actual_size_bytes": actual_size,
+                        "status": match_status,
+                        "automatic_recovery": False,
+                    })
+            if orphan_intent_matches:
+                overall_issues = True
             status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) and not content_issues else "review_required"
             if status != "ok":
                 overall_issues = True
@@ -272,6 +343,8 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 "content_check_count": len(content_checks),
                 "orphan_content_inspection": "completed" if inspect_orphans else "not_requested",
                 "orphan_content_checks": orphan_content_checks,
+                "write_intent_count": len(write_intents[backend]),
+                "orphan_write_intent_matches": orphan_intent_matches,
             })
         except Exception as exc:
             logger.exception(
@@ -297,7 +370,9 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
         "limitations": [
             "Il report confronta gli oggetti/versioni visibili con i riferimenti EvidenceFile nell'installazione selezionata.",
             "Un oggetto non referenziato è segnalato come orphaned; non viene eliminato o modificato automaticamente.",
-            "L'ispezione opzionale degli orfani calcola SHA-256 e dimensione in streaming; senza un digest atteso registrato il valore è descrittivo e non prova autenticità o integrità storica.",
+            "Gli intenti di scrittura immutabili permettono di associare un oggetto orfano alla trasformazione pianificata; un'associazione non autorizza il recupero automatico.",
+            "Con --inspect-orphans, SHA-256 e dimensione effettivi vengono confrontati con quelli dell'intento; il match è un candidato di riconciliazione, non una prova di autenticità o una registrazione del file.",
+            "Gli intenti senza oggetto osservato e gli oggetti senza intento restano anomalie distinte da esaminare manualmente.",
             "I digest vengono ricalcolati in streaming per ogni versione referenziata e disponibile; il match prova solo l'integrità rispetto al digest registrato, non autenticità o veridicità.",
             "Il report non prova completezza storica o conformità Object Lock/WORM.",
             "Per S3 servono credenziali amministrative read-only con s3:ListBucketVersions oltre ai permessi di lettura.",
