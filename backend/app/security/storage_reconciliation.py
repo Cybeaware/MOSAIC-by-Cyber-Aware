@@ -24,6 +24,8 @@ from app.storage.evidence import EvidenceObjectVersion, create_evidence_storage
 
 
 logger = logging.getLogger(__name__)
+MAX_ORPHAN_INSPECTION_OBJECT_BYTES = 25 * 1024 * 1024
+MAX_ORPHAN_INSPECTION_TOTAL_BYTES = 100 * 1024 * 1024
 
 
 def verify_content_digest(chunks: Iterable[bytes], expected_hash: str, algorithm: str = "sha256") -> dict:
@@ -92,36 +94,85 @@ def compare_object_inventory(
     }
 
 
-def _inspect_orphaned_contents(storage, orphaned: list[dict]) -> list[dict]:
-    """Calcola SHA-256 e dimensione degli oggetti orfani senza mutarli.
+def _inspect_orphaned_contents(
+    storage,
+    orphaned: list[dict],
+    *,
+    max_object_bytes: int = MAX_ORPHAN_INSPECTION_OBJECT_BYTES,
+    max_total_bytes: int = MAX_ORPHAN_INSPECTION_TOTAL_BYTES,
+) -> list[dict]:
+    """Ispeziona gli orfani in streaming con budget per oggetto e per esecuzione.
 
-    Il digest prodotto è descrittivo: non esiste un hash atteso nel database
-    per un oggetto non referenziato, quindi non può attestare autenticità o
-    correttezza del contenuto.
+    Un oggetto oltre i limiti non viene letto integralmente e non riceve un
+    digest parziale presentato come verifica. Nessun oggetto viene mutato.
     """
+    if max_object_bytes < 1 or max_total_bytes < 1:
+        raise ValueError("I limiti di ispezione devono essere positivi.")
     checks = []
+    total_inspected_bytes = 0
     for item in orphaned:
         key = item["key"]
         version_id = item["version_id"]
+        listed_size = item["size_bytes"]
+        base = {
+            "key": key,
+            "version_id": version_id,
+            "algorithm": "sha256",
+            "expected_hash": None,
+            "listed_size_bytes": listed_size,
+            "last_modified": item.get("last_modified"),
+        }
+        remaining = max_total_bytes - total_inspected_bytes
+        if listed_size > max_object_bytes:
+            checks.append({
+                **base,
+                "status": "inspection_limit_exceeded",
+                "actual_hash": None,
+                "actual_size_bytes": None,
+                "bytes_inspected": 0,
+                "limit_bytes": max_object_bytes,
+            })
+            continue
+        if listed_size > remaining:
+            checks.append({
+                **base,
+                "status": "inspection_budget_exceeded",
+                "actual_hash": None,
+                "actual_size_bytes": None,
+                "bytes_inspected": 0,
+                "remaining_budget_bytes": max(0, remaining),
+            })
+            continue
         try:
             digest = hashlib.sha256()
             actual_size = 0
+            limit_hit = False
             for chunk in storage.iter_chunks(key, version_id):
                 if not isinstance(chunk, (bytes, bytearray, memoryview)):
                     raise TypeError("Lo storage provider deve restituire chunk binari.")
+                next_size = actual_size + len(chunk)
+                if next_size > max_object_bytes or total_inspected_bytes + next_size > max_total_bytes:
+                    limit_hit = True
+                    break
                 digest.update(chunk)
-                actual_size += len(chunk)
-            listed_size = item["size_bytes"]
+                actual_size = next_size
+            total_inspected_bytes += actual_size
+            if limit_hit:
+                checks.append({
+                    **base,
+                    "status": "inspection_limit_exceeded",
+                    "actual_hash": None,
+                    "actual_size_bytes": actual_size,
+                    "bytes_inspected": actual_size,
+                    "limit_bytes": min(max_object_bytes, max_total_bytes),
+                })
+                continue
             checks.append({
-                "key": key,
-                "version_id": version_id,
+                **base,
                 "status": "readable" if actual_size == listed_size else "size_mismatch",
-                "algorithm": "sha256",
-                "expected_hash": None,
                 "actual_hash": digest.hexdigest(),
-                "listed_size_bytes": listed_size,
                 "actual_size_bytes": actual_size,
-                "last_modified": item.get("last_modified"),
+                "bytes_inspected": actual_size,
             })
         except Exception as exc:
             logger.exception(
@@ -130,15 +181,11 @@ def _inspect_orphaned_contents(storage, orphaned: list[dict]) -> list[dict]:
                 version_id,
             )
             checks.append({
-                "key": key,
-                "version_id": version_id,
+                **base,
                 "status": "error",
-                "algorithm": "sha256",
-                "expected_hash": None,
                 "actual_hash": None,
-                "listed_size_bytes": item["size_bytes"],
                 "actual_size_bytes": None,
-                "last_modified": item.get("last_modified"),
+                "bytes_inspected": 0,
                 "error_type": type(exc).__name__,
             })
     return checks
@@ -166,10 +213,17 @@ def correlate_orphaned_write_intents(
             actual_size = inspection.get("actual_size_bytes") if inspection else None
             if inspection and inspection.get("status") == "error":
                 match_status = "inspection_error"
-            elif inspection and inspection.get("status") != "readable":
+            elif inspection and inspection.get("status") == "size_mismatch":
                 # Non basta che i byte coincidano: anche l'inventario del provider
                 # deve riportare una dimensione coerente con quella letta.
                 match_status = "inventory_metadata_mismatch"
+            elif inspection and inspection.get("status") in {
+                "inspection_limit_exceeded",
+                "inspection_budget_exceeded",
+            }:
+                match_status = inspection["status"]
+            elif inspection and inspection.get("status") != "readable":
+                match_status = "inspection_error"
             elif inspection and actual_hash != intent["expected_sha256"]:
                 match_status = "digest_mismatch"
             elif inspection and actual_size != intent["expected_size_bytes"]:
