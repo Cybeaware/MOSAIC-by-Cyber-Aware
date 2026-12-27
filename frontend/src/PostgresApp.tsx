@@ -817,6 +817,49 @@ export default function PostgresApp() {
     }
   }
 
+  async function executeBuiltinTextNormalization() {
+    if (!provenanceEvidenceId || !derivativeSourceFileId) {
+      setError('Seleziona prima un file sorgente.')
+      return
+    }
+    setDerivativeSubmitting(true)
+    try {
+      const response = await fetch(
+        API + '/api/v1/evidence/' + provenanceEvidenceId + '/files/' + derivativeSourceFileId + '/transform',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'X-MOSAIC-Installation-ID': installationId.trim(),
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            tool_name: 'mosaic.text_utf8_normalize',
+            configuration: { newline: 'lf', strip_utf8_bom: true },
+            notes: derivativeNotes
+          })
+        }
+      )
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        const detail = payload && typeof payload.detail === 'string'
+          ? payload.detail
+          : 'Trasformazione UTF-8 non riuscita.'
+        throw new Error(detail)
+      }
+      const refreshed = await api<Record<string, unknown>>(
+        '/api/v1/evidence/' + provenanceEvidenceId + '/provenance'
+      )
+      setEvidenceProvenance(refreshed)
+      setDerivativeNotes('')
+      setNotice('Normalizzazione UTF-8 eseguita nel runner Docker. Derivato, digest e attestazione di esecuzione sono stati registrati.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossibile eseguire la normalizzazione UTF-8.')
+    } finally {
+      setDerivativeSubmitting(false)
+    }
+  }
+
   async function downloadVerifiedEvidenceFile(
     evidenceId: string,
     file: { id: string; original_filename: string; content_hash: string }
@@ -2568,6 +2611,12 @@ export default function PostgresApp() {
                       <Upload size={14}/>{derivativeSubmitting ? 'Registrazione…' : 'Registra derivato'}
                     </button>
                   </form>
+                  <div className="pg-divider"/>
+                  <h4>Trasformazione integrata</h4>
+                  <p>Esegue la normalizzazione UTF-8 tramite il runner Docker configurato: rimuove il BOM se presente e converte CRLF/CR in LF. Non modifica il file sorgente.</p>
+                  <button className="pg-primary compact" type="button" onClick={() => void executeBuiltinTextNormalization()} disabled={derivativeSubmitting || !derivativeSourceFileId}>
+                    <ShieldCheck size={14}/>{derivativeSubmitting ? 'Esecuzione…' : 'Esegui normalizzazione UTF-8'}
+                  </button>
                 </div>
                 <div className="pg-annotation-area"><h3>Annotazioni forensi</h3><p>Separa fatti osservati, interpretazioni e opinioni. Le annotazioni sono append-only: per correggere un testo aggiungi una nuova annotazione esplicativa.</p>
                   <form className="pg-stack-form" onSubmit={createEvidenceAnnotation}>
