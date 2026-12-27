@@ -122,6 +122,7 @@ def test_create_manifest_writes_valid_json_without_partial_file(tmp_path, monkey
 
     assert json.loads(manifest.read_text(encoding="utf-8"))["artifact"] == "mosaic.dump"
     assert not list(tmp_path.glob("*.partial"))
+    assert not list(tmp_path.glob(".*.partial"))
 
 def test_verify_rejects_signature_metadata_it_cannot_authenticate(tmp_path, monkeypatch):
     monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
