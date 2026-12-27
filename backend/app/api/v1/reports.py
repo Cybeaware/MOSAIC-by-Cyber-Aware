@@ -109,6 +109,7 @@ def _build_provenance_index(report: dict) -> dict:
                 tool=transform.get("tool_name"), tool_version=transform.get("tool_version"),
                 configuration_sha256=transform.get("configuration_sha256"),
                 execution_attestation=transform.get("execution_attestation"),
+                write_intent_id=transform.get("write_intent_id"),
             )
 
     for entity in report.get("entities", []):
@@ -388,6 +389,7 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
                         "created_at": transformation.created_at,
                         "execution_attestation": transformation.execution_attestation,
                         "runner_image_digest": transformation.runner_image_digest,
+                        "write_intent_id": str(transformation.write_intent_id) if transformation.write_intent_id else None,
                     }
                     for transformation in transformations_by_evidence.get(item.id, [])
                 ],
