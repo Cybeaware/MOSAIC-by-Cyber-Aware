@@ -1025,7 +1025,7 @@ def execute_evidence_transformation(
     # interrompe dopo l'upload ma prima del commit finale, il reconciler può
     # associare la versione orfana a questa operazione senza dedurre il tool
     # dal solo nome del file.
-    db.add(EvidenceStorageWriteIntent(
+    write_intent = EvidenceStorageWriteIntent(
         evidence_id=evidence.id,
         installation_id=actor.installation_id,
         source_file_id=source.id,
@@ -1042,7 +1042,8 @@ def execute_evidence_transformation(
         actor_reference=str(actor.user_id),
         notes=payload.notes.strip(),
         created_at=now,
-    ))
+    )
+    db.add(write_intent)
     try:
         db.flush()
         db.commit()
@@ -1075,6 +1076,23 @@ def execute_evidence_transformation(
         except Exception as exc:
             logger.exception("Persistenza del derivato trasformato fallita: %s", derivative_id)
             raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
+
+        # Verifica i byte effettivamente leggibili dalla versione appena scritta,
+        # prima di creare il riferimento nel database. Per S3 usa il VersionId
+        # restituito dal PUT, mai la versione corrente implicita della key.
+        verified_object = _verify_storage_intent_object(
+            storage,
+            write_intent,
+            stored_object.version_id,
+        )
+        if (
+            verified_object["sha256"] != output_digest
+            or verified_object["size_bytes"] != len(result.output_bytes)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="La verifica post-upload del derivato non corrisponde all'output prodotto.",
+            )
 
         db.scalar(select(Evidence).where(Evidence.id == evidence.id).with_for_update())
         previous_versions = db.scalars(
