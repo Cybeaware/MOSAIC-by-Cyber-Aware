@@ -189,3 +189,43 @@ def test_restore_gate_rejects_non_object_snapshot_records():
 
     with pytest.raises(ValueError, match="deve essere un oggetto"):
         build_restore_gate_report(INSTALLATION, [], [], external)
+
+def test_load_snapshot_rejects_duplicate_deletion_registry_ids(tmp_path):
+    entry_id = str(uuid4())
+    target_id = str(uuid4())
+    data = snapshot(entries=[
+        {"id": entry_id, "target_type": "evidence", "target_id": target_id,
+         "scope_id": None, "status": "pending"},
+        {"id": entry_id, "target_type": "evidence", "target_id": target_id,
+         "scope_id": None, "status": "pending"},
+    ])
+    path = tmp_path / "registry.json"
+    path.write_text(__import__("json").dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="ID duplicati"):
+        _load_snapshot(str(path))
+
+
+def test_load_snapshot_rejects_duplicate_active_legal_hold_ids(tmp_path):
+    hold_id = str(uuid4())
+    scope_id = str(uuid4())
+    data = snapshot(holds=[
+        {"id": hold_id, "scope_type": "resource", "scope_id": scope_id},
+        {"id": hold_id, "scope_type": "resource", "scope_id": scope_id},
+    ])
+    path = tmp_path / "registry.json"
+    path.write_text(__import__("json").dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="ID duplicati"):
+        _load_snapshot(str(path))
+
+
+def test_load_snapshot_rejects_oversized_external_registry(tmp_path):
+    from app.operations.post_restore_gate import MAX_EXTERNAL_REGISTRY_BYTES
+
+    path = tmp_path / "registry.json"
+    path.write_bytes(b" " * (MAX_EXTERNAL_REGISTRY_BYTES + 1))
+
+    with pytest.raises(ValueError, match="10 MiB"):
+        _load_snapshot(str(path))
+
