@@ -148,6 +148,48 @@ def test_s3_storage_uses_version_id_sse_kms_and_returns_exact_version(tmp_path):
     assert storage.exists("installation/investigation/file.bin", stored.version_id) is True
 
 
+
+def test_s3_storage_reads_the_exact_requested_version_not_the_latest(tmp_path):
+    client = FakeS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+    )
+    key = "installation/investigation/versioned.bin"
+
+    first_source = tmp_path / "first.bin"
+    first_source.write_bytes(b"first immutable version")
+    first = storage.store_file(
+        first_source,
+        key,
+        content_type="application/octet-stream",
+        sha256_hex=sha256(b"first immutable version").hexdigest(),
+    )
+
+    second_source = tmp_path / "second.bin"
+    second_source.write_bytes(b"second latest version")
+    second = storage.store_file(
+        second_source,
+        key,
+        content_type="application/octet-stream",
+        sha256_hex=sha256(b"second latest version").hexdigest(),
+    )
+
+    assert first.version_id != second.version_id
+    assert b"".join(storage.iter_chunks(key, first.version_id)) == b"first immutable version"
+    assert b"".join(storage.iter_chunks(key, second.version_id)) == b"second latest version"
+
+    versioned_reads = [
+        call[1]
+        for call in client.calls
+        if call[0] in {"head_object", "get_object"}
+    ]
+    assert versioned_reads
+    assert all(call.get("VersionId") in {first.version_id, second.version_id} for call in versioned_reads)
+    assert any(call.get("VersionId") == first.version_id for call in versioned_reads)
+    assert any(call.get("VersionId") == second.version_id for call in versioned_reads)
+
 def test_s3_storage_rejects_kms_configuration_without_key_id():
     with pytest.raises(ValueError, match="KMS_KEY_ID"):
         S3EvidenceStorage(
