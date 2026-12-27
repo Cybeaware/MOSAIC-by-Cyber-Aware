@@ -329,12 +329,13 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
         records = expected_records[backend]
         expected_items = {(item["key"], item["version_id"]) for item in records}
         if backend == "s3" and not os.environ.get("MOSAIC_S3_BUCKET", "").strip():
-            if expected_items:
+            if expected_items or write_intents[backend]:
                 providers.append({
                     "backend": "s3",
                     "status": "skipped",
                     "expected_count": len(expected_items),
-                    "reason": "MOSAIC_S3_BUCKET non configurato; i record S3 non possono essere verificati.",
+                    "write_intent_count": len(write_intents[backend]),
+                    "reason": "MOSAIC_S3_BUCKET non configurato; record e intenti S3 non possono essere verificati.",
                 })
                 overall_issues = True
             continue
