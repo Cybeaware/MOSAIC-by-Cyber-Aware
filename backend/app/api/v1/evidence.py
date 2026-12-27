@@ -109,6 +109,23 @@ def _require_storage_recovery_owner(actor: CurrentActor) -> None:
         raise HTTPException(status_code=403, detail="Solo un Owner attivo può recuperare file orfani.")
 
 
+def _verify_storage_intent_transform(intent: EvidenceStorageWriteIntent) -> None:
+    """Fail closed se l'intento non descrive l'unico runner builtin attualmente recuperabile."""
+    from app.evidence_transform_runner import TEXT_NORMALIZE_TOOL, TEXT_NORMALIZE_VERSION
+
+    if (
+        intent.tool_name != TEXT_NORMALIZE_TOOL
+        or intent.tool_version != TEXT_NORMALIZE_VERSION
+        or intent.execution_attestation != "docker_allowlisted_no_network_readonly_root"
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}", intent.runner_image_digest or "")
+        or not re.fullmatch(r"[a-f0-9]{64}", intent.configuration_sha256 or "")
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="L'intento non corrisponde a una trasformazione builtin verificabile.",
+        )
+
+
 def _verify_storage_intent_object(storage, intent: EvidenceStorageWriteIntent, version_id: str | None) -> dict:
     if (
         not isinstance(intent.expected_size_bytes, int)
@@ -764,10 +781,7 @@ def recover_evidence_storage_write_intent(
         raise HTTPException(status_code=409, detail="Il file sorgente dell'intento non è più disponibile.")
     if source.storage_backend != intent.storage_backend:
         raise HTTPException(status_code=409, detail="Provider sorgente e intento non coerenti.")
-    if intent.execution_attestation != "docker_allowlisted_no_network_readonly_root":
-        raise HTTPException(status_code=409, detail="Attestazione runner non ammessa per il recupero.")
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", intent.runner_image_digest or ""):
-        raise HTTPException(status_code=409, detail="Digest immagine runner non valido.")
+    _verify_storage_intent_transform(intent)
 
     existing_output = db.scalar(
         select(EvidenceFile.id).where(EvidenceFile.id == intent.output_file_id)
