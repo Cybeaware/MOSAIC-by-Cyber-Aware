@@ -1,6 +1,6 @@
 """Persist how an evidence transformation was executed.
 
-Revision ID: 0032_evidence_transform_execution_attestation
+Revision ID: 0032_transform_attestation
 """
 from alembic import op
 import sqlalchemy as sa
