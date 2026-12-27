@@ -112,6 +112,25 @@ type CheckpointVerification = {
 type AuditPublicKey = {
   algorithm: string; public_key_base64url: string; key_id: string; purpose: string
 }
+type ProvenanceNode = {
+  id: string; type: string; title?: string; role?: string; filename?: string
+  sha256?: string; entity_type?: string; display_label?: string
+  resolution_status?: string; observation_kind?: string; confidence?: number
+  source_reference?: string; relationship_type?: string; verification_status?: string
+  method?: string; score?: number
+}
+type ProvenanceEdge = {
+  source: string; target: string; relation: string; tool?: string
+  tool_version?: string; configuration_sha256?: string
+}
+type ProvenanceIndex = {
+  version: string; nodes: ProvenanceNode[]; edges: ProvenanceEdge[]
+  summary: Record<string, number>
+}
+type InvestigationReport = {
+  investigation_id: string
+  provenance_index: ProvenanceIndex
+}
 type IntegrityReport = {
   chain_type: string
   scope: Record<string, string>
@@ -286,6 +305,9 @@ export default function PostgresApp() {
   const [decisionReason, setDecisionReason] = useState('')
   const [searchText, setSearchText] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null)
+  const [investigationReport, setInvestigationReport] = useState<InvestigationReport | null>(null)
+  const [provenanceBusy, setProvenanceBusy] = useState(false)
+  const [provenanceSelectedEvidenceId, setProvenanceSelectedEvidenceId] = useState('')
   const [auditType, setAuditType] = useState('investigation')
   const [auditEvidenceId, setAuditEvidenceId] = useState('')
   const [auditReport, setAuditReport] = useState<IntegrityReport | null>(null)
@@ -2091,6 +2113,57 @@ export default function PostgresApp() {
     }
   }
 
+  async function loadInvestigationProvenance() {
+    if (!selectedInvestigationId) {
+      setError('Seleziona un’indagine prima di caricare la provenienza.')
+      return
+    }
+    setProvenanceBusy(true)
+    setError('')
+    try {
+      const result = await api<InvestigationReport>(`/api/v1/investigations/${selectedInvestigationId}/report`)
+      if (!result.provenance_index || !Array.isArray(result.provenance_index.nodes) || !Array.isArray(result.provenance_index.edges)) {
+        throw new Error('Il report non contiene un indice di provenienza valido.')
+      }
+      setInvestigationReport(result)
+      const evidenceNodes = result.provenance_index.nodes.filter(node => node.type === 'evidence')
+      setProvenanceSelectedEvidenceId(current =>
+        evidenceNodes.some(node => node.id === current) ? current : evidenceNodes[0]?.id.replace(/^evidence:/, '') || ''
+      )
+      setNotice('Indice di provenienza caricato dal report autorizzato.')
+    } catch (e) {
+      setInvestigationReport(null)
+      setError(e instanceof Error ? e.message : 'Caricamento provenienza non riuscito.')
+    } finally {
+      setProvenanceBusy(false)
+    }
+  }
+
+  const provenanceEvidenceNodes = investigationReport?.provenance_index.nodes.filter(node => node.type === 'evidence') || []
+  const selectedProvenanceRoot = provenanceSelectedEvidenceId ? `evidence:${provenanceSelectedEvidenceId}` : ''
+  const selectedProvenanceNodeIds = (() => {
+    const index = investigationReport?.provenance_index
+    if (!index || !selectedProvenanceRoot) return new Set<string>()
+    const adjacency = new Map<string, string[]>()
+    for (const edge of index.edges) {
+      adjacency.set(edge.source, [...(adjacency.get(edge.source) || []), edge.target])
+      adjacency.set(edge.target, [...(adjacency.get(edge.target) || []), edge.source])
+    }
+    const visited = new Set<string>([selectedProvenanceRoot])
+    const queue = [selectedProvenanceRoot]
+    while (queue.length) {
+      const current = queue.shift()!
+      for (const next of adjacency.get(current) || []) {
+        if (!visited.has(next)) { visited.add(next); queue.push(next) }
+      }
+    }
+    return visited
+  })()
+  const selectedProvenanceNodes = (investigationReport?.provenance_index.nodes || [])
+    .filter(node => selectedProvenanceNodeIds.has(node.id))
+  const selectedProvenanceEdges = (investigationReport?.provenance_index.edges || [])
+    .filter(edge => selectedProvenanceNodeIds.has(edge.source) && selectedProvenanceNodeIds.has(edge.target))
+
   async function exportReport() {
     if (!selectedInvestigationId) {
       setError('Seleziona un’indagine prima di esportare.')
@@ -2672,6 +2745,55 @@ export default function PostgresApp() {
               </label>
               <div className="pg-row-actions"><button className="pg-secondary" onClick={() => void exportReport()} disabled={!selectedInvestigationId}><Download size={14}/> ZIP</button><button className="pg-secondary" onClick={() => void exportReportDocument('pdf')} disabled={!selectedInvestigationId}>PDF</button><button className="pg-secondary" onClick={() => void exportReportDocument('docx')} disabled={!selectedInvestigationId}>DOCX</button></div>
             </div>
+            <section className="pg-panel">
+              <div className="pg-panel-head"><div><h2>Provenienza investigativa</h2><p>Esplora i collegamenti documentati nel report: reperti, file, trasformazioni, osservazioni ed entità.</p></div><GitBranch size={18}/></div>
+              <div className="pg-toolbar">
+                <button className="pg-primary compact" onClick={() => void loadInvestigationProvenance()} disabled={!selectedInvestigationId || provenanceBusy}>
+                  <GitBranch size={14}/>{provenanceBusy ? 'Caricamento…' : 'Carica indice'}
+                </button>
+                {investigationReport && <span className="pg-status">{investigationReport.provenance_index.version} · {investigationReport.provenance_index.summary.node_count || 0} nodi · {investigationReport.provenance_index.summary.edge_count || 0} collegamenti</span>}
+              </div>
+              {investigationReport && <>
+                <label className="pg-select-label">Reperto di partenza
+                  <select value={provenanceSelectedEvidenceId} onChange={event => setProvenanceSelectedEvidenceId(event.target.value)}>
+                    <option value="">Seleziona reperto</option>
+                    {provenanceEvidenceNodes.map(node => <option key={node.id} value={node.id.replace(/^evidence:/, '')}>{node.title || node.id}</option>)}
+                  </select>
+                </label>
+                {!provenanceSelectedEvidenceId ? <div className="pg-empty"><FileSearch size={22}/><b>Nessun reperto nell’indice</b><p>Il report non contiene nodi reperto da esplorare.</p></div> : <>
+                  <div className="pg-integrity-stats">
+                    <div><b>{selectedProvenanceNodes.length}</b><small>nodi nel percorso connesso</small></div>
+                    <div><b>{selectedProvenanceEdges.length}</b><small>collegamenti</small></div>
+                    <div><b>{selectedProvenanceNodes.filter(node => node.type === 'evidence_file').length}</b><small>file coinvolti</small></div>
+                  </div>
+                  <div className="pg-provenance-explorer">
+                    <div className="pg-provenance-column">
+                      <h3>Nodi collegati</h3>
+                      {selectedProvenanceNodes.map(node => <article className="pg-module" key={node.id}>
+                        <div><b>{node.display_label || node.title || node.filename || node.id}</b><small>{node.type} · {node.id}</small>
+                          {node.sha256 && <p><code>SHA-256: {node.sha256}</code></p>}
+                          {node.source_reference && <p>Fonte: {node.source_reference}</p>}
+                          {node.resolution_status && <p>Risoluzione: {node.resolution_status}</p>}
+                          {node.verification_status && <p>Verifica: {node.verification_status}</p>}
+                          {node.confidence !== undefined && <p>Confidenza: {(node.confidence * 100).toFixed(1)}%</p>}
+                        </div>
+                      </article>)}
+                    </div>
+                    <div className="pg-provenance-column">
+                      <h3>Relazioni e trasformazioni</h3>
+                      {selectedProvenanceEdges.length ? selectedProvenanceEdges.map((edge,index) => <article className="pg-module" key={edge.source + edge.relation + edge.target + index}>
+                        <div><b>{edge.relation.replaceAll('_', ' ')}</b><small>{edge.source} → {edge.target}</small>
+                          {edge.tool && <p>Strumento: {edge.tool}{edge.tool_version ? ' · ' + edge.tool_version : ''}</p>}
+                          {edge.configuration_sha256 && <p><code>Config SHA-256: {edge.configuration_sha256}</code></p>}
+                        </div>
+                      </article>) : <p className="pg-muted">Nessun collegamento registrato per questo reperto.</p>}
+                    </div>
+                  </div>
+                </>}
+              </>}
+              {!investigationReport && <p className="pg-muted">Carica l’indice per visualizzare la rete di provenienza. L’accesso e i dati restituiti sono controllati dal backend.</p>}
+              <p className="pg-disclaimer">La rete mostra solo collegamenti registrati: non deduce causalità né prova da sola autenticità o completezza dei dati.</p>
+            </section>
             <section className="pg-panel">
               <div className="pg-panel-head"><div><h2>Ricerca nell’indagine</h2><p>Il backend verifica permessi prima di restituire record e metadati.</p></div><Search size={18}/></div>
               <form className="pg-search-form" onSubmit={runInvestigationSearch}>
