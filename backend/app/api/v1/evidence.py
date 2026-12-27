@@ -19,7 +19,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -801,6 +801,7 @@ def list_evidence_storage_recovery_candidates(
 def recover_evidence_storage_write_intent(
     intent_id: UUID,
     payload: EvidenceStorageRecoveryRequest,
+    response: Response,
     actor: CurrentActor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
@@ -904,6 +905,7 @@ def recover_evidence_storage_write_intent(
                 status_code=409,
                 detail="La catena di custodia non documenta in modo integro questo intento; revisione amministrativa necessaria.",
             )
+        response.status_code = 200
         return {
             "id": str(existing_output.id),
             "evidence_id": str(existing_output.evidence_id),
