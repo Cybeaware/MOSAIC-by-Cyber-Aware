@@ -342,3 +342,10 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il manifest ZIP riporta un riepilogo compatto con stato valido/non valido e conteggio anomalie, così da rendere immediatamente visibili le incongruenze anche senza aprire il report completo.
 - La verifica ricalcola i digest e controlla genesis, collegamenti, fork, eventi scollegati e cicli usando la funzione condivisa di integrità.
 - La verifica riguarda soltanto gli eventi presenti al momento dell'export: una catena valida non dimostra completezza storica, veridicità dei contenuti o autenticità delle fonti. I checkpoint firmati e un ancoraggio temporale esterno restano controlli distinti.
+
+
+### Indice di provenienza investigativa negli export
+- Il report JSON include `provenance_index`, un grafo di riferimenti stabile e deterministico che collega reperti, file, trasformazioni, osservazioni, entità, relazioni e correlazioni.
+- Gli archi descrivono esclusivamente collegamenti registrati nel database: reperto/file, reperto/osservazione, osservazione/entità, input/output di trasformazione, estremi di relazioni e correlazioni.
+- Ogni nodo usa identificativi namespaced (ad esempio `evidence:<id>`, `file:<id>`, `entity:<id>`); i nodi e gli archi sono ordinati deterministicamente. L'indice non deduce relazioni mancanti e non trasforma correlazioni pendenti in relazioni verificate.
+- Il manifest ZIP riporta i conteggi di nodi e archi per agevolare controlli automatici. L'indice è un riepilogo di riferimenti e non contiene i byte dei file originali né sostituisce le verifiche di integrità delle singole catene.
