@@ -75,6 +75,7 @@ def run_evidence_transform_in_container(
         output_dir = root / "output"
         input_dir.mkdir(mode=0o755)
         output_dir.mkdir(mode=0o777)
+        os.chmod(output_dir, 0o777)
         (input_dir / "source.bin").write_bytes(source)
         (input_dir / "request.json").write_text(
             json.dumps(
