@@ -75,6 +75,120 @@ def _activity_integrity_export(events: list) -> dict:
     }
 
 
+def _build_provenance_index(report: dict) -> dict:
+    """Build a stable, reference-only graph index for an investigation export."""
+    nodes: dict[str, dict] = {}
+    edges: dict[tuple[str, str, str], dict] = {}
+
+    def add_node(node_id: str, node_type: str, **attributes) -> None:
+        nodes.setdefault(node_id, {"id": node_id, "type": node_type, **attributes})
+
+    def add_edge(source: str, target: str, relation: str, **attributes) -> None:
+        key = (source, target, relation)
+        edges.setdefault(key, {
+            "source": source, "target": target, "relation": relation, **attributes
+        })
+
+    for evidence in report.get("evidence", []):
+        evidence_node = f"evidence:{evidence['id']}"
+        add_node(evidence_node, "evidence", title=evidence.get("title"))
+        for file in evidence.get("files", []):
+            file_node = f"file:{file['id']}"
+            add_node(
+                file_node, "evidence_file", role=file.get("role"),
+                filename=file.get("filename"), sha256=file.get("content_hash"),
+            )
+            add_edge(evidence_node, file_node, "contains_file")
+        for transform in evidence.get("transformations", []):
+            input_node = f"file:{transform['input_file_id']}"
+            output_node = f"file:{transform['output_file_id']}"
+            add_node(input_node, "evidence_file")
+            add_node(output_node, "evidence_file")
+            add_edge(
+                input_node, output_node, "transformed_into",
+                tool=transform.get("tool_name"), tool_version=transform.get("tool_version"),
+                configuration_sha256=transform.get("configuration_sha256"),
+                execution_attestation=transform.get("execution_attestation"),
+            )
+
+    for entity in report.get("entities", []):
+        add_node(
+            f"entity:{entity['id']}", "entity",
+            entity_type=entity.get("entity_type"),
+            display_label=entity.get("display_label"),
+            resolution_status=entity.get("resolution_status"),
+        )
+
+    for observation in report.get("observations", []):
+        observation_node = f"observation:{observation['id']}"
+        add_node(
+            observation_node, "observation",
+            observation_kind=observation.get("observation_kind"),
+            confidence=observation.get("confidence"),
+            source_reference=observation.get("source_reference"),
+        )
+        evidence_id = observation.get("evidence_id")
+        entity_id = observation.get("entity_id")
+        if evidence_id:
+            add_edge(f"evidence:{evidence_id}", observation_node, "supports_observation")
+        if entity_id:
+            add_edge(observation_node, f"entity:{entity_id}", "describes_entity")
+
+    for relationship in report.get("relationships", []):
+        relationship_node = f"relationship:{relationship['id']}"
+        add_node(
+            relationship_node, "relationship",
+            relationship_type=relationship.get("relationship_type"),
+            verification_status=relationship.get("verification_status"),
+            confidence=relationship.get("confidence"),
+            provenance_reference=relationship.get("provenance_reference"),
+        )
+        add_edge(
+            f"entity:{relationship['source_entity_id']}", relationship_node,
+            "relationship_source",
+        )
+        add_edge(
+            relationship_node, f"entity:{relationship['target_entity_id']}",
+            "relationship_target",
+        )
+
+    for correlation in report.get("correlations", []):
+        correlation_node = f"correlation:{correlation['id']}"
+        add_node(
+            correlation_node, "correlation",
+            method=correlation.get("method"),
+            score=correlation.get("score"),
+            review_status=correlation.get("review_status"),
+        )
+        add_edge(
+            f"entity:{correlation['source_entity_id']}", correlation_node,
+            "correlation_source",
+        )
+        add_edge(
+            correlation_node, f"entity:{correlation['candidate_entity_id']}",
+            "correlation_candidate",
+        )
+
+    return {
+        "version": "1.0",
+        "nodes": sorted(nodes.values(), key=lambda item: item["id"]),
+        "edges": sorted(
+            edges.values(),
+            key=lambda item: (item["source"], item["relation"], item["target"]),
+        ),
+        "summary": {
+            "node_count": len(nodes),
+            "edge_count": len(edges),
+            "evidence_count": sum(1 for item in nodes.values() if item["type"] == "evidence"),
+            "file_count": sum(1 for item in nodes.values() if item["type"] == "evidence_file"),
+            "entity_count": sum(1 for item in nodes.values() if item["type"] == "entity"),
+            "observation_count": sum(1 for item in nodes.values() if item["type"] == "observation"),
+            "relationship_count": sum(1 for item in nodes.values() if item["type"] == "relationship"),
+            "correlation_count": sum(1 for item in nodes.values() if item["type"] == "correlation"),
+        },
+    }
+
+
 def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> dict:
     investigation, participant = _authorized_investigation(
         db, actor, investigation_id, "report.generate"
@@ -200,7 +314,7 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
     ).all()
     activity_integrity = _activity_integrity_export(activity)
 
-    return {
+    report = {
         "report_version": "1.0",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "generated_by": str(actor.user_id),
@@ -360,6 +474,8 @@ def _build_report(db: Session, actor: CurrentActor, investigation_id: str) -> di
             "Classificazione e scope dell'indagine sono preservati; non viene effettuata alcuna declassificazione.",
         ],
     }
+    report["provenance_index"] = _build_provenance_index(report)
+    return report
 
 
 @router.get("/api/v1/investigations/{investigation_id}/report")
