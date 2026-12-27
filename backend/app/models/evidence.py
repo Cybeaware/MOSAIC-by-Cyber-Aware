@@ -246,6 +246,72 @@ class EvidenceStorageWriteIntent(UUIDPrimaryKey, Base):
         CheckConstraint("expected_size_bytes >= 0", name="valid_storage_intent_size"),
         CheckConstraint("length(expected_sha256) = 64 AND expected_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_sha256"),
         CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_config_sha256"),
+        CheckConstraint("execution_attestation IN ('docker_allowlisted_no_network_readonly_root')", name="valid_storage_intent_attestation"),
+        CheckConstraint("runner_image_digest ~ '^sha256:[0-9a-f]{64}
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    source_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    output_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(24), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    expected_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    expected_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_attestation: Mapped[str] = mapped_column(String(100), nullable=False)
+    runner_image_digest: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EvidenceAnnotation(UUIDPrimaryKey, TimestampMixin, Base):
+    __tablename__ = "evidence_annotations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_annotations_evidence_scope",
+        ),
+        CheckConstraint("annotation_type IN ('fact', 'interpretation', 'opinion')", name="valid_annotation_type"),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    annotation_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class EvidenceValidation(UUIDPrimaryKey, Base):
+    __tablename__ = "evidence_validations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_validations_evidence_scope",
+        ),
+        CheckConstraint(
+            "validation_status IN ('verified', 'disputed', 'untrusted', 'inconclusive')",
+            name="valid_validation_status",
+        ),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    validator_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    method: Mapped[str] = mapped_column(String(160), nullable=False)
+    validation_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    validated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+", name="valid_storage_intent_runner_digest"),
         {"schema": "evidence"},
     )
 
