@@ -542,6 +542,25 @@ def test_storage_recovery_candidate_listing_is_read_only_and_authenticated():
     assert response.status_code == 401
 
 
+def test_storage_intent_recovery_is_idempotent_after_committed_adoption():
+    import inspect
+    from app.api.v1.evidence import (
+        recover_evidence_storage_write_intent,
+        execute_evidence_transformation,
+    )
+
+    recovery = inspect.getsource(recover_evidence_storage_write_intent)
+    transform = inspect.getsource(execute_evidence_transformation)
+    assert "EvidenceTransformation.write_intent_id == intent.id" in recovery
+    assert "idempotent_replay" in recovery
+    assert "verified_existing = _verify_storage_intent_object(" in recovery
+    assert "existing_transformation.write_intent_id" not in recovery
+    assert "write_intent_id=intent.id" in recovery
+    assert "write_intent_id=write_intent.id" in transform
+    assert "adottato solo parzialmente" in recovery
+    assert "non corrispondono: recupero bloccato" in recovery
+
+
 def test_transform_finalization_serializes_against_manual_orphan_recovery():
     import inspect
     from app.api.v1.evidence import execute_evidence_transformation
