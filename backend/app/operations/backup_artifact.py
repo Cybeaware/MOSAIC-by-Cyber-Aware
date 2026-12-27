@@ -72,6 +72,8 @@ def _validate_manifest(manifest: object) -> dict:
         raise ValueError("Nome artefatto nel manifest non valido.")
     if manifest.get("archive_validation") != "pg_restore_list_success":
         raise ValueError("Il manifest non attesta una validazione archivio supportata.")
+    if manifest.get("signature") is not None:
+        raise ValueError("Le firme manifest non sono verificate da questo comando; formato rifiutato.")
     try:
         generated_at = datetime.fromisoformat(str(manifest["generated_at"]).replace("Z", "+00:00"))
     except (KeyError, TypeError, ValueError) as exc:
