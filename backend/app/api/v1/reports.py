@@ -508,6 +508,7 @@ def _build_export_zip(report: dict, investigation) -> tuple[io.BytesIO, str, str
             "verified_count": report.get("activity_chain_integrity", {}).get("verified_count", 0),
             "finding_count": len(report.get("activity_chain_integrity", {}).get("findings", [])),
         },
+        "provenance_index": report.get("provenance_index", {}).get("summary", {}),
         "evidence": [
             {
                 "evidence_id": item["id"],
