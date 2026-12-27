@@ -422,3 +422,9 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il recupero attesta che i byte osservati corrispondono al digest e alla dimensione previsti; non prova da solo la correttezza semantica della trasformazione né la veridicità della fonte.
 - La sezione Evidence Vault del frontend espone la consultazione manuale dei candidati, la selezione del VersionId S3, la motivazione e una conferma esplicita prima della richiesta di adozione. La UI non tenta di mostrare o recuperare automaticamente oggetti.
 - Test aggiunti per VersionId, oggetto mancante, digest errato, contenuto sovradimensionato e contratto/auth dell'endpoint. Esecuzione CI e integrazione reale con PostgreSQL/S3 restano da verificare.
+
+### Verifica statica del grafo Alembic — 27/12/2026
+- Aggiunto `backend/tests/test_migration_chain.py`: analizza gli assignment letterali `revision` e `down_revision` senza importare o eseguire le migrazioni.
+- Il test controlla unicità degli identificativi, riferimenti ai parent esistenti, presenza di una sola radice e di una sola head, assenza di cicli e ordine lineare delle migrazioni `0031`–`0033`.
+- Il controllo statico integra, ma non sostituisce, il passaggio CI `alembic upgrade head` su PostgreSQL 16 e i test d'integrazione successivi.
+- Il workflow backend già prevede l'upgrade su PostgreSQL reale prima di `pytest`; l'esito per il commit corrente resta da confermare perché GitHub non ha ancora esposto run associati.
