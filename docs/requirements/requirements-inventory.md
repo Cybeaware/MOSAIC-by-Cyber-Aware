@@ -468,3 +468,12 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il budget complessivo tiene conto anche dei byte già letti prima di errori provider. Gli oggetti successivi oltre budget sono segnalati come `inspection_budget_exceeded`; quelli oltre limite per oggetto come `inspection_limit_exceeded`.
 - La correlazione con gli intenti conserva questi stati e non li confonde con una mancata corrispondenza di dimensione. Nessuno stato abilita il recupero automatico o modifica lo storage.
 - Test aggiunti per limite per oggetto, budget aggregato, arresto su stream sovradimensionato e propagazione dello stato nella correlazione. I test sono stati aggiunti al repository, ma non risultano ancora esecuzioni GitHub Actions per questo aggiornamento.
+
+
+### Pubblicazione filesystem atomica senza sovrascrittura — 27/12/2026
+- Il provider filesystem non usa più `os.replace()` per pubblicare un oggetto, perché una ripetizione con la stessa storage key avrebbe potuto sostituire silenziosamente contenuto già presente.
+- Il file temporaneo viene completato e sincronizzato, quindi pubblicato con creazione hard-link atomica (`os.link`): se il target esiste già, l'operazione fallisce con `FileExistsError` e non modifica il contenuto precedente.
+- Dopo la pubblicazione, il provider sincronizza la directory su POSIX, rimuove lo staging e sincronizza nuovamente la directory. Se la rimozione dello staging fallisce, tenta di rimuovere soltanto il target creato da questa invocazione; nessun target preesistente viene toccato.
+- La pubblicazione hard-link richiede che staging e target siano nello stesso filesystem; sono creati nella stessa directory. Se il filesystem non supporta hard-link, l'operazione fallisce in modo conservativo anziché ricadere su una sostituzione.
+- Aggiunto un test che ripete un upload sulla stessa chiave e verifica che il file precedente resti identico, il nuovo staging resti disponibile e il temporaneo venga pulito.
+- Restano da eseguire i test nel runner CI e una prova d'integrazione sul filesystem effettivamente usato in deployment; la semantica e il supporto hard-link dipendono dal filesystem/volume sottostante.
