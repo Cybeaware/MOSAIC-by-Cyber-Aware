@@ -110,6 +110,13 @@ def _require_storage_recovery_owner(actor: CurrentActor) -> None:
 
 
 def _verify_storage_intent_object(storage, intent: EvidenceStorageWriteIntent, version_id: str | None) -> dict:
+    if (
+        not isinstance(intent.expected_size_bytes, int)
+        or intent.expected_size_bytes < 0
+        or intent.expected_size_bytes > MAX_UPLOAD_BYTES
+        or not re.fullmatch(r"[a-f0-9]{64}", intent.expected_sha256 or "")
+    ):
+        raise HTTPException(status_code=409, detail="Metadati attesi dell'intento non validi o oltre il limite consentito.")
     if intent.storage_backend == "filesystem" and version_id is not None:
         raise HTTPException(status_code=422, detail="Il filesystem non supporta version ID.")
     if intent.storage_backend == "s3" and (
@@ -128,8 +135,10 @@ def _verify_storage_intent_object(storage, intent: EvidenceStorageWriteIntent, v
         ):
             if not isinstance(chunk, (bytes, bytearray, memoryview)):
                 raise TypeError("Lo storage provider deve restituire chunk binari.")
-            digest.update(chunk)
             total_size += len(chunk)
+            if total_size > intent.expected_size_bytes:
+                raise HTTPException(status_code=409, detail="L'oggetto supera la dimensione prevista dall'intento.")
+            digest.update(chunk)
     except HTTPException:
         raise
     except Exception as exc:
