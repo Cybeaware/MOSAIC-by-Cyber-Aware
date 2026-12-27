@@ -395,6 +395,7 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 "backend": backend,
                 "status": "error",
                 "expected_count": len(expected_items),
+                "write_intent_count": len(write_intents[backend]),
                 "error_type": type(exc).__name__,
                 "reason": "Inventario provider non disponibile; consultare i log amministrativi protetti.",
             })
