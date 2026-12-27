@@ -2171,6 +2171,26 @@ export default function PostgresApp() {
     [investigationReport, selectedProvenanceNodeIds]
   )
 
+  async function exportReportJson() {
+    if (!selectedInvestigationId) {
+      setError('Seleziona un’indagine prima di esportare.')
+      return
+    }
+    try {
+      const report = await api<Record<string, unknown>>(`/api/v1/investigations/${selectedInvestigationId}/report`)
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `mosaic-report-${selectedInvestigationId}.json`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      setNotice('Report JSON esportato con indice di provenienza.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export JSON non riuscito.')
+    }
+  }
+
   async function exportReport() {
     if (!selectedInvestigationId) {
       setError('Seleziona un’indagine prima di esportare.')
@@ -2750,7 +2770,7 @@ export default function PostgresApp() {
                   <option value="">Seleziona</option>{investigations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                 </select>
               </label>
-              <div className="pg-row-actions"><button className="pg-secondary" onClick={() => void exportReport()} disabled={!selectedInvestigationId}><Download size={14}/> ZIP</button><button className="pg-secondary" onClick={() => void exportReportDocument('pdf')} disabled={!selectedInvestigationId}>PDF</button><button className="pg-secondary" onClick={() => void exportReportDocument('docx')} disabled={!selectedInvestigationId}>DOCX</button></div>
+              <div className="pg-row-actions"><button className="pg-secondary" onClick={() => void exportReportJson()} disabled={!selectedInvestigationId}>JSON</button><button className="pg-secondary" onClick={() => void exportReport()} disabled={!selectedInvestigationId}><Download size={14}/> ZIP</button><button className="pg-secondary" onClick={() => void exportReportDocument('pdf')} disabled={!selectedInvestigationId}>PDF</button><button className="pg-secondary" onClick={() => void exportReportDocument('docx')} disabled={!selectedInvestigationId}>DOCX</button></div>
             </div>
             <section className="pg-panel">
               <div className="pg-panel-head"><div><h2>Provenienza investigativa</h2><p>Esplora i collegamenti documentati nel report: reperti, file, trasformazioni, osservazioni ed entità.</p></div><GitBranch size={18}/></div>
