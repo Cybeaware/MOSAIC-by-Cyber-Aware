@@ -222,6 +222,51 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class EvidenceStorageWriteIntent(UUIDPrimaryKey, Base):
+    """Intento immutabile registrato prima di scrivere un oggetto nello storage."""
+
+    __tablename__ = "storage_write_intents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_storage_write_intents_evidence_scope",
+        ),
+        ForeignKeyConstraint(
+            ["source_file_id", "evidence_id", "installation_id"],
+            ["evidence.evidence_files.id", "evidence.evidence_files.evidence_id",
+             "evidence.evidence_files.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_storage_write_intents_source_scope",
+        ),
+        UniqueConstraint("output_file_id", name="uq_storage_write_intents_output"),
+        UniqueConstraint("storage_backend", "storage_key", name="uq_storage_write_intents_storage_key"),
+        CheckConstraint("storage_backend IN ('filesystem', 's3')", name="valid_storage_intent_backend"),
+        CheckConstraint("expected_size_bytes >= 0", name="valid_storage_intent_size"),
+        CheckConstraint("length(expected_sha256) = 64 AND expected_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_sha256"),
+        CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_config_sha256"),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    source_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    output_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(24), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    expected_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    expected_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_attestation: Mapped[str] = mapped_column(String(100), nullable=False)
+    runner_image_digest: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class EvidenceAnnotation(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "evidence_annotations"
     __table_args__ = (
