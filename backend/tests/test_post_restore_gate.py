@@ -6,6 +6,7 @@ import pytest
 from app.operations.post_restore_gate import (
     SNAPSHOT_FORMAT,
     _load_snapshot,
+    attach_storage_reconciliation,
     build_restore_gate_report,
 )
 
@@ -314,3 +315,85 @@ def test_restore_gate_rejects_unknown_restored_legal_hold_status():
 
     with pytest.raises(ValueError, match="Stato legal hold non valido"):
         build_restore_gate_report(INSTALLATION, [], restored_holds, snapshot())
+
+
+
+def test_restore_gate_blocks_when_storage_inventory_reports_missing_objects():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    storage = {
+        "installation_id": str(INSTALLATION),
+        "status": "review_required",
+        "read_only": True,
+        "providers": [{
+            "backend": "s3",
+            "status": "review_required",
+            "missing": [{"key": "installation/evidence.bin", "version_id": "v1"}],
+            "duplicate_observations": [],
+        }],
+    }
+
+    merged = attach_storage_reconciliation(report, storage)
+
+    assert merged["status"] == "blocked"
+    assert merged["restore_allowed"] is False
+    assert merged["blockers"][0]["type"] == "storage_provider_not_verified"
+    assert merged["storage_reconciliation"] == storage
+
+
+def test_restore_gate_blocks_when_storage_inventory_is_unavailable():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    storage = {
+        "installation_id": str(INSTALLATION),
+        "status": "error",
+        "read_only": True,
+        "providers": [],
+        "error_type": "ConnectionError",
+    }
+
+    merged = attach_storage_reconciliation(report, storage)
+
+    assert merged["status"] == "blocked"
+    assert any(item["type"] == "storage_reconciliation_not_clean" for item in merged["blockers"])
+
+
+def test_restore_gate_rejects_storage_report_for_another_installation():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    storage = {
+        "installation_id": str(uuid4()),
+        "status": "ok",
+        "read_only": True,
+        "providers": [],
+    }
+
+    with pytest.raises(ValueError, match="Installation ID"):
+        attach_storage_reconciliation(report, storage)
+
+
+def test_restore_gate_rejects_non_read_only_storage_report():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    storage = {
+        "installation_id": str(INSTALLATION),
+        "status": "ok",
+        "read_only": False,
+        "providers": [],
+    }
+
+    with pytest.raises(ValueError, match="read-only"):
+        attach_storage_reconciliation(report, storage)
+
+
+def test_restore_gate_accepts_only_clean_storage_provider_inventory():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    storage = {
+        "installation_id": str(INSTALLATION),
+        "status": "ok",
+        "read_only": True,
+        "providers": [{"backend": "filesystem", "status": "ok"}],
+    }
+
+    merged = attach_storage_reconciliation(report, storage)
+
+    assert merged["status"] == "review_required"
+    assert merged["blockers"] == []
+    assert merged["restore_allowed"] is False
+    assert merged["counts"]["storage_providers_verified"] == 1
