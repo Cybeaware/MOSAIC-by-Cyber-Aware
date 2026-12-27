@@ -2128,7 +2128,7 @@ export default function PostgresApp() {
       setInvestigationReport(result)
       const evidenceNodes = result.provenance_index.nodes.filter(node => node.type === 'evidence')
       setProvenanceSelectedEvidenceId(current =>
-        evidenceNodes.some(node => node.id === current) ? current : evidenceNodes[0]?.id.replace(/^evidence:/, '') || ''
+        evidenceNodes.some(node => node.id === `evidence:${current}`) ? current : evidenceNodes[0]?.id.replace(/^evidence:/, '') || ''
       )
       setNotice('Indice di provenienza caricato dal report autorizzato.')
     } catch (e) {
