@@ -2611,7 +2611,6 @@ export default function PostgresApp() {
                       <Upload size={14}/>{derivativeSubmitting ? 'Registrazione…' : 'Registra derivato'}
                     </button>
                   </form>
-                  <div className="pg-divider"/>
                   <h4>Trasformazione integrata</h4>
                   <p>Esegue la normalizzazione UTF-8 tramite il runner Docker configurato: rimuove il BOM se presente e converte CRLF/CR in LF. Non modifica il file sorgente.</p>
                   <button className="pg-primary compact" type="button" onClick={() => void executeBuiltinTextNormalization()} disabled={derivativeSubmitting || !derivativeSourceFileId}>
