@@ -6,7 +6,9 @@ import pytest
 from app.operations.post_restore_gate import (
     SNAPSHOT_FORMAT,
     _load_snapshot,
+    attach_schema_revision_check,
     attach_storage_reconciliation,
+    compare_schema_revisions,
     build_restore_gate_report,
 )
 
@@ -397,3 +399,44 @@ def test_restore_gate_accepts_only_clean_storage_provider_inventory():
     assert merged["blockers"] == []
     assert merged["restore_allowed"] is False
     assert merged["counts"]["storage_providers_verified"] == 1
+
+
+
+def test_restore_gate_requires_exact_current_alembic_heads():
+    result = compare_schema_revisions(["0034_head"], ["0034_head"])
+
+    assert result["status"] == "ok"
+    assert result["missing_heads"] == []
+    assert result["unexpected_revisions"] == []
+
+
+def test_restore_gate_blocks_when_database_schema_is_behind_current_code():
+    result = compare_schema_revisions(["0034_head"], ["0033_previous"])
+
+    assert result["status"] == "mismatch"
+    assert result["missing_heads"] == ["0034_head"]
+    assert result["unexpected_revisions"] == ["0033_previous"]
+
+
+def test_restore_gate_blocks_when_database_has_multiple_unexpected_revisions():
+    result = compare_schema_revisions(["0034_head"], ["0034_head", "legacy_branch"])
+
+    assert result["status"] == "mismatch"
+    assert result["unexpected_revisions"] == ["legacy_branch"]
+
+
+def test_restore_gate_rejects_duplicate_database_schema_revisions():
+    with pytest.raises(ValueError, match="duplicate"):
+        compare_schema_revisions(["0034_head"], ["0034_head", "0034_head"])
+
+
+def test_restore_gate_blocks_if_schema_revision_cannot_be_verified():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+
+    merged = attach_schema_revision_check(report, {
+        "status": "error",
+        "error_type": "ProgrammingError",
+    })
+
+    assert merged["status"] == "blocked"
+    assert merged["blockers"][0]["type"] == "database_schema_revision_not_verified"
