@@ -428,6 +428,10 @@ def test_storage_intent_recovery_rejects_mismatch_and_oversized_content():
         _verify_storage_intent_object(Storage(b"tampered bytes"), intent, None)
     assert mismatch.value.status_code == 409
 
+    with pytest.raises(HTTPException) as unsupported_version:
+        _verify_storage_intent_object(Storage(expected), intent, "unexpected-version")
+    assert unsupported_version.value.status_code == 422
+
     with pytest.raises(HTTPException) as too_large:
         _verify_storage_intent_object(Storage(expected + b"x"), intent, None)
     assert too_large.value.status_code == 409
