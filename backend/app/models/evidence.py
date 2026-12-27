@@ -203,6 +203,13 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
             ondelete="RESTRICT",
             name="fk_evidence_transformations_output_scope",
         ),
+        ForeignKeyConstraint(
+            ["write_intent_id"],
+            ["evidence.storage_write_intents.id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_write_intent",
+        ),
+        UniqueConstraint("write_intent_id", name="uq_evidence_transformation_write_intent"),
         UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
         Index("ix_evidence_transformations_evidence_created", "installation_id", "evidence_id", "created_at"),
         CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
@@ -226,6 +233,7 @@ class EvidenceTransformation(UUIDPrimaryKey, Base):
     configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     execution_attestation: Mapped[str] = mapped_column(String(100), nullable=False, default="operator_declared_external_execution")
     runner_image_digest: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    write_intent_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
