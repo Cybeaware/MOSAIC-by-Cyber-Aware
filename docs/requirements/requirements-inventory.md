@@ -489,6 +489,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 
 ### Verifica del recupero S3 su VersionId esatto — 27/12/2026
+- Estesi i test dell'inventario versioni S3: paginazione con `KeyMarker` e `VersionIdMarker`, inclusione esplicita dei delete marker e arresto fail-closed se il provider dichiara una pagina successiva senza marker validi.
 
 - Aggiunto un test che usa l'adapter S3 e un provider sintetico versionato: scrive due contenuti differenti sulla stessa object key e conserva i rispettivi VersionId.
 - Il test verifica che il recupero legga e validi i byte della versione indicata nell'intento, anche quando la versione più recente contiene byte differenti.
