@@ -153,3 +153,39 @@ def test_restore_gate_blocks_if_legal_hold_scope_changed():
     report = build_restore_gate_report(INSTALLATION, [], restored_holds, external)
 
     assert any(item["type"] == "legal_hold_identity_divergence" for item in report["blockers"])
+
+
+def test_restore_gate_rejects_duplicate_external_deletion_entry_ids():
+    entry_id = str(uuid4())
+    item = {
+        "id": entry_id,
+        "target_type": "evidence",
+        "target_id": str(uuid4()),
+        "scope_id": None,
+        "status": "pending",
+    }
+    external = snapshot(entries=[item, {**item, "target_id": str(uuid4())}])
+
+    with pytest.raises(ValueError, match="ID duplicato"):
+        build_restore_gate_report(INSTALLATION, [], [], external)
+
+
+def test_restore_gate_rejects_duplicate_restored_deletion_entry_ids():
+    entry_id = str(uuid4())
+    item = {
+        "id": entry_id,
+        "target_type": "evidence",
+        "target_id": str(uuid4()),
+        "scope_id": None,
+        "status": "pending",
+    }
+
+    with pytest.raises(ValueError, match="ID duplicato"):
+        build_restore_gate_report(INSTALLATION, [item, dict(item)], [], snapshot())
+
+
+def test_restore_gate_rejects_non_object_snapshot_records():
+    external = snapshot(entries=["not-an-object"])
+
+    with pytest.raises(ValueError, match="deve essere un oggetto"):
+        build_restore_gate_report(INSTALLATION, [], [], external)
