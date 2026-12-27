@@ -119,6 +119,12 @@ def create_manifest(backup_path: str, output_path: str, installation_id: str) ->
             temporary.flush()
             os.fsync(temporary.fileno())
         os.replace(temporary_name, destination)
+        if os.name == "posix":
+            directory_fd = os.open(destination.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     except Exception:
         try:
             os.unlink(temporary_name)
