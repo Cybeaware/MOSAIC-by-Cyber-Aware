@@ -106,7 +106,7 @@ def _inspect_orphaned_contents(
     Un oggetto oltre i limiti non viene letto integralmente e non riceve un
     digest parziale presentato come verifica. Nessun oggetto viene mutato.
     """
-    if max_object_bytes < 1 or max_total_bytes < 1:
+    if max_object_bytes < 1 or max_total_bytes < 0:
         raise ValueError("I limiti di ispezione devono essere positivi.")
     checks = []
     total_inspected_bytes = 0
@@ -416,9 +416,9 @@ def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = Fal
                 _inspect_orphaned_contents(
                     storage,
                     diff["orphaned"],
-                    max_total_bytes=max(1, orphan_inspection_budget_remaining),
+                    max_total_bytes=orphan_inspection_budget_remaining,
                 )
-                if inspect_orphans and orphan_inspection_budget_remaining > 0 else []
+                if inspect_orphans else []
             )
             if inspect_orphans:
                 orphan_inspection_budget_remaining = max(
