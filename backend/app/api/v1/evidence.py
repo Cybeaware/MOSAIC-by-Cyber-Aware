@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
@@ -55,6 +56,22 @@ class EvidenceTransformRequest(BaseModel):
     notes: str = Field(default="", max_length=5000)
 
 
+class EvidenceStorageRecoveryRequest(BaseModel):
+    storage_version_id: str | None = Field(default=None, max_length=1024)
+    confirmation: Literal["ADOPT_VERIFIED_ORPHAN"]
+    notes: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("storage_version_id")
+    @classmethod
+    def validate_storage_version_id(cls, value):
+        if value is not None and (
+            not value.strip()
+            or any(ord(character) < 32 or ord(character) == 127 for character in value)
+        ):
+            raise ValueError("storage_version_id non valido.")
+        return value.strip() if value is not None else None
+
+
 
 
 def _now() -> datetime:
@@ -80,6 +97,58 @@ def _storage_or_503(backend_name: str | None = None):
             status_code=503,
             detail="Storage evidenze non configurato o non disponibile.",
         ) from exc
+
+
+def _require_storage_recovery_owner(actor: CurrentActor) -> None:
+    if not actor.mfa_verified:
+        raise HTTPException(status_code=403, detail="MFA richiesta per il recupero dei file orfani.")
+    if not any(
+        item.role_code.lower() == "owner" and item.status == "active"
+        for item in actor.memberships
+    ):
+        raise HTTPException(status_code=403, detail="Solo un Owner attivo può recuperare file orfani.")
+
+
+def _verify_storage_intent_object(storage, intent: EvidenceStorageWriteIntent, version_id: str | None) -> dict:
+    if intent.storage_backend == "filesystem" and version_id is not None:
+        raise HTTPException(status_code=422, detail="Il filesystem non supporta version ID.")
+    if intent.storage_backend == "s3" and (
+        not version_id or version_id.strip().lower() == "null"
+    ):
+        raise HTTPException(status_code=422, detail="Per S3 è obbligatorio il VersionId esatto.")
+    try:
+        if not storage.exists(intent.storage_key, version_id):
+            raise HTTPException(status_code=409, detail="L'oggetto indicato non è presente nello storage.")
+        digest = sha256()
+        total_size = 0
+        for chunk in storage.iter_chunks(
+            intent.storage_key,
+            version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ):
+            if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                raise TypeError("Lo storage provider deve restituire chunk binari.")
+            digest.update(chunk)
+            total_size += len(chunk)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Verifica del file orfano fallita per intent %s", intent.id)
+        raise HTTPException(status_code=503, detail="Impossibile verificare il contenuto nello storage.") from exc
+
+    actual_hash = digest.hexdigest()
+    if total_size != intent.expected_size_bytes or actual_hash != intent.expected_sha256:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Il contenuto non corrisponde all'intento di scrittura; recupero rifiutato.",
+                "expected_sha256": intent.expected_sha256,
+                "actual_sha256": actual_hash,
+                "expected_size_bytes": intent.expected_size_bytes,
+                "actual_size_bytes": total_size,
+            },
+        )
+    return {"sha256": actual_hash, "size_bytes": total_size}
 
 
 def _verify_stored_file_integrity(storage, evidence_file: EvidenceFile) -> None:
@@ -591,6 +660,190 @@ async def create_evidence_derivative(
         "transformation_execution": "externally_performed_and_actor_declared",
     }
 
+
+
+@router.post(
+    "/api/v1/evidence/storage-write-intents/{intent_id}/recover",
+    status_code=201,
+)
+def recover_evidence_storage_write_intent(
+    intent_id: UUID,
+    payload: EvidenceStorageRecoveryRequest,
+    actor: CurrentActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    """Adotta manualmente un oggetto orfano solo dopo verifica completa del contenuto."""
+    _require_storage_recovery_owner(actor)
+    intent = db.scalar(
+        select(EvidenceStorageWriteIntent).where(
+            EvidenceStorageWriteIntent.id == intent_id,
+            EvidenceStorageWriteIntent.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    if intent is None:
+        raise HTTPException(status_code=404, detail="Intento di scrittura non trovato.")
+
+    evidence = _evidence_context(db, actor, str(intent.evidence_id), "evidence.upload")
+    source = db.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.id == intent.source_file_id,
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=409, detail="Il file sorgente dell'intento non è più disponibile.")
+    if source.storage_backend != intent.storage_backend:
+        raise HTTPException(status_code=409, detail="Provider sorgente e intento non coerenti.")
+    if intent.execution_attestation != "docker_allowlisted_no_network_readonly_root":
+        raise HTTPException(status_code=409, detail="Attestazione runner non ammessa per il recupero.")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", intent.runner_image_digest or ""):
+        raise HTTPException(status_code=409, detail="Digest immagine runner non valido.")
+
+    existing_output = db.scalar(
+        select(EvidenceFile.id).where(EvidenceFile.id == intent.output_file_id)
+    )
+    existing_transformation = db.scalar(
+        select(EvidenceTransformation.id).where(
+            EvidenceTransformation.output_file_id == intent.output_file_id
+        )
+    )
+    if existing_output is not None or existing_transformation is not None:
+        raise HTTPException(status_code=409, detail="L'intento risulta già registrato o parzialmente adottato.")
+
+    storage = _storage_or_503(intent.storage_backend)
+    _verify_stored_file_integrity(storage, source)
+    verified = _verify_storage_intent_object(
+        storage,
+        intent,
+        payload.storage_version_id,
+    )
+    if source.file_role not in {"original", "normalized", "derivative"}:
+        raise HTTPException(status_code=409, detail="Ruolo del file sorgente non valido.")
+    root_original_id = source.id if source.file_role == "original" else source.original_file_id
+    if root_original_id is None:
+        raise HTTPException(status_code=409, detail="Lineage del file sorgente incompleta.")
+
+    # Lock condiviso con gli endpoint di creazione derivati: evita versioni duplicate.
+    db.scalar(
+        select(Evidence).where(
+            Evidence.id == evidence.id,
+            Evidence.installation_id == actor.installation_id,
+        ).with_for_update()
+    )
+    duplicate_storage_reference = db.scalar(
+        select(EvidenceFile.id).where(
+            EvidenceFile.storage_backend == intent.storage_backend,
+            EvidenceFile.storage_key == intent.storage_key,
+            EvidenceFile.storage_version_id == payload.storage_version_id,
+        )
+    )
+    if duplicate_storage_reference is not None:
+        raise HTTPException(status_code=409, detail="Questa versione storage è già referenziata da un file evidenza.")
+
+    derivative_versions = db.scalars(
+        select(EvidenceFile.version).where(
+            EvidenceFile.evidence_id == evidence.id,
+            EvidenceFile.installation_id == actor.installation_id,
+            EvidenceFile.file_role == "derivative",
+        )
+    ).all()
+    next_version = max(derivative_versions, default=0) + 1
+    now = _now()
+    filename = f"{Path(source.original_filename).stem[:220] or 'evidence'}.normalized.txt"
+    recovery_note = payload.notes.strip()
+
+    try:
+        db.add(EvidenceFile(
+            id=intent.output_file_id,
+            evidence_id=evidence.id,
+            acquisition_id=source.acquisition_id,
+            installation_id=actor.installation_id,
+            original_file_id=root_original_id,
+            file_role="derivative",
+            version=next_version,
+            storage_key=intent.storage_key,
+            storage_backend=intent.storage_backend,
+            storage_version_id=payload.storage_version_id,
+            original_filename=filename,
+            media_type="text/plain; charset=utf-8",
+            size_bytes=verified["size_bytes"],
+            content_hash=verified["sha256"],
+            hash_algorithm="sha256",
+            created_at=now,
+        ))
+        db.flush()
+        db.add(EvidenceTransformation(
+            evidence_id=evidence.id,
+            installation_id=actor.installation_id,
+            input_file_id=source.id,
+            output_file_id=intent.output_file_id,
+            tool_name=intent.tool_name,
+            tool_version=intent.tool_version,
+            configuration_sha256=intent.configuration_sha256,
+            execution_attestation=intent.execution_attestation,
+            runner_image_digest=intent.runner_image_digest,
+            notes=(intent.notes + "\nRecupero manuale: " + recovery_note).strip(),
+            actor_reference=str(actor.user_id),
+            created_at=now,
+        ))
+        _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_recovered", {
+            "write_intent_id": str(intent.id),
+            "source_file_id": str(source.id),
+            "derivative_file_id": str(intent.output_file_id),
+            "storage_backend": intent.storage_backend,
+            "storage_key": intent.storage_key,
+            "storage_version_id": payload.storage_version_id,
+            "sha256": verified["sha256"],
+            "size_bytes": verified["size_bytes"],
+            "tool_name": intent.tool_name,
+            "tool_version": intent.tool_version,
+            "configuration_sha256": intent.configuration_sha256,
+            "execution_attestation": intent.execution_attestation,
+            "runner_image_digest": intent.runner_image_digest,
+            "recovery_method": "manual_owner_adoption_after_digest_and_size_verification",
+            "recovery_notes": recovery_note,
+        })
+        append_resource_access_event(
+            db,
+            installation_id=actor.installation_id,
+            actor_user_id=actor.user_id,
+            action="evidence.derivative.recover",
+            resource_type="evidence",
+            resource_id=evidence.id,
+            details={
+                "write_intent_id": str(intent.id),
+                "derivative_file_id": str(intent.output_file_id),
+                "storage_backend": intent.storage_backend,
+                "storage_key": intent.storage_key,
+                "storage_version_id": payload.storage_version_id,
+                "sha256": verified["sha256"],
+                "size_bytes": verified["size_bytes"],
+            },
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Recupero storage intent fallito: %s", intent.id)
+        raise HTTPException(status_code=503, detail="Registrazione del recupero non riuscita; nessun oggetto è stato modificato.") from exc
+
+    return {
+        "id": str(intent.output_file_id),
+        "evidence_id": str(evidence.id),
+        "source_file_id": str(source.id),
+        "write_intent_id": str(intent.id),
+        "file_role": "derivative",
+        "version": next_version,
+        "storage_backend": intent.storage_backend,
+        "storage_key": intent.storage_key,
+        "storage_version_id": payload.storage_version_id,
+        "sha256": verified["sha256"],
+        "size_bytes": verified["size_bytes"],
+        "recovered": True,
+    }
 
 
 @router.post(
