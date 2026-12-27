@@ -427,7 +427,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 ### Verifica statica del grafo Alembic — 27/12/2026
 - Aggiunto `backend/tests/test_migration_chain.py`: analizza gli assignment letterali `revision` e `down_revision` senza importare o eseguire le migrazioni.
-- Il test controlla unicità degli identificativi, riferimenti ai parent esistenti, presenza di una sola radice e di una sola head, assenza di cicli e ordine lineare delle migrazioni `0031`–`0033`.
+- Il test controlla unicità degli identificativi, riferimenti ai parent esistenti, presenza di una sola radice e di una sola head, assenza di cicli e ordine lineare delle migrazioni `0031`–`0034`.
 - Il controllo statico integra, ma non sostituisce, il passaggio CI `alembic upgrade head` su PostgreSQL 16 e i test d'integrazione successivi.
 - Il workflow backend già prevede l'upgrade su PostgreSQL reale prima di `pytest`; l'esito per il commit corrente resta da confermare perché GitHub non ha ancora esposto run associati.
 ### Verifica tenant-isolation del ruolo reconciler e casi limite custody — 27/12/2026
@@ -486,6 +486,12 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Se la risposta del PUT non contiene un VersionId utilizzabile, lo staging locale viene mantenuto e non viene creato un riferimento DB al file. Un eventuale oggetto remoto rimane intatto per la riconciliazione; nessun tentativo automatico di cancellazione o adozione viene effettuato.
 - Test aggiunti per VersionId null/blank, letture esatte e fallimento simulato della pulizia dello staging dopo un PUT riuscito. I test sono stati aggiunti ma devono ancora essere eseguiti nel CI e su un provider S3 reale compatibile.
 
+
+### Verifica della catena di custodia durante il replay idempotente — 27/12/2026
+- Un replay non considera sufficiente la sola presenza di `EvidenceFile` e `EvidenceTransformation`: carica gli eventi custody dell'evidenza, ricostruisce l'ordine tramite `previous_hash` e verifica tutti gli hash della catena.
+- Il replay richiede esattamente un evento `evidence_derivative_recovered` o `evidence_derivative_created` con lo stesso `write_intent_id` e `derivative_file_id`. Una catena non valida, un evento mancante o un riferimento ambiguo produce HTTP 409 e richiede revisione amministrativa; non viene aggiunto un evento compensativo che potrebbe mascherare una rottura.
+- La trasformazione automatica ora registra il `write_intent_id` anche nei dettagli dell'evento custody, rendendo verificabile lo stesso legame del recupero manuale.
+- Test aggiunti per catena valida, evento assente, intento non corrispondente e hash duplicato. Esecuzione CI ancora da confermare.
 
 ### Collegamento tra trasformazioni e intenti di scrittura; recupero idempotente — 27/12/2026
 - Nuova migrazione `0034_evidence_transformation_write_intent_link`: `evidence_transformations.write_intent_id` collega in modo univoco una trasformazione al relativo intento durevole. La colonna è nullable per mantenere compatibilità con trasformazioni storiche/manuali precedenti.
