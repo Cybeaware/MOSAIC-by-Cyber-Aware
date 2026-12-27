@@ -92,6 +92,58 @@ def compare_object_inventory(
     }
 
 
+def _inspect_orphaned_contents(storage, orphaned: list[dict]) -> list[dict]:
+    """Calcola SHA-256 e dimensione degli oggetti orfani senza mutarli.
+
+    Il digest prodotto è descrittivo: non esiste un hash atteso nel database
+    per un oggetto non referenziato, quindi non può attestare autenticità o
+    correttezza del contenuto.
+    """
+    checks = []
+    for item in orphaned:
+        key = item["key"]
+        version_id = item["version_id"]
+        try:
+            digest = hashlib.sha256()
+            actual_size = 0
+            for chunk in storage.iter_chunks(key, version_id):
+                if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                    raise TypeError("Lo storage provider deve restituire chunk binari.")
+                digest.update(chunk)
+                actual_size += len(chunk)
+            listed_size = item["size_bytes"]
+            checks.append({
+                "key": key,
+                "version_id": version_id,
+                "status": "readable" if actual_size == listed_size else "size_mismatch",
+                "algorithm": "sha256",
+                "expected_hash": None,
+                "actual_hash": digest.hexdigest(),
+                "listed_size_bytes": listed_size,
+                "actual_size_bytes": actual_size,
+                "last_modified": item.get("last_modified"),
+            })
+        except Exception as exc:
+            logger.exception(
+                "Orphan storage object inspection failed for key=%s version_id=%s",
+                key,
+                version_id,
+            )
+            checks.append({
+                "key": key,
+                "version_id": version_id,
+                "status": "error",
+                "algorithm": "sha256",
+                "expected_hash": None,
+                "actual_hash": None,
+                "listed_size_bytes": item["size_bytes"],
+                "actual_size_bytes": None,
+                "last_modified": item.get("last_modified"),
+                "error_type": type(exc).__name__,
+            })
+    return checks
+
+
 def _expected_records_by_provider(installation_id: UUID) -> dict[str, list[dict]]:
     result: dict[str, list[dict]] = {"filesystem": [], "s3": []}
     with SessionLocal.begin() as db:
@@ -177,7 +229,7 @@ def _verify_expected_contents(storage, expected_records: list[dict], observed_ve
     return checks
 
 
-def reconcile_installation(installation_id: UUID) -> dict:
+def reconcile_installation(installation_id: UUID, *, inspect_orphans: bool = False) -> dict:
     expected_records = _expected_records_by_provider(installation_id)
     providers = []
     overall_issues = False
@@ -201,7 +253,14 @@ def reconcile_installation(installation_id: UUID) -> dict:
             observed = list(storage.iter_object_versions(prefix=f"{installation_id}/"))
             diff = compare_object_inventory(expected_items, observed)
             content_checks = _verify_expected_contents(storage, records, observed)
-            content_issues = any(item["status"] != "match" for item in content_checks)
+            orphan_content_checks = (
+                _inspect_orphaned_contents(storage, diff["orphaned"])
+                if inspect_orphans else []
+            )
+            content_issues = (
+                any(item["status"] != "match" for item in content_checks)
+                or any(item["status"] != "readable" for item in orphan_content_checks)
+            )
             status = "ok" if not any((diff["missing"], diff["orphaned"], diff["delete_markers"])) and not content_issues else "review_required"
             if status != "ok":
                 overall_issues = True
@@ -211,6 +270,8 @@ def reconcile_installation(installation_id: UUID) -> dict:
                 **diff,
                 "content_checks": content_checks,
                 "content_check_count": len(content_checks),
+                "orphan_content_inspection": "completed" if inspect_orphans else "not_requested",
+                "orphan_content_checks": orphan_content_checks,
             })
         except Exception as exc:
             logger.exception(
@@ -235,7 +296,8 @@ def reconcile_installation(installation_id: UUID) -> dict:
         "providers": providers,
         "limitations": [
             "Il report confronta gli oggetti/versioni visibili con i riferimenti EvidenceFile nell'installazione selezionata.",
-            "Un oggetto non referenziato è segnalato come orphaned; non viene eliminato automaticamente.",
+            "Un oggetto non referenziato è segnalato come orphaned; non viene eliminato o modificato automaticamente.",
+            "L'ispezione opzionale degli orfani calcola SHA-256 e dimensione in streaming; senza un digest atteso registrato il valore è descrittivo e non prova autenticità o integrità storica.",
             "I digest vengono ricalcolati in streaming per ogni versione referenziata e disponibile; il match prova solo l'integrità rispetto al digest registrato, non autenticità o veridicità.",
             "Il report non prova completezza storica o conformità Object Lock/WORM.",
             "Per S3 servono credenziali amministrative read-only con s3:ListBucketVersions oltre ai permessi di lettura.",
@@ -246,6 +308,11 @@ def reconcile_installation(installation_id: UUID) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Riconciliazione read-only storage MOSAIC per installazione.")
     parser.add_argument(
+        "--inspect-orphans",
+        action="store_true",
+        help="Legge in streaming gli oggetti orfani e ne calcola SHA-256/dimensione; non modifica lo storage.",
+    )
+    parser.add_argument(
         "--installation-id",
         default=os.environ.get("MOSAIC_AUDIT_INSTALLATION_ID", ""),
         help="UUID installazione (oppure MOSAIC_AUDIT_INSTALLATION_ID).",
@@ -255,7 +322,7 @@ def main() -> int:
         installation_id = UUID(args.installation_id)
     except (ValueError, TypeError):
         parser.error("--installation-id deve essere un UUID valido.")
-    result = reconcile_installation(installation_id)
+    result = reconcile_installation(installation_id, inspect_orphans=args.inspect_orphans)
     print(json.dumps(result, sort_keys=True, ensure_ascii=False, indent=2))
     return 0 if result["status"] == "ok" else 2
 
