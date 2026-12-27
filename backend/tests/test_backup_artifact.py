@@ -188,3 +188,28 @@ def test_verify_accepts_expected_installation_id_with_equivalent_uuid_casing(tmp
 
     assert result["status"] == "verified"
     assert result["installation_id"] == "123e4567-e89b-42d3-a456-426614174000"
+
+
+def test_verify_detects_backup_changed_during_archive_inspection(tmp_path, monkeypatch):
+    backup = tmp_path / "mosaic.dump"
+    backup.write_bytes(b"original valid archive")
+    manifest = tmp_path / "manifest.json"
+    backup_artifact.create_manifest(
+        str(backup), str(manifest), "123e4567-e89b-42d3-a456-426614174000"
+    )
+
+    def mutate_during_validation(path):
+        path.write_bytes(b"changed during pg_restore inspection")
+
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", mutate_during_validation)
+
+    result = backup_artifact.verify_manifest(
+        str(manifest),
+        str(backup),
+        "123e4567-e89b-42d3-a456-426614174000",
+    )
+
+    assert result["status"] == "mismatch"
+    assert result["size_matches"] is False
+    assert result["hash_matches"] is False
+    assert result["archive_valid"] is False
