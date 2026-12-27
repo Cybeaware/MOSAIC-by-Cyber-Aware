@@ -693,6 +693,11 @@ def recover_evidence_storage_write_intent(
         raise HTTPException(status_code=404, detail="Intento di scrittura non trovato.")
 
     evidence = _evidence_context(db, actor, str(intent.evidence_id), "evidence.upload")
+    expected_storage_key = (
+        f"{actor.installation_id}/{evidence.investigation_id}/{intent.output_file_id}.bin"
+    )
+    if intent.storage_key != expected_storage_key:
+        raise HTTPException(status_code=409, detail="Storage key dell'intento non conforme al percorso tenant previsto.")
     source = db.scalar(
         select(EvidenceFile).where(
             EvidenceFile.id == intent.source_file_id,
