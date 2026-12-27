@@ -268,6 +268,38 @@ def test_s3_storage_rejects_missing_or_blank_version_id_without_cleanup(tmp_path
     assert not any(call[0] == "delete_object" for call in client.calls)
 
 
+def test_s3_upload_remains_version_addressable_if_staging_cleanup_fails(tmp_path, monkeypatch):
+    client = FakeS3()
+    storage = S3EvidenceStorage(
+        client,
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+        require_versioning=True,
+    )
+    source = tmp_path / "staging.bin"
+    payload = b"uploaded but staging cleanup failed"
+    source.write_bytes(payload)
+    original_unlink = Path.unlink
+
+    def fail_source_unlink(path, *args, **kwargs):
+        if path == source:
+            raise OSError("simulated staging cleanup failure")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_source_unlink)
+    with pytest.raises(OSError, match="staging cleanup failure"):
+        storage.store_file(
+            source,
+            "installation/investigation/recoverable.bin",
+            content_type="application/octet-stream",
+            sha256_hex=sha256(payload).hexdigest(),
+        )
+
+    assert source.read_bytes() == payload
+    assert b"".join(storage.iter_chunks("installation/investigation/recoverable.bin", "version-1")) == payload
+    assert not any(call[0] == "delete_object" for call in client.calls)
+
+
 def test_storage_factory_builds_s3_adapter_from_environment(monkeypatch):
     from app.storage import evidence as storage_module
 
