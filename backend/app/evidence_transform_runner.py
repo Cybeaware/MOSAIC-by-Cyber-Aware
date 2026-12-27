@@ -13,6 +13,7 @@ from typing import Any
 
 MAX_TRANSFORM_INPUT_BYTES = 25 * 1024 * 1024
 MAX_TRANSFORM_OUTPUT_BYTES = 25 * 1024 * 1024
+MAX_TRANSFORM_CONFIGURATION_BYTES = 64 * 1024
 
 TEXT_NORMALIZE_TOOL = "mosaic.text_utf8_normalize"
 TEXT_NORMALIZE_VERSION = "1.0.0"
@@ -43,6 +44,8 @@ def canonical_configuration_sha256(configuration: dict[str, Any]) -> str:
         ).encode("utf-8")
     except (TypeError, ValueError, UnicodeEncodeError) as exc:
         raise ValueError("TRANSFORM_CONFIGURATION_INVALID") from exc
+    if len(encoded) > MAX_TRANSFORM_CONFIGURATION_BYTES:
+        raise ValueError("TRANSFORM_CONFIGURATION_TOO_LARGE")
     return sha256(encoded).hexdigest()
 
 
