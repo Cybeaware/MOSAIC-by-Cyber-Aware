@@ -134,56 +134,77 @@ def _verify_storage_intent_transform(intent: EvidenceStorageWriteIntent) -> None
         )
 
 
-def _verify_storage_intent_object(storage, intent: EvidenceStorageWriteIntent, version_id: str | None) -> dict:
+def _verify_storage_object_content(
+    storage,
+    *,
+    storage_backend: str,
+    storage_key: str,
+    expected_sha256: str,
+    expected_size_bytes: int,
+    version_id: str | None,
+    reference_id: str,
+) -> dict:
     if (
-        not isinstance(intent.expected_size_bytes, int)
-        or intent.expected_size_bytes < 0
-        or intent.expected_size_bytes > MAX_UPLOAD_BYTES
-        or not re.fullmatch(r"[a-f0-9]{64}", intent.expected_sha256 or "")
+        not isinstance(expected_size_bytes, int)
+        or expected_size_bytes < 0
+        or expected_size_bytes > MAX_UPLOAD_BYTES
+        or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256 or "")
     ):
-        raise HTTPException(status_code=409, detail="Metadati attesi dell'intento non validi o oltre il limite consentito.")
-    if intent.storage_backend == "filesystem" and version_id is not None:
+        raise HTTPException(status_code=409, detail="Metadati attesi dell'oggetto non validi o oltre il limite consentito.")
+    if storage_backend == "filesystem" and version_id is not None:
         raise HTTPException(status_code=422, detail="Il filesystem non supporta version ID.")
-    if intent.storage_backend == "s3" and (
+    if storage_backend == "s3" and (
         not version_id or version_id.strip().lower() == "null"
     ):
         raise HTTPException(status_code=422, detail="Per S3 è obbligatorio il VersionId esatto.")
+    exact_version_id = version_id.strip() if version_id is not None else None
     try:
-        if not storage.exists(intent.storage_key, version_id):
+        if not storage.exists(storage_key, exact_version_id):
             raise HTTPException(status_code=409, detail="L'oggetto indicato non è presente nello storage.")
         digest = sha256()
         total_size = 0
         for chunk in storage.iter_chunks(
-            intent.storage_key,
-            version_id,
+            storage_key,
+            exact_version_id,
             chunk_bytes=CHUNK_BYTES,
         ):
             if not isinstance(chunk, (bytes, bytearray, memoryview)):
                 raise TypeError("Lo storage provider deve restituire chunk binari.")
             total_size += len(chunk)
-            if total_size > intent.expected_size_bytes:
-                raise HTTPException(status_code=409, detail="L'oggetto supera la dimensione prevista dall'intento.")
+            if total_size > expected_size_bytes:
+                raise HTTPException(status_code=409, detail="L'oggetto supera la dimensione prevista.")
             digest.update(chunk)
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Verifica del file orfano fallita per intent %s", intent.id)
+        logger.exception("Verifica del contenuto storage fallita per %s", reference_id)
         raise HTTPException(status_code=503, detail="Impossibile verificare il contenuto nello storage.") from exc
 
     actual_hash = digest.hexdigest()
-    if total_size != intent.expected_size_bytes or actual_hash != intent.expected_sha256:
+    if total_size != expected_size_bytes or actual_hash != expected_sha256:
         raise HTTPException(
             status_code=409,
             detail={
-                "message": "Il contenuto non corrisponde all'intento di scrittura; recupero rifiutato.",
-                "expected_sha256": intent.expected_sha256,
+                "message": "Il contenuto non corrisponde ai metadati attesi; registrazione rifiutata.",
+                "expected_sha256": expected_sha256,
                 "actual_sha256": actual_hash,
-                "expected_size_bytes": intent.expected_size_bytes,
+                "expected_size_bytes": expected_size_bytes,
                 "actual_size_bytes": total_size,
             },
         )
     return {"sha256": actual_hash, "size_bytes": total_size}
 
+
+def _verify_storage_intent_object(storage, intent: EvidenceStorageWriteIntent, version_id: str | None) -> dict:
+    return _verify_storage_object_content(
+        storage,
+        storage_backend=intent.storage_backend,
+        storage_key=intent.storage_key,
+        expected_sha256=intent.expected_sha256,
+        expected_size_bytes=intent.expected_size_bytes,
+        version_id=version_id,
+        reference_id=f"write intent {intent.id}",
+    )
 
 def _verify_stored_file_integrity(storage, evidence_file: EvidenceFile) -> None:
     """Ricalcola SHA-256 e dimensione dei byte sorgente prima di creare un derivato."""
@@ -541,6 +562,11 @@ async def create_evidence_derivative(
     )
     if source is None:
         raise HTTPException(status_code=404, detail="File sorgente non trovato.")
+    if source.file_role not in {"original", "normalized", "derivative"}:
+        raise HTTPException(status_code=409, detail="Ruolo del file sorgente non valido.")
+    root_original_id = source.id if source.file_role == "original" else source.original_file_id
+    if root_original_id is None:
+        raise HTTPException(status_code=409, detail="Lineage del file sorgente incompleta.")
     if source.hash_algorithm.lower() != "sha256" or not re.fullmatch(
         r"[a-fA-F0-9]{64}", source.content_hash or ""
     ):
@@ -594,6 +620,18 @@ async def create_evidence_derivative(
         except Exception as exc:
             logger.exception("Storage del derivato fallito per evidence file %s", derivative_id)
             raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
+
+        # Verifica i byte realmente persistiti, usando il VersionId restituito
+        # dal provider; nessun record viene creato se lo storage non coincide.
+        verified_output = _verify_storage_object_content(
+            storage,
+            storage_backend=storage.backend_name,
+            storage_key=storage_key,
+            expected_sha256=digest.hexdigest(),
+            expected_size_bytes=size,
+            version_id=stored_object.version_id,
+            reference_id=f"manual derivative {derivative_id}",
+        )
 
         db.scalar(
             select(Evidence).where(
@@ -671,6 +709,7 @@ async def create_evidence_derivative(
         )
         db.commit()
     except Exception:
+        db.rollback()
         temporary_path.unlink(missing_ok=True)
         if stored_object is not None:
             logger.error(
