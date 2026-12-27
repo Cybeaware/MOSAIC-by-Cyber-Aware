@@ -407,3 +407,15 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Il reconciler associa gli oggetti orfani agli intenti tramite storage key. Con `--inspect-orphans` confronta anche SHA-256 e dimensione reali con i valori attesi; segnala separatamente intenti senza oggetto osservato.
 - Un match è solo un candidato tecnico di riconciliazione: **nessun recupero automatico, inserimento di EvidenceFile, sovrascrittura o cancellazione** viene eseguito. La procedura amministrativa di adozione controllata e la registrazione di un receipt/version ID restano da implementare.
 - La nuova migrazione è `0033_evidence_storage_write_intents`; test unitari aggiunti per match, mismatch e intenti senza oggetto. Esecuzione CI ancora da confermare.
+
+
+
+### Recupero amministrativo controllato degli oggetti orfani — 27/12/2026
+- Endpoint autenticato: `POST /api/v1/evidence/storage-write-intents/{intent_id}/recover`.
+- Autorizzazione aggiuntiva: solo Owner attivo dell'installazione con MFA verificata; viene comunque applicata la normale autorizzazione `evidence.upload` sull'indagine associata.
+- Richiede conferma esplicita `ADOPT_VERIFIED_ORPHAN`, motivazione operativa e, per S3, il VersionId esatto. Il filesystem accetta esclusivamente versione `null`.
+- Il backend controlla che la storage key coincida esattamente con il percorso tenant/indagine/output atteso; verifica nuovamente il file sorgente; legge il candidato in streaming; interrompe la lettura oltre la dimensione prevista; ricalcola SHA-256 e dimensione e li confronta con l'intento immutabile.
+- Se il contenuto non coincide, la versione manca, la versione S3 non è specificata, o il file è già registrato, il recupero viene rifiutato. Nessun byte viene scritto, sovrascritto o cancellato nello storage.
+- In caso di verifica positiva, la stessa transazione DB registra il nuovo `EvidenceFile`, il collegamento `EvidenceTransformation`, un evento nella catena di custodia e un evento di accesso/audit. L'ID di output è quello già riservato nell'intento, quindi il recupero non crea un secondo derivato.
+- Il recupero attesta che i byte osservati corrispondono al digest e alla dimensione previsti; non prova da solo la correttezza semantica della trasformazione né la veridicità della fonte.
+- Test aggiunti per VersionId, oggetto mancante, digest errato, contenuto sovradimensionato e contratto/auth dell'endpoint. Esecuzione CI e integrazione reale con PostgreSQL/S3 restano da verificare.
