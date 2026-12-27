@@ -411,6 +411,7 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 
 
 ### Recupero amministrativo controllato degli oggetti orfani — 27/12/2026
+- Endpoint di consultazione: `GET /api/v1/evidence/storage-write-intents/recovery-candidates` elenca in sola lettura gli intenti senza un EvidenceFile associato, filtrati per installazione, permesso sull'indagine e limite massimo di 100 risultati. Non esegue scansioni dello storage.
 - Endpoint autenticato: `POST /api/v1/evidence/storage-write-intents/{intent_id}/recover`.
 - Autorizzazione aggiuntiva: solo Owner attivo dell'installazione con MFA verificata; viene comunque applicata la normale autorizzazione `evidence.upload` sull'indagine associata.
 - Richiede conferma esplicita `ADOPT_VERIFIED_ORPHAN`, motivazione operativa e, per S3, il VersionId esatto. Il filesystem accetta esclusivamente versione `null`.
