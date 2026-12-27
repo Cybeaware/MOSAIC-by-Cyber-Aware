@@ -737,7 +737,7 @@ def execute_evidence_transformation(
             tool_version=result.tool_version,
             configuration_sha256=result.configuration_sha256,
             execution_attestation=result.execution_attestation,
-            runner_image_digest=image,
+            runner_image_digest=image.rsplit('@', 1)[1],
             notes=payload.notes.strip(),
             actor_reference=str(actor.user_id),
             created_at=now,
@@ -752,7 +752,7 @@ def execute_evidence_transformation(
             "tool_version": result.tool_version,
             "configuration_sha256": result.configuration_sha256,
             "execution_attestation": result.execution_attestation,
-            "runner_image_digest": image,
+            "runner_image_digest": image.rsplit("@", 1)[1],
             "notes": payload.notes.strip(),
         })
         append_resource_access_event(
@@ -770,7 +770,7 @@ def execute_evidence_transformation(
                 "tool_name": result.tool_name,
                 "tool_version": result.tool_version,
                 "execution_attestation": result.execution_attestation,
-                "runner_image_digest": image,
+                "runner_image_digest": image.rsplit("@", 1)[1],
             },
         )
         db.commit()
@@ -798,7 +798,7 @@ def execute_evidence_transformation(
         "tool_version": result.tool_version,
         "configuration_sha256": result.configuration_sha256,
         "execution_attestation": result.execution_attestation,
-        "runner_image_digest": image,
+        "runner_image_digest": image.rsplit("@", 1)[1],
     }
 
 
