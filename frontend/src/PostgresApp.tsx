@@ -117,7 +117,8 @@ type ProvenanceNode = {
   sha256?: string; entity_type?: string; display_label?: string
   resolution_status?: string; observation_kind?: string; confidence?: number
   source_reference?: string; relationship_type?: string; verification_status?: string
-  method?: string; score?: number
+  method?: string; score?: number; review_status?: string
+  created_at?: string; execution_attestation?: string
 }
 type ProvenanceEdge = {
   source: string; target: string; relation: string; tool?: string
@@ -2141,28 +2142,34 @@ export default function PostgresApp() {
 
   const provenanceEvidenceNodes = investigationReport?.provenance_index.nodes.filter(node => node.type === 'evidence') || []
   const selectedProvenanceRoot = provenanceSelectedEvidenceId ? `evidence:${provenanceSelectedEvidenceId}` : ''
-  const selectedProvenanceNodeIds = (() => {
+  const selectedProvenanceNodeIds = useMemo(() => {
     const index = investigationReport?.provenance_index
     if (!index || !selectedProvenanceRoot) return new Set<string>()
     const adjacency = new Map<string, string[]>()
     for (const edge of index.edges) {
-      adjacency.set(edge.source, [...(adjacency.get(edge.source) || []), edge.target])
-      adjacency.set(edge.target, [...(adjacency.get(edge.target) || []), edge.source])
+      if (!adjacency.has(edge.source)) adjacency.set(edge.source, [])
+      if (!adjacency.has(edge.target)) adjacency.set(edge.target, [])
+      adjacency.get(edge.source)!.push(edge.target)
+      adjacency.get(edge.target)!.push(edge.source)
     }
     const visited = new Set<string>([selectedProvenanceRoot])
     const queue = [selectedProvenanceRoot]
-    while (queue.length) {
-      const current = queue.shift()!
+    for (let cursor = 0; cursor < queue.length; cursor += 1) {
+      const current = queue[cursor]
       for (const next of adjacency.get(current) || []) {
         if (!visited.has(next)) { visited.add(next); queue.push(next) }
       }
     }
     return visited
-  })()
-  const selectedProvenanceNodes = (investigationReport?.provenance_index.nodes || [])
-    .filter(node => selectedProvenanceNodeIds.has(node.id))
-  const selectedProvenanceEdges = (investigationReport?.provenance_index.edges || [])
-    .filter(edge => selectedProvenanceNodeIds.has(edge.source) && selectedProvenanceNodeIds.has(edge.target))
+  }, [investigationReport, selectedProvenanceRoot])
+  const selectedProvenanceNodes = useMemo(
+    () => (investigationReport?.provenance_index.nodes || []).filter(node => selectedProvenanceNodeIds.has(node.id)),
+    [investigationReport, selectedProvenanceNodeIds]
+  )
+  const selectedProvenanceEdges = useMemo(
+    () => (investigationReport?.provenance_index.edges || []).filter(edge => selectedProvenanceNodeIds.has(edge.source) && selectedProvenanceNodeIds.has(edge.target)),
+    [investigationReport, selectedProvenanceNodeIds]
+  )
 
   async function exportReport() {
     if (!selectedInvestigationId) {
@@ -2774,8 +2781,15 @@ export default function PostgresApp() {
                           {node.sha256 && <p><code>SHA-256: {node.sha256}</code></p>}
                           {node.source_reference && <p>Fonte: {node.source_reference}</p>}
                           {node.resolution_status && <p>Risoluzione: {node.resolution_status}</p>}
+                          {node.role && <p>Ruolo file: {node.role}</p>}
+                          {node.observation_kind && <p>Tipo osservazione: {node.observation_kind}</p>}
+                          {node.relationship_type && <p>Relazione: {node.relationship_type}</p>}
                           {node.verification_status && <p>Verifica: {node.verification_status}</p>}
+                          {node.review_status && <p>Revisione correlazione: {node.review_status}</p>}
+                          {node.method && <p>Metodo: {node.method}</p>}
+                          {node.score !== undefined && <p>Punteggio euristico: {node.score}</p>}
                           {node.confidence !== undefined && <p>Confidenza: {(node.confidence * 100).toFixed(1)}%</p>}
+                          {node.execution_attestation && <p>Attestazione: {node.execution_attestation}</p>}
                         </div>
                       </article>)}
                     </div>
@@ -2785,6 +2799,7 @@ export default function PostgresApp() {
                         <div><b>{edge.relation.split('_').join(' ')}</b><small>{edge.source} → {edge.target}</small>
                           {edge.tool && <p>Strumento: {edge.tool}{edge.tool_version ? ' · ' + edge.tool_version : ''}</p>}
                           {edge.configuration_sha256 && <p><code>Config SHA-256: {edge.configuration_sha256}</code></p>}
+                          {edge.execution_attestation && <p>Attestazione: {edge.execution_attestation}</p>}
                         </div>
                       </article>) : <p className="pg-muted">Nessun collegamento registrato per questo reperto.</p>}
                     </div>
