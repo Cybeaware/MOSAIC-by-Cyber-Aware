@@ -444,3 +444,11 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - L'operatore deve scegliere esplicitamente il VersionId esatto; l'endpoint di recupero rilegge quella versione specifica e ripete la verifica SHA-256/dimensione prima di registrare il derivato. Non viene selezionata automaticamente la versione più recente.
 - Aggiunto un test con due versioni S3 aventi gli stessi byte: entrambe restano candidate ambigue e nessuna attiva il recupero automatico.
 - Il controllo non sostituisce la verifica sul provider reale né i test end-to-end con S3 versioning abilitato.
+
+
+### Serializzazione tra trasformazione attiva e recupero manuale — 27/12/2026
+- La finalizzazione della trasformazione acquisisce ora il lock della riga `storage_write_intents` prima del lock della riga `evidence`, nello stesso ordine usato dal recupero manuale.
+- Prima di registrare il derivato, la richiesta originale ricontrolla sotto lock se l'output è già stato adottato. Se il recupero Owner ha completato per primo, la trasformazione termina con conflitto controllato invece di tentare un inserimento duplicato.
+- Se la trasformazione ottiene per prima il lock, il recupero attende e poi trova l'output già registrato. Entrambi i percorsi mantengono la transazione DB per file, trasformazione, custody e audit.
+- Aggiunto un test di contratto che controlla l'ordine dei lock e il controllo anti-duplicato.
+- Il test non sostituisce una prova concorrente su PostgreSQL con due sessioni e fault injection; questa rimane una verifica end-to-end da eseguire nell'ambiente CI/integrazione.
