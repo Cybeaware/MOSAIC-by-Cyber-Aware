@@ -144,6 +144,63 @@ def _inspect_orphaned_contents(storage, orphaned: list[dict]) -> list[dict]:
     return checks
 
 
+def correlate_orphaned_write_intents(
+    orphaned: list[dict],
+    intents: list[dict],
+    inspections: list[dict],
+    observed_versions: list[EvidenceObjectVersion],
+) -> dict:
+    """Associa orfani e intenti senza recuperare o mutare alcun oggetto."""
+    orphan_intent_matches = []
+    orphan_hashes = {(item["key"], item["version_id"]): item for item in inspections}
+    intents_by_key: dict[str, list[dict]] = {}
+    for intent in intents:
+        intents_by_key.setdefault(intent["key"], []).append(intent)
+    for orphan in orphaned:
+        for intent in intents_by_key.get(orphan["key"], []):
+            inspection = orphan_hashes.get((orphan["key"], orphan["version_id"]))
+            actual_hash = inspection.get("actual_hash") if inspection else None
+            actual_size = inspection.get("actual_size_bytes") if inspection else None
+            if inspection and inspection.get("status") == "error":
+                match_status = "inspection_error"
+            elif inspection and actual_hash != intent["expected_sha256"]:
+                match_status = "digest_mismatch"
+            elif inspection and actual_size != intent["expected_size_bytes"]:
+                match_status = "size_mismatch"
+            elif inspection:
+                match_status = "content_matches_intent"
+            else:
+                match_status = "candidate_requires_content_verification"
+            orphan_intent_matches.append({
+                "intent_id": intent["intent_id"],
+                "output_file_id": intent["output_file_id"],
+                "key": orphan["key"],
+                "version_id": orphan["version_id"],
+                "expected_sha256": intent["expected_sha256"],
+                "expected_size_bytes": intent["expected_size_bytes"],
+                "actual_sha256": actual_hash,
+                "actual_size_bytes": actual_size,
+                "status": match_status,
+                "automatic_recovery": False,
+            })
+    observed_keys = {item.key for item in observed_versions if not item.is_delete_marker}
+    unmatched_write_intents = [
+        {
+            "intent_id": intent["intent_id"],
+            "output_file_id": intent["output_file_id"],
+            "key": intent["key"],
+            "expected_sha256": intent["expected_sha256"],
+            "expected_size_bytes": intent["expected_size_bytes"],
+            "status": "object_not_observed",
+            "automatic_recovery": False,
+        }
+        for intent in intents if intent["key"] not in observed_keys
+    ]
+    return {
+        "orphan_write_intent_matches": orphan_intent_matches,
+        "unmatched_write_intents": unmatched_write_intents,
+    }
+
 def _expected_records_by_provider(installation_id: UUID) -> dict[str, list[dict]]:
     result: dict[str, list[dict]] = {"filesystem": [], "s3": []}
     with SessionLocal.begin() as db:
