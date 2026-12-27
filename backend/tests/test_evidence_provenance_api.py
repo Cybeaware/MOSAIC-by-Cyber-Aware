@@ -540,3 +540,16 @@ def test_storage_recovery_candidate_listing_is_read_only_and_authenticated():
         headers={"X-MOSAIC-Installation-ID": str(uuid4())},
     )
     assert response.status_code == 401
+
+
+def test_transform_finalization_serializes_against_manual_orphan_recovery():
+    import inspect
+    from app.api.v1.evidence import execute_evidence_transformation
+
+    source = inspect.getsource(execute_evidence_transformation)
+    intent_lock = source.index("select(EvidenceStorageWriteIntent)")
+    recovered_check = source.index("already_recovered")
+    evidence_lock = source.index("select(Evidence).where(Evidence.id == evidence.id).with_for_update()")
+    assert intent_lock < recovered_check < evidence_lock
+    assert "EvidenceFile.id == derivative_id" in source
+    assert "Il derivato è già stato adottato tramite recupero." in source
