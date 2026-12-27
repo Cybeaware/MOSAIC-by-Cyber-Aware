@@ -468,3 +468,47 @@ def test_write_intent_flags_digest_mismatch_and_unobserved_object_without_mutati
     absent = correlate_orphaned_write_intents([], [intent], [], [])
     assert absent["unmatched_write_intents"][0]["status"] == "object_not_observed"
     assert absent["unmatched_write_intents"][0]["automatic_recovery"] is False
+
+
+def test_write_intent_does_not_choose_between_multiple_orphan_s3_versions():
+    from app.security.storage_reconciliation import correlate_orphaned_write_intents
+
+    payload = b"same bytes uploaded as two S3 versions"
+    digest = hashlib.sha256(payload).hexdigest()
+    key = "installation-a/case-1/normalized.bin"
+    intent = {
+        "intent_id": "intent-multiple-versions",
+        "output_file_id": "output-multiple-versions",
+        "key": key,
+        "expected_sha256": digest,
+        "expected_size_bytes": len(payload),
+    }
+    orphaned = [
+        {"key": key, "version_id": "version-a", "size_bytes": len(payload)},
+        {"key": key, "version_id": "version-b", "size_bytes": len(payload)},
+    ]
+    inspections = [
+        {
+            "key": key,
+            "version_id": version_id,
+            "status": "readable",
+            "actual_hash": digest,
+            "actual_size_bytes": len(payload),
+        }
+        for version_id in ("version-a", "version-b")
+    ]
+    observed = [
+        EvidenceObjectVersion(key, version_id, len(payload), None)
+        for version_id in ("version-a", "version-b")
+    ]
+
+    result = correlate_orphaned_write_intents(orphaned, [intent], inspections, observed)
+
+    matches = result["orphan_write_intent_matches"]
+    assert [item["version_id"] for item in matches] == ["version-a", "version-b"]
+    assert all(
+        item["status"] == "multiple_versions_require_explicit_selection"
+        and item["automatic_recovery"] is False
+        for item in matches
+    )
+    assert result["unmatched_write_intents"] == []
