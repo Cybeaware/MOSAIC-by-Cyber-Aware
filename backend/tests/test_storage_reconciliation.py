@@ -613,3 +613,61 @@ def test_write_intent_correlation_preserves_inspection_limit_statuses():
         match = result["orphan_write_intent_matches"][0]
         assert match["status"] == inspection_status
         assert match["automatic_recovery"] is False
+
+
+def test_reconcile_shares_orphan_inspection_budget_across_storage_providers(monkeypatch):
+    from uuid import UUID
+    from app.security import storage_reconciliation as reconciliation
+
+    installation_id = UUID("00000000-0000-0000-0000-000000000001")
+
+    class TwoProviderStorage:
+        def __init__(self):
+            self.reads = []
+
+        def iter_object_versions(self, prefix):
+            return iter([
+                EvidenceObjectVersion(
+                    key=f"{prefix}orphan.bin",
+                    version_id=None,
+                    size_bytes=10,
+                    last_modified=None,
+                )
+            ])
+
+        def iter_chunks(self, key, version_id=None):
+            self.reads.append((key, version_id))
+            yield b"123456"
+            yield b"7890"
+
+    storage = TwoProviderStorage()
+    monkeypatch.setattr(
+        reconciliation,
+        "_expected_records_by_provider",
+        lambda installation_id: {"filesystem": [], "s3": []},
+    )
+    monkeypatch.setattr(
+        reconciliation,
+        "_write_intents_by_provider",
+        lambda installation_id: {"filesystem": [], "s3": []},
+    )
+    monkeypatch.setattr(
+        reconciliation,
+        "create_evidence_storage",
+        lambda backend, read_only=False: storage,
+    )
+    monkeypatch.setattr(reconciliation, "MAX_ORPHAN_INSPECTION_TOTAL_BYTES", 12)
+    monkeypatch.setenv("MOSAIC_S3_BUCKET", "test-bucket")
+
+    report = reconciliation.reconcile_installation(
+        installation_id,
+        inspect_orphans=True,
+    )
+    filesystem = next(item for item in report["providers"] if item["backend"] == "filesystem")
+    s3 = next(item for item in report["providers"] if item["backend"] == "s3")
+
+    assert filesystem["orphan_content_checks"][0]["status"] == "readable"
+    assert filesystem["orphan_content_checks"][0]["bytes_inspected"] == 10
+    assert s3["orphan_content_checks"][0]["status"] == "inspection_budget_exceeded"
+    assert s3["orphan_content_checks"][0]["bytes_inspected"] == 0
+    assert storage.reads == [("00000000-0000-0000-0000-000000000001/orphan.bin", None)]
