@@ -487,6 +487,14 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Test aggiunti per VersionId null/blank, letture esatte e fallimento simulato della pulizia dello staging dopo un PUT riuscito. I test sono stati aggiunti ma devono ancora essere eseguiti nel CI e su un provider S3 reale compatibile.
 
 
+
+### Verifica del recupero S3 su VersionId esatto — 27/12/2026
+
+- Aggiunto un test che usa l'adapter S3 e un provider sintetico versionato: scrive due contenuti differenti sulla stessa object key e conserva i rispettivi VersionId.
+- Il test verifica che il recupero legga e validi i byte della versione indicata nell'intento, anche quando la versione più recente contiene byte differenti.
+- Se viene selezionata la versione più recente al posto di quella attesa, il controllo SHA-256 rifiuta l'adozione con HTTP 409.
+- Il test copre l'adapter e il verificatore del contenuto; non equivale ancora a un test end-to-end HTTP contro un bucket AWS/MinIO reale.
+
 ### Verifica della catena di custodia durante il replay idempotente — 27/12/2026
 - Aggiunto un test d'integrazione del pacchetto ZIP che costruisce l'indice di provenienza, genera l'export e riapre `report.json`, `evidence-manifest.json` e `manifest.json`: verifica che attestazione container, digest immagine, write intent e arco `transformed_into` sopravvivano senza perdita o riscrittura.
 
