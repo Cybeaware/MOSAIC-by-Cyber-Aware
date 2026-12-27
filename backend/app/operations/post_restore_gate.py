@@ -20,6 +20,7 @@ from app.models import DeletionRegistryEntry, LegalHold
 
 SNAPSHOT_FORMAT = "mosaic-deletion-registry-export-v1"
 VALID_DELETION_STATUSES = {"pending", "held", "completed", "cancelled"}
+MAX_EXTERNAL_REGISTRY_BYTES = 10 * 1024 * 1024
 
 
 def _validate_unique_records(items: object, label: str) -> list[dict]:
@@ -84,8 +85,48 @@ def _load_snapshot(path: str) -> dict:
     source = Path(path).expanduser()
     if source.is_symlink():
         raise ValueError("Il file registro esterno non può essere un symlink.")
+    if not source.is_file():
+        raise ValueError("Il percorso del registro esterno deve essere un file regolare.")
+    if source.stat().st_size > MAX_EXTERNAL_REGISTRY_BYTES:
+        raise ValueError("Lo snapshot del registro esterno supera il limite di 10 MiB.")
     data = json.loads(source.read_text(encoding="utf-8"))
-    return _validate_snapshot_data(data)
+    if not isinstance(data, dict) or data.get("format") != SNAPSHOT_FORMAT:
+        raise ValueError("Formato export registro esterno non supportato.")
+    UUID(data["installation_id"])
+    exported_at = datetime.fromisoformat(data["exported_at"].replace("Z", "+00:00"))
+    if exported_at.tzinfo is None:
+        raise ValueError("exported_at deve includere il fuso orario.")
+    if not isinstance(data.get("entries"), list) or not isinstance(data.get("active_legal_holds"), list):
+        raise ValueError("Snapshot incompleto: entries e active_legal_holds devono essere array.")
+
+    seen_entry_ids: set[str] = set()
+    for item in data["entries"]:
+        if not isinstance(item, dict):
+            raise ValueError("Ogni voce del deletion registry deve essere un oggetto.")
+        entry_id = str(UUID(item["id"]))
+        UUID(item["target_id"])
+        if entry_id in seen_entry_ids:
+            raise ValueError("Snapshot contiene ID duplicati nel deletion registry.")
+        seen_entry_ids.add(entry_id)
+        if not isinstance(item.get("target_type"), str) or not item["target_type"].strip():
+            raise ValueError("target_type mancante o non valido nello snapshot.")
+        if item.get("scope_id"):
+            UUID(item["scope_id"])
+        if item.get("status") not in VALID_DELETION_STATUSES:
+            raise ValueError("Stato cancellazione non valido nello snapshot.")
+
+    seen_hold_ids: set[str] = set()
+    for item in data["active_legal_holds"]:
+        if not isinstance(item, dict):
+            raise ValueError("Ogni legal hold attivo deve essere un oggetto.")
+        hold_id = str(UUID(item["id"]))
+        UUID(item["scope_id"])
+        if hold_id in seen_hold_ids:
+            raise ValueError("Snapshot contiene ID duplicati nei legal hold.")
+        seen_hold_ids.add(hold_id)
+        if item.get("scope_type") not in {"investigation", "resource"}:
+            raise ValueError("Scope legal hold non valido nello snapshot.")
+    return data
 
 
 def build_restore_gate_report(
