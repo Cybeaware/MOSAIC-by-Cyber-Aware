@@ -6,7 +6,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "0034_evidence_transformation_write_intent_link"
+revision = "0034_transform_write_intent"
 down_revision = "0033_storage_write_intents"
 branch_labels = None
 depends_on = None
