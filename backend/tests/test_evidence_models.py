@@ -1,5 +1,5 @@
 from app.db.base import Base
-from app.models import CustodyEvent, Evidence, EvidenceAcquisition, EvidenceAnnotation, EvidenceFile, EvidenceValidation, EvidenceStorageWriteIntent
+from app.models import CustodyEvent, Evidence, EvidenceAcquisition, EvidenceAnnotation, EvidenceFile, EvidenceTransformation, EvidenceValidation, EvidenceStorageWriteIntent
 
 
 def test_evidence_domain_tables_are_registered():
@@ -53,3 +53,28 @@ def test_storage_write_intents_are_tenant_scoped_and_capture_recovery_metadata()
     assert "fk_storage_write_intents_source_scope" in foreign_keys
     checks = {str(item.sqltext) for item in table.constraints if hasattr(item, "sqltext")}
     assert any("runner_image_digest" in item for item in checks)
+
+    
+def test_transformation_model_matches_database_constraints_and_indexes():
+    table = Base.metadata.tables["evidence.evidence_transformations"]
+    checks = {
+        item.name: str(item.sqltext)
+        for item in table.constraints
+        if hasattr(item, "sqltext")
+    }
+    assert "valid_transformation_execution_attestation" in checks
+    assert "docker_allowlisted_no_network_readonly_root" in checks[
+        "valid_transformation_execution_attestation"
+    ]
+    assert "builtin_allowlisted_spawn_process_not_os_sandbox" in checks[
+        "valid_transformation_execution_attestation"
+    ]
+    indexes = {index.name for index in table.indexes}
+    assert "ix_evidence_transformations_evidence_created" in indexes
+    assert EvidenceTransformation.__tablename__ == "evidence_transformations"
+
+
+def test_storage_write_intent_model_matches_database_indexes():
+    table = Base.metadata.tables["evidence.storage_write_intents"]
+    indexes = {index.name for index in table.indexes}
+    assert "ix_storage_write_intents_installation_created" in indexes
