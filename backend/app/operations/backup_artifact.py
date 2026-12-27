@@ -137,7 +137,7 @@ def create_manifest(backup_path: str, output_path: str, installation_id: str) ->
 def verify_manifest(
     manifest_path: str,
     backup_path: str,
-    expected_installation_id: str | None = None,
+    expected_installation_id: str,
 ) -> dict:
     manifest_file = _regular_file(manifest_path)
     backup = _regular_file(backup_path)
@@ -146,13 +146,12 @@ def verify_manifest(
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("Il manifest non contiene JSON UTF-8 valido.") from exc
     manifest = _validate_manifest(raw_manifest)
-    if expected_installation_id is not None:
-        try:
-            expected_installation = str(UUID(expected_installation_id))
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Installation ID atteso non valido.") from exc
-        if manifest["installation_id"] != expected_installation:
-            raise ValueError("Installation ID del manifest diverso da quello atteso.")
+    try:
+        expected_installation = str(UUID(expected_installation_id))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Installation ID atteso non valido.") from exc
+    if manifest["installation_id"] != expected_installation:
+        raise ValueError("Installation ID del manifest diverso da quello atteso.")
     if backup.name != manifest["artifact"]:
         raise ValueError("Il nome del backup non corrisponde all'artefatto dichiarato nel manifest.")
     expected_size = manifest["size_bytes"]
