@@ -109,6 +109,7 @@ def _build_provenance_index(report: dict) -> dict:
                 tool=transform.get("tool_name"), tool_version=transform.get("tool_version"),
                 configuration_sha256=transform.get("configuration_sha256"),
                 execution_attestation=transform.get("execution_attestation"),
+                runner_image_digest=transform.get("runner_image_digest"),
                 write_intent_id=transform.get("write_intent_id"),
             )
 
