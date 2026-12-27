@@ -7,6 +7,7 @@ import pytest
 from app.operations.post_restore_gate import (
     SNAPSHOT_FORMAT,
     _load_snapshot,
+    attach_installation_identity_check,
     attach_schema_revision_check,
     attach_storage_reconciliation,
     compare_schema_revisions,
@@ -452,3 +453,27 @@ def test_all_alembic_revision_ids_fit_postgresql_version_column():
 
     assert revisions
     assert all(len(item.revision) <= 32 for item in revisions)
+
+
+
+def test_restore_gate_blocks_when_installation_record_is_missing():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+
+    merged = attach_installation_identity_check(report, False)
+
+    assert merged["status"] == "blocked"
+    assert merged["restore_allowed"] is False
+    assert merged["installation_identity"]["record_found"] is False
+    assert merged["blockers"][0]["type"] == "installation_identity_not_verified"
+
+
+def test_restore_gate_records_verified_installation_identity():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+
+    merged = attach_installation_identity_check(report, True)
+
+    assert merged["installation_identity"] == {
+        "status": "verified",
+        "record_found": True,
+    }
+    assert merged["blockers"] == []
