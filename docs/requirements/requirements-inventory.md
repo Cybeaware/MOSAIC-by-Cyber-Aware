@@ -358,3 +358,12 @@ Aggiunti test deterministici per la soglia heartbeat. Il monitor è attivato dag
 - Sono visualizzati i metadati disponibili (tipo nodo, identificativo, hash file, fonte, stato di revisione, confidenza e tool/versione/config digest per le trasformazioni).
 - Il cambio di reperto ricalcola il sottoinsieme mostrato sul client; non modifica dati né crea nuove correlazioni.
 - Limite: il visualizzatore rappresenta una lista strutturata di nodi e archi, non un motore di inferenza. La connettività indica solo la presenza di riferimenti registrati e non dimostra causalità, autenticità o completezza.
+
+
+### Primo nucleo di trasformazioni integrate — 27/12/2026
+- Aggiunto un registro Python di trasformazioni byte-to-byte con allowlist chiusa: per ora è disponibile soltanto `mosaic.text_utf8_normalize@1.0.0`, che decodifica UTF-8 in modalità strict, può rimuovere il BOM e converte CRLF/CR in LF.
+- La configurazione è un oggetto JSON con chiavi esatte; il digest è calcolato dal backend su JSON canonico (chiavi ordinate, separatori compatti, UTF-8 e rifiuto di NaN/Infinity). Il runner non accetta path, comandi shell, nomi di eseguibili o codice fornito dall'utente.
+- Sono applicati limiti di 25 MiB all'input e all'output. Il risultato contiene SHA-256 di sorgente/output/configurazione, tool e versione.
+- **Limite di sicurezza importante:** questo primo nucleo è una funzione Python allowlistata eseguita nel processo chiamante; non è una sandbox OS/container, non legge direttamente dallo storage, non effettua staging e non persiste file derivati. L'attestazione è esplicitamente `builtin_allowlisted_in_process_not_sandboxed` e non deve essere interpretata come prova di isolamento o riproducibilità indipendente.
+- Restano da implementare l'orchestrazione isolata con timeout e limiti di risorse, lettura della versione esatta dal vault, staging privato, verifica post-esecuzione, persistenza atomica del derivato e collegamento all'endpoint/UI. Nessun tool esterno viene eseguito da questo incremento.
+- Aggiunti test unitari per determinismo, digest, rifiuto di tool non allowlistati, UTF-8 non valido, configurazione non valida, NaN e input oltre il limite. Esito test da verificare in CI.
