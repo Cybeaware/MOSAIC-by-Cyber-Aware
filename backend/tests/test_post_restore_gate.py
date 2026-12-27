@@ -249,3 +249,68 @@ def test_load_snapshot_rejects_invalid_export_timestamp(tmp_path):
     with pytest.raises(ValueError, match="timestamp ISO 8601"):
         _load_snapshot(str(path))
 
+
+
+def test_restore_gate_normalizes_equivalent_uuid_casing_for_targets_and_holds():
+    entry_id = str(uuid4())
+    target_id = str(uuid4())
+    hold_id = str(uuid4())
+    scope_id = str(uuid4())
+    external = snapshot(
+        entries=[{
+            "id": entry_id,
+            "target_type": "evidence",
+            "target_id": target_id.upper(),
+            "scope_id": None,
+            "status": "pending",
+        }],
+        holds=[{
+            "id": hold_id,
+            "scope_type": "resource",
+            "scope_id": scope_id.upper(),
+        }],
+    )
+    restored_entries = [{
+        "id": entry_id.upper(),
+        "target_type": "evidence",
+        "target_id": target_id,
+        "scope_id": None,
+        "status": "pending",
+    }]
+    restored_holds = [{
+        "id": hold_id.upper(),
+        "scope_type": "resource",
+        "scope_id": scope_id,
+        "status": "active",
+    }]
+
+    report = build_restore_gate_report(INSTALLATION, restored_entries, restored_holds, external)
+
+    assert report["blockers"] == []
+    assert report["status"] == "review_required"
+    assert report["restore_allowed"] is False
+
+
+def test_restore_gate_rejects_malformed_restored_target_uuid():
+    restored = [{
+        "id": str(uuid4()),
+        "target_type": "evidence",
+        "target_id": "not-a-uuid",
+        "scope_id": None,
+        "status": "pending",
+    }]
+
+    with pytest.raises(ValueError, match="Target o scope non valido"):
+        build_restore_gate_report(INSTALLATION, restored, [], snapshot())
+
+
+def test_restore_gate_rejects_unknown_restored_legal_hold_status():
+    restored_holds = [{
+        "id": str(uuid4()),
+        "scope_type": "resource",
+        "scope_id": str(uuid4()),
+        "status": "pending",
+    }]
+
+    with pytest.raises(ValueError, match="Stato legal hold non valido"):
+        build_restore_gate_report(INSTALLATION, [], restored_holds, snapshot())
