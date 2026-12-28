@@ -846,7 +846,6 @@ def test_recovery_idempotency_requires_custody_details_to_match_write_intent():
     evidence_id = uuid4()
     intent_id = uuid4()
     output_file_id = uuid4()
-    event_id = uuid4()
     occurred_at = datetime.now(timezone.utc)
     expected = {
         "source_file_id": str(uuid4()),
@@ -862,43 +861,50 @@ def test_recovery_idempotency_requires_custody_details_to_match_write_intent():
         "runner_image_digest": "sha256:" + "c" * 64,
         "recovery_method": "manual_owner_adoption_after_digest_and_size_verification",
     }
+
+    def build_event(details):
+        event_id = uuid4()
+        body = {
+            "event_id": str(event_id),
+            "evidence_id": str(evidence_id),
+            "actor_reference": "synthetic-owner",
+            "event_type": "evidence_derivative_recovered",
+            "details": details,
+            "occurred_at": occurred_at.isoformat(),
+            "previous_hash": None,
+        }
+        event_hash = sha256(
+            json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return SimpleNamespace(
+            id=event_id,
+            actor_reference="synthetic-owner",
+            event_type="evidence_derivative_recovered",
+            details=details,
+            occurred_at=occurred_at,
+            previous_hash=None,
+            event_hash=event_hash,
+        )
+
     details = {
         "write_intent_id": str(intent_id),
         "derivative_file_id": str(output_file_id),
         **expected,
     }
-    body = {
-        "event_id": str(event_id),
-        "evidence_id": str(evidence_id),
-        "actor_reference": "synthetic-owner",
-        "event_type": "evidence_derivative_recovered",
-        "details": details,
-        "occurred_at": occurred_at.isoformat(),
-        "previous_hash": None,
-    }
-    event_hash = sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-    event = SimpleNamespace(
-        id=event_id,
-        actor_reference="synthetic-owner",
-        event_type="evidence_derivative_recovered",
-        details=details,
-        occurred_at=occurred_at,
-        previous_hash=None,
-        event_hash=event_hash,
-    )
-
+    valid_event = build_event(details)
     assert _verify_recovery_custody_record(
-        [event], evidence_id, intent_id, output_file_id, expected
+        [valid_event], evidence_id, intent_id, output_file_id, expected
     ) is True
 
-    tampered = SimpleNamespace(**{
-        **event.__dict__,
-        "details": {**details, "storage_version_id": "different-version"},
-    })
+    altered_details = {**details, "storage_version_id": "different-version"}
+    internally_valid_but_mismatched_event = build_event(altered_details)
     assert _verify_recovery_custody_record(
-        [tampered], evidence_id, intent_id, output_file_id, expected
+        [internally_valid_but_mismatched_event],
+        evidence_id,
+        intent_id,
+        output_file_id,
+        expected,
     ) is False
-
 
 def test_recovery_idempotency_rejects_duplicate_matching_custody_events():
     evidence_id = uuid4()
