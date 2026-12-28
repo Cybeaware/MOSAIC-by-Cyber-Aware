@@ -26,22 +26,41 @@ from app.storage.evidence import EvidenceObjectVersion, create_evidence_storage
 logger = logging.getLogger(__name__)
 MAX_ORPHAN_INSPECTION_OBJECT_BYTES = 25 * 1024 * 1024
 MAX_ORPHAN_INSPECTION_TOTAL_BYTES = 100 * 1024 * 1024
+MAX_REFERENCED_CONTENT_OBJECT_BYTES = 1024 * 1024 * 1024
+MAX_REFERENCED_CONTENT_TOTAL_BYTES = 5 * 1024 * 1024 * 1024
 
 
-def verify_content_digest(chunks: Iterable[bytes], expected_hash: str, algorithm: str = "sha256") -> dict:
-    """Verifica il digest del contenuto senza caricare l'intero oggetto in memoria."""
+def verify_content_digest(
+    chunks: Iterable[bytes],
+    expected_hash: str,
+    algorithm: str = "sha256",
+    *,
+    max_bytes: int | None = None,
+) -> dict:
+    """Verifica un digest in streaming, con limite opzionale sui byte elaborati."""
     normalized = algorithm.lower()
     if normalized not in {"sha256", "sha384"}:
         return {"status": "unsupported_algorithm", "algorithm": normalized}
     if not expected_hash or len(expected_hash) != hashlib.new(normalized).digest_size * 2:
         return {"status": "invalid_expected_digest", "algorithm": normalized}
+    if max_bytes is not None and max_bytes < 0:
+        raise ValueError("Il limite di verifica non può essere negativo.")
     digest = hashlib.new(normalized)
     total_bytes = 0
     for chunk in chunks:
         if not isinstance(chunk, (bytes, bytearray, memoryview)):
             raise TypeError("Lo storage provider deve restituire chunk binari.")
+        next_total = total_bytes + len(chunk)
+        if max_bytes is not None and next_total > max_bytes:
+            return {
+                "status": "verification_limit_exceeded",
+                "algorithm": normalized,
+                "size_bytes": total_bytes,
+                "bytes_inspected": total_bytes,
+                "limit_bytes": max_bytes,
+            }
         digest.update(chunk)
-        total_bytes += len(chunk)
+        total_bytes = next_total
     actual = digest.hexdigest()
     return {
         "status": "match" if actual.lower() == expected_hash.lower() else "mismatch",
@@ -49,6 +68,7 @@ def verify_content_digest(chunks: Iterable[bytes], expected_hash: str, algorithm
         "expected_hash": expected_hash.lower(),
         "actual_hash": actual,
         "size_bytes": total_bytes,
+        "bytes_inspected": total_bytes,
     }
 
 
@@ -351,40 +371,72 @@ def _expected_by_provider(installation_id: UUID) -> dict[str, set[tuple[str, str
     }
 
 
-def _verify_expected_contents(storage, expected_records: list[dict], observed_versions: list[EvidenceObjectVersion]) -> list[dict]:
+def _verify_expected_contents(
+    storage,
+    expected_records: list[dict],
+    observed_versions: list[EvidenceObjectVersion],
+    *,
+    max_object_bytes: int = MAX_REFERENCED_CONTENT_OBJECT_BYTES,
+    max_total_bytes: int = MAX_REFERENCED_CONTENT_TOTAL_BYTES,
+) -> list[dict]:
     observed_pairs = {
         (item.key, item.version_id)
         for item in observed_versions
         if not item.is_delete_marker
     }
+    if max_object_bytes < 1 or max_total_bytes < 0:
+        raise ValueError("I limiti di verifica devono essere validi.")
     checks = []
+    total_inspected_bytes = 0
     for record in expected_records:
         pair = (record["key"], record["version_id"])
         if pair not in observed_pairs:
+            continue
+        base = {
+            "evidence_file_id": record["evidence_file_id"],
+            "key": record["key"],
+            "version_id": record["version_id"],
+            "expected_size_bytes": record["size_bytes"],
+        }
+        remaining = max_total_bytes - total_inspected_bytes
+        if record["size_bytes"] > max_object_bytes:
+            checks.append({
+                **base, "status": "verification_limit_exceeded",
+                "limit_bytes": max_object_bytes, "bytes_inspected": 0,
+            })
+            continue
+        if record["size_bytes"] > remaining:
+            checks.append({
+                **base, "status": "verification_budget_exceeded",
+                "remaining_budget_bytes": max(0, remaining), "bytes_inspected": 0,
+            })
             continue
         try:
             result = verify_content_digest(
                 storage.iter_chunks(record["key"], record["version_id"]),
                 record["content_hash"],
                 record["hash_algorithm"],
+                max_bytes=min(max_object_bytes, remaining),
             )
-            size_matches = result.get("size_bytes") == record["size_bytes"]
-            if result["status"] in {"unsupported_algorithm", "invalid_expected_digest"}:
+            inspected = result.get("bytes_inspected", result.get("size_bytes", 0))
+            total_inspected_bytes += inspected
+            if result["status"] == "verification_limit_exceeded":
+                status = "verification_limit_exceeded"
+            elif result["status"] in {"unsupported_algorithm", "invalid_expected_digest"}:
                 status = result["status"]
-            elif not size_matches:
+            elif result.get("size_bytes") != record["size_bytes"]:
                 status = "size_mismatch"
             else:
                 status = result["status"]
             checks.append({
-                "evidence_file_id": record["evidence_file_id"],
-                "key": record["key"],
-                "version_id": record["version_id"],
+                **base,
                 "status": status,
                 "algorithm": result.get("algorithm"),
                 "expected_hash": result.get("expected_hash"),
                 "actual_hash": result.get("actual_hash"),
-                "expected_size_bytes": record["size_bytes"],
                 "actual_size_bytes": result.get("size_bytes"),
+                "bytes_inspected": inspected,
+                **({"limit_bytes": result["limit_bytes"]} if "limit_bytes" in result else {}),
             })
         except Exception as exc:
             logger.exception(
@@ -392,11 +444,10 @@ def _verify_expected_contents(storage, expected_records: list[dict], observed_ve
                 record["evidence_file_id"],
             )
             checks.append({
-                "evidence_file_id": record["evidence_file_id"],
-                "key": record["key"],
-                "version_id": record["version_id"],
+                **base,
                 "status": "error",
                 "error_type": type(exc).__name__,
+                "bytes_inspected": 0,
             })
     return checks
 
