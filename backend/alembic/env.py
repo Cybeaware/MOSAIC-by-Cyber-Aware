@@ -38,6 +38,21 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        # Le revision ID MOSAIC sono nomi descrittivi >32 caratteri.
+        # Alembic crea per default alembic_version.version_num come VARCHAR(32),
+        # che troncherebbe/farebbe fallire gli ID canonici delle migrazioni.
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE IF NOT EXISTS public.alembic_version (
+                version_num VARCHAR(64) NOT NULL,
+                CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "ALTER TABLE public.alembic_version "
+            "ALTER COLUMN version_num TYPE VARCHAR(64)"
+        )
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
