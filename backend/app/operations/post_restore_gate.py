@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+import subprocess
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -401,7 +402,7 @@ def main() -> int:
         report = attach_backup_verification(report, backup_report)
         print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
         return 2 if report["blockers"] else 3
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"status": "error", "error_type": type(exc).__name__}), file=sys.stderr)
         return 2
 
