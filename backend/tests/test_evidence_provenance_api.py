@@ -1084,6 +1084,6 @@ def test_provenance_keeps_invalid_custody_records_visible_without_claiming_order
 
     source = inspect.getsource(get_evidence_provenance)
     assert "ordered_events, links_valid = _order_custody_events(stored_events)" in source
-    assert "events = ordered_events if links_valid else stored_events" in source
+    assert "events = ordered_events if chain_valid else stored_events" in source
     assert '"custody_event_count": len(stored_events)' in source
     assert '"event_count": len(stored_events)' in source
