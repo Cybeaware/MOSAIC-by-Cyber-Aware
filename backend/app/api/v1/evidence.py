@@ -1921,7 +1921,10 @@ def get_evidence_provenance(
             CustodyEvent.installation_id == actor.installation_id,
         )
     ).all()
-    events, links_valid = _order_custody_events(stored_events)
+    ordered_events, links_valid = _order_custody_events(stored_events)
+    chain_valid = links_valid and _custody_chain_integrity(ordered_events, evidence.id)
+    # Preserve invalid raw records for forensic visibility; never present them as ordered.
+    events = ordered_events if links_valid else stored_events
     validations = db.scalars(
         select(EvidenceValidation)
         .where(
@@ -1930,7 +1933,6 @@ def get_evidence_provenance(
         )
         .order_by(EvidenceValidation.validated_at, EvidenceValidation.id)
     ).all()
-    chain_valid = links_valid and _custody_chain_integrity(events, evidence.id)
     append_resource_access_event(
         db,
         installation_id=actor.installation_id,
@@ -1938,7 +1940,7 @@ def get_evidence_provenance(
         action="evidence.provenance.read",
         resource_type="evidence",
         resource_id=evidence.id,
-        details={"acquisition_count": len(acquisitions), "file_count": len(files), "transformation_count": len(transformations), "transformation_lineage_valid": transformation_integrity["valid"], "custody_event_count": len(events), "custody_chain_valid": chain_valid},
+        details={"acquisition_count": len(acquisitions), "file_count": len(files), "transformation_count": len(transformations), "transformation_lineage_valid": transformation_integrity["valid"], "custody_event_count": len(stored_events), "custody_chain_valid": chain_valid},
     )
     db.commit()
     return {
@@ -1948,7 +1950,7 @@ def get_evidence_provenance(
         "transformation_lineage_integrity": transformation_integrity,
         "custody_chain_integrity": {
             "valid": chain_valid,
-            "event_count": len(events),
+            "event_count": len(stored_events),
             "meaning": "Verifica coerenza crittografica degli eventi registrati; non prova autenticità della fonte, veridicità o completezza.",
         },
         "acquisitions": [
