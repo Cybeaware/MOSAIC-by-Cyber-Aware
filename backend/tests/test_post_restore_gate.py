@@ -12,6 +12,7 @@ from app.operations.post_restore_gate import (
     attach_storage_reconciliation,
     compare_schema_revisions,
     build_restore_gate_report,
+    inspect_restored_installation,
 )
 
 
@@ -477,3 +478,51 @@ def test_restore_gate_records_verified_installation_identity():
         "record_found": True,
     }
     assert merged["blockers"] == []
+
+
+
+def test_inspect_restored_installation_blocks_when_installation_row_is_absent(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    class FakeSession:
+        def scalar(self, _statement):
+            return None
+
+        def scalars(self, _statement):
+            return SimpleNamespace(all=lambda: [])
+
+        def execute(self, _statement):
+            return SimpleNamespace(scalars=lambda: [])
+
+    @contextmanager
+    def fake_tenant_session(_installation_id):
+        yield FakeSession()
+
+    monkeypatch.setattr(
+        "app.operations.post_restore_gate.tenant_session",
+        fake_tenant_session,
+    )
+    monkeypatch.setattr(
+        "app.operations.post_restore_gate.compare_schema_revisions",
+        lambda _expected, _actual: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        "app.security.storage_reconciliation.reconcile_installation",
+        lambda installation_id, inspect_orphans=False: {
+            "installation_id": str(installation_id),
+            "status": "ok",
+            "read_only": True,
+            "providers": [],
+        },
+    )
+
+    report = inspect_restored_installation(INSTALLATION, snapshot())
+
+    assert report["status"] == "blocked"
+    assert report["restore_allowed"] is False
+    assert report["installation_identity"]["record_found"] is False
+    assert any(
+        item["type"] == "installation_identity_not_verified"
+        for item in report["blockers"]
+    )
