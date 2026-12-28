@@ -7,6 +7,7 @@ import pytest
 from app.operations.post_restore_gate import (
     SNAPSHOT_FORMAT,
     _load_snapshot,
+    attach_backup_verification,
     attach_installation_identity_check,
     attach_schema_revision_check,
     attach_storage_reconciliation,
@@ -526,3 +527,37 @@ def test_inspect_restored_installation_blocks_when_installation_row_is_absent(mo
         item["type"] == "installation_identity_not_verified"
         for item in report["blockers"]
     )
+
+
+
+def test_restore_gate_blocks_when_backup_manifest_verification_fails():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    merged = attach_backup_verification(report, {
+        "status": "mismatch", "installation_id": str(INSTALLATION),
+        "size_matches": True, "hash_matches": False, "archive_valid": False,
+    })
+    assert merged["status"] == "blocked"
+    assert merged["restore_allowed"] is False
+    assert merged["blockers"][-1]["type"] == "backup_artifact_not_verified"
+
+
+def test_restore_gate_accepts_only_verified_backup_for_same_installation():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    backup = {
+        "status": "verified", "installation_id": str(INSTALLATION),
+        "size_matches": True, "hash_matches": True, "archive_valid": True,
+    }
+    merged = attach_backup_verification(report, backup)
+    assert merged["backup_verification"] == backup
+    assert merged["blockers"] == []
+
+
+def test_restore_gate_rejects_verified_backup_for_another_installation():
+    report = build_restore_gate_report(INSTALLATION, [], [], snapshot())
+    backup = {
+        "status": "verified", "installation_id": str(uuid4()),
+        "size_matches": True, "hash_matches": True, "archive_valid": True,
+    }
+    merged = attach_backup_verification(report, backup)
+    assert merged["status"] == "blocked"
+    assert merged["blockers"][-1]["type"] == "backup_artifact_not_verified"
