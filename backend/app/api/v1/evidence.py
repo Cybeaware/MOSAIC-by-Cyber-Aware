@@ -1924,7 +1924,7 @@ def get_evidence_provenance(
     ordered_events, links_valid = _order_custody_events(stored_events)
     chain_valid = links_valid and _custody_chain_integrity(ordered_events, evidence.id)
     # Preserve invalid raw records for forensic visibility; never present them as ordered.
-    events = ordered_events if links_valid else stored_events
+    events = ordered_events if chain_valid else stored_events
     validations = db.scalars(
         select(EvidenceValidation)
         .where(
