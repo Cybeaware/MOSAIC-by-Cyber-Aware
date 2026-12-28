@@ -133,7 +133,11 @@ def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> boo
         return False
     if worker.worker_version not in compatible_versions:
         return False
-    if allowed_regions and getattr(worker, "region", None) not in allowed_regions:
+    # Le region sono identificatori case-insensitive: normalizzarle evita
+    # che differenze innocue di maiuscole/spazi blocchino un worker compatibile.
+    worker_region = worker.region.strip().lower() if isinstance(worker.region, str) else ""
+    normalized_regions = {item.strip().lower() for item in allowed_regions}
+    if allowed_regions and (not worker_region or worker_region not in normalized_regions):
         return False
     if not set(required).issubset(set(available)):
         return False
