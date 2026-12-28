@@ -134,15 +134,11 @@ def test_report_custody_export_uses_hash_order_and_rejects_invalid_chain():
 
 
 def test_evidence_download_integrity_headers_are_exposed_to_browser():
-    response = TestClient(app).options(
+    response = TestClient(app).get(
         f"/api/v1/evidence/{uuid4()}/download",
-        headers={
-            "Origin": "http://localhost:5173",
-            "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "authorization,x-mosaic-installation-id",
-        },
+        headers={"Origin": "http://localhost:5173"},
     )
-    assert response.status_code == 200
+    assert response.status_code == 401
     exposed = {item.strip().lower() for item in response.headers.get("access-control-expose-headers", "").split(",")}
     assert "x-content-sha256" in exposed
     assert "content-disposition" in exposed
