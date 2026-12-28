@@ -1614,73 +1614,135 @@ def _verify_recovery_custody_record(
     return all(details.get(key) == value for key, value in expected_details.items())
 
 def _transformation_lineage_integrity(files: list, transformations: list) -> dict:
-    """Checks graph consistency using immutable file metadata and transformation edges.
-
-    This does not re-run tools or re-hash stored bytes; it validates recorded lineage.
-    """
-    by_id = {str(item.id): item for item in files}
+    """Checks file references, scope, root originals and transformation graph consistency."""
     issues: list[dict] = []
+    grouped_files: dict[str, list] = {}
+    for item in files:
+        grouped_files.setdefault(str(item.id), []).append(item)
+    for file_id, records in grouped_files.items():
+        if len(records) != 1:
+            issues.append({"code": "duplicate_file_id", "file_id": file_id})
+
+    # Ambiguous identifiers are deliberately excluded instead of silently choosing a row.
+    by_id = {
+        file_id: records[0]
+        for file_id, records in grouped_files.items()
+        if len(records) == 1
+    }
+    grouped_transformations: dict[str, list] = {}
+    for item in transformations:
+        grouped_transformations.setdefault(str(item.id), []).append(item)
+    for transformation_id, records in grouped_transformations.items():
+        if len(records) != 1:
+            issues.append({
+                "code": "duplicate_transformation_id",
+                "transformation_id": transformation_id,
+            })
+
     output_to_transformation: dict[str, object] = {}
     adjacency: dict[str, list[str]] = {}
+    indegree: dict[str, int] = {file_id: 0 for file_id in by_id}
 
     for transformation in transformations:
+        transformation_id = str(transformation.id)
         input_id = str(transformation.input_file_id)
         output_id = str(transformation.output_file_id)
         if input_id == output_id:
-            issues.append({"code": "self_link", "transformation_id": str(transformation.id)})
+            issues.append({"code": "self_link", "transformation_id": transformation_id})
             continue
         if input_id not in by_id or output_id not in by_id:
-            issues.append({"code": "missing_file_reference", "transformation_id": str(transformation.id)})
+            issues.append({"code": "missing_file_reference", "transformation_id": transformation_id})
             continue
-        if output_id in output_to_transformation:
-            issues.append({"code": "duplicate_output", "file_id": output_id})
-        output_to_transformation[output_id] = transformation
-        adjacency.setdefault(input_id, []).append(output_id)
 
         source = by_id[input_id]
         output = by_id[output_id]
+        if (
+            str(transformation.evidence_id) != str(source.evidence_id)
+            or str(transformation.evidence_id) != str(output.evidence_id)
+            or str(transformation.installation_id) != str(source.installation_id)
+            or str(transformation.installation_id) != str(output.installation_id)
+        ):
+            issues.append({
+                "code": "transformation_scope_mismatch",
+                "transformation_id": transformation_id,
+            })
+
+        if output_id in output_to_transformation:
+            issues.append({"code": "duplicate_output", "file_id": output_id})
+        else:
+            output_to_transformation[output_id] = transformation
+        adjacency.setdefault(input_id, []).append(output_id)
+        indegree[output_id] = indegree.get(output_id, 0) + 1
+
         if output.file_role not in {"derivative", "normalized"}:
             issues.append({"code": "output_role_not_derived", "file_id": output_id})
-        root_original_id = str(source.id) if source.file_role == "original" else (
-            str(source.original_file_id) if source.original_file_id else None
-        )
-        if root_original_id is None or str(output.original_file_id) != root_original_id:
+
+        if source.file_role == "original":
+            root_original_id = str(source.id)
+        else:
+            root_original_id = str(source.original_file_id) if source.original_file_id else None
+
+        root_original = by_id.get(root_original_id) if root_original_id else None
+        if (
+            root_original is None
+            or root_original.file_role != "original"
+            or str(root_original.evidence_id) != str(source.evidence_id)
+            or str(root_original.installation_id) != str(source.installation_id)
+            or str(output.original_file_id) != root_original_id
+        ):
             issues.append({"code": "original_reference_mismatch", "file_id": output_id})
+
         if not re.fullmatch(r"[a-fA-F0-9]{64}", source.content_hash or ""):
             issues.append({"code": "invalid_input_sha256", "file_id": input_id})
         if not re.fullmatch(r"[a-fA-F0-9]{64}", output.content_hash or ""):
             issues.append({"code": "invalid_output_sha256", "file_id": output_id})
         if not re.fullmatch(r"[a-fA-F0-9]{64}", transformation.configuration_sha256 or ""):
-            issues.append({"code": "invalid_configuration_sha256", "transformation_id": str(transformation.id)})
+            issues.append({
+                "code": "invalid_configuration_sha256",
+                "transformation_id": transformation_id,
+            })
 
     for item in files:
-        if item.file_role in {"derivative", "normalized"} and str(item.id) not in output_to_transformation:
-            issues.append({"code": "derived_file_without_transformation", "file_id": str(item.id)})
+        file_id = str(item.id)
+        if item.file_role == "original":
+            if item.original_file_id is not None:
+                issues.append({"code": "original_file_has_parent", "file_id": file_id})
+        elif item.file_role in {"derivative", "normalized"}:
+            if file_id not in output_to_transformation:
+                issues.append({"code": "derived_file_without_transformation", "file_id": file_id})
+            root_id = str(item.original_file_id) if item.original_file_id else None
+            root = by_id.get(root_id) if root_id else None
+            if (
+                root is None
+                or root.file_role != "original"
+                or str(root.evidence_id) != str(item.evidence_id)
+                or str(root.installation_id) != str(item.installation_id)
+            ):
+                issues.append({"code": "missing_or_invalid_root_original", "file_id": file_id})
+        else:
+            issues.append({"code": "unknown_file_role", "file_id": file_id})
 
-    visiting: set[str] = set()
-    visited: set[str] = set()
-
-    def visit(node: str) -> None:
-        if node in visiting:
-            issues.append({"code": "lineage_cycle", "file_id": node})
-            return
-        if node in visited:
-            return
-        visiting.add(node)
+    # Kahn's algorithm detects cycles without recursive calls or stack-depth risk.
+    queue = [file_id for file_id, degree in indegree.items() if degree == 0]
+    processed = 0
+    while queue:
+        node = queue.pop()
+        processed += 1
         for child in adjacency.get(node, []):
-            visit(child)
-        visiting.remove(node)
-        visited.add(node)
-
-    for node in list(adjacency):
-        visit(node)
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                queue.append(child)
+    if processed != len(indegree):
+        for file_id, degree in indegree.items():
+            if degree > 0:
+                issues.append({"code": "lineage_cycle", "file_id": file_id})
 
     return {
         "valid": not issues,
         "file_count": len(files),
         "transformation_count": len(transformations),
         "issues": issues,
-        "meaning": "Verifica coerenza dei riferimenti e dei metadati di lineage registrati; non ricalcola i byte né certifica l'esecuzione dello strumento.",
+        "meaning": "Verifica coerenza dei riferimenti, scope, file originali e grafo delle trasformazioni; non ricalcola i byte né certifica l'esecuzione dello strumento.",
     }
 
 
