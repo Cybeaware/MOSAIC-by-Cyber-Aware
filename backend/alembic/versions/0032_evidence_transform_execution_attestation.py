@@ -5,7 +5,7 @@ Revision ID: 0032_transform_attestation
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0032_transform_attestation"
+revision = "0032_evidence_transform_execution_attestation"
 down_revision = "0031_evidence_transformations"
 branch_labels = None
 depends_on = None
