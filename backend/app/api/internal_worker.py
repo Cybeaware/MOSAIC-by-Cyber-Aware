@@ -545,6 +545,10 @@ def claim_next_job(
             Job.installation_id == worker.installation_id,
             Job.status == "queued",
             (Job.next_attempt_at.is_(None)) | (Job.next_attempt_at <= now),
+            # La deadline va applicata anche alla selezione: il monitor tratta
+            # al massimo 500 scadenze per ciclo, quindi non basta affidarsi
+            # soltanto a _expire_queued_jobs prima del claim.
+            (Job.deadline_at.is_(None)) | (Job.deadline_at > now),
             ModuleVersion.status == "active",
             ModuleDefinition.status == "active",
         )
