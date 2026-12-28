@@ -315,22 +315,56 @@ class S3EvidenceStorage:
             if version_id_marker:
                 args["VersionIdMarker"] = version_id_marker
             page = self.client.list_object_versions(**args)
-            for item in page.get("Versions", []):
-                yield EvidenceObjectVersion(
-                    key=item["Key"],
-                    version_id=str(item.get("VersionId")) if item.get("VersionId") is not None else None,
-                    size_bytes=int(item.get("Size", 0)),
-                    last_modified=item.get("LastModified"),
-                    is_delete_marker=False,
+            if not isinstance(page, dict):
+                raise RuntimeError("Il provider S3 ha restituito una pagina inventario non valida.")
+            versions = page.get("Versions", [])
+            delete_markers = page.get("DeleteMarkers", [])
+            if not isinstance(versions, list) or not isinstance(delete_markers, list):
+                raise RuntimeError("Il provider S3 ha restituito collezioni inventario non valide.")
+
+            def normalize_inventory_item(item: dict, *, is_delete_marker: bool) -> EvidenceObjectVersion:
+                if not isinstance(item, dict):
+                    raise RuntimeError("Il provider S3 ha restituito una voce inventario non valida.")
+                item_key = item.get("Key")
+                if (
+                    not isinstance(item_key, str)
+                    or not item_key
+                    or not item_key.startswith(normalized)
+                    or "\\\\" in item_key
+                    or any(part in {"", ".", ".."} for part in item_key.split("/"))
+                ):
+                    raise RuntimeError(
+                        "Il provider S3 ha restituito una chiave fuori dal prefisso o non valida; inventario interrotto."
+                    )
+                raw_version_id = item.get("VersionId")
+                if raw_version_id is None or not str(raw_version_id).strip():
+                    raise RuntimeError("Il provider S3 ha restituito una versione senza VersionId.")
+                version_id = str(raw_version_id)
+                if version_id.strip().lower() == "null":
+                    raise RuntimeError(
+                        "Il provider S3 ha restituito una versione null non verificabile in modo esatto."
+                    )
+                try:
+                    size_bytes = 0 if is_delete_marker else int(item["Size"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise RuntimeError("Il provider S3 ha restituito una dimensione non valida.") from exc
+                if size_bytes < 0:
+                    raise RuntimeError("Il provider S3 ha restituito una dimensione negativa.")
+                last_modified = item.get("LastModified")
+                if last_modified is not None and not isinstance(last_modified, datetime):
+                    raise RuntimeError("Il provider S3 ha restituito una data di modifica non valida.")
+                return EvidenceObjectVersion(
+                    key=item_key,
+                    version_id=version_id,
+                    size_bytes=size_bytes,
+                    last_modified=last_modified,
+                    is_delete_marker=is_delete_marker,
                 )
-            for item in page.get("DeleteMarkers", []):
-                yield EvidenceObjectVersion(
-                    key=item["Key"],
-                    version_id=str(item.get("VersionId")) if item.get("VersionId") is not None else None,
-                    size_bytes=0,
-                    last_modified=item.get("LastModified"),
-                    is_delete_marker=True,
-                )
+
+            for item in versions:
+                yield normalize_inventory_item(item, is_delete_marker=False)
+            for item in delete_markers:
+                yield normalize_inventory_item(item, is_delete_marker=True)
             if not page.get("IsTruncated"):
                 break
             next_key = page.get("NextKeyMarker")
