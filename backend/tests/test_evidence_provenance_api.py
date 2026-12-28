@@ -174,7 +174,7 @@ def test_evidence_transformation_model_is_scoped_and_append_only_contract_is_mig
     assert {"evidence_id", "installation_id", "input_file_id", "output_file_id",
             "tool_name", "tool_version", "configuration_sha256", "actor_reference"} <= set(table.columns.keys())
     assert any(constraint.name == "uq_evidence_transformation_output" for constraint in table.constraints)
-    assert any(constraint.name == "no_evidence_transformation_self_link" for constraint in table.constraints)
+    assert any((constraint.name or "").endswith("no_evidence_transformation_self_link") for constraint in table.constraints)
 
 
 def test_evidence_derivative_route_requires_authentication_and_is_multipart():
