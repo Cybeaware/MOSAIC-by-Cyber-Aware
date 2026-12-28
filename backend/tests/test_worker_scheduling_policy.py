@@ -178,6 +178,31 @@ def test_worker_in_module_allowed_regions_is_accepted(job, manifest, worker):
     assert _worker_compatible_with_job(job, manifest, worker)
 
 
+@pytest.mark.parametrize(
+    ("worker_region", "allowed_regions"),
+    [
+        ("EU", ["eu"]),
+        (" eu ", ["eu"]),
+        ("eu", [" EU "]),
+        (" Eu ", [" EU "]),
+    ],
+)
+def test_module_allowed_regions_are_case_and_whitespace_insensitive(
+    job, manifest, worker, worker_region, allowed_regions
+):
+    worker.region = worker_region
+    manifest["allowed_regions"] = allowed_regions
+    assert _worker_compatible_with_job(job, manifest, worker)
+
+
+def test_worker_with_blank_region_is_rejected_when_module_restricts_regions(
+    job, manifest, worker
+):
+    worker.region = "   "
+    manifest["allowed_regions"] = ["eu"]
+    assert not _worker_compatible_with_job(job, manifest, worker)
+
+
 def test_malformed_allowed_regions_fails_closed(job, manifest, worker):
     manifest["allowed_regions"] = "eu"
     assert not _worker_compatible_with_job(job, manifest, worker)
