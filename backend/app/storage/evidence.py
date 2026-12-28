@@ -172,13 +172,17 @@ class FilesystemEvidenceStorage:
     def iter_object_versions(self, prefix: str) -> Iterator[EvidenceObjectVersion]:
         normalized = prefix.rstrip("/")
         _validate_key(normalized)
-        directory = (self.root / normalized).resolve()
-        if self.root not in directory.parents:
-            raise ValueError("Storage prefix fuori dalla directory consentita.")
-        if not directory.exists():
-            return
-        if not directory.is_dir():
-            raise ValueError("Storage prefix non è una directory.")
+        directory = self.root
+        for part in normalized.split("/"):
+            directory = directory / part
+            try:
+                entry_stat = directory.lstat()
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(entry_stat.st_mode):
+                raise RuntimeError("Lo storage filesystem contiene una directory symlink nel prefisso; inventario interrotto.")
+            if not stat.S_ISDIR(entry_stat.st_mode):
+                raise ValueError("Storage prefix non è una directory.")
         for current_root, dirnames, filenames in os.walk(directory, followlinks=False):
             current = Path(current_root)
             for name in list(dirnames):
