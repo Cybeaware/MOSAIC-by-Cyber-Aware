@@ -1135,7 +1135,7 @@ def test_download_verifies_exact_stored_bytes_before_returning_content():
         _read_verified_evidence_file(Storage(payload, exists=False), evidence_file)
     assert missing.value.status_code == 404
 
-    oversized_metadata = SimpleNamespace(**vars(evidence_file), size_bytes=25 * 1024 * 1024 + 1)
+    oversized_metadata = SimpleNamespace(**{**vars(evidence_file), "size_bytes": 25 * 1024 * 1024 + 1})
     with pytest.raises(HTTPException) as oversized:
         _read_verified_evidence_file(storage, oversized_metadata)
     assert oversized.value.status_code == 409
