@@ -718,6 +718,21 @@ def test_storage_object_content_verification_uses_exact_s3_version_and_checks_di
     assert mismatch.value.status_code == 409
 
 
+def test_original_upload_endpoint_verifies_persisted_bytes_before_database_registration():
+    import inspect
+    from app.api.v1.evidence import upload_evidence
+
+    source = inspect.getsource(upload_evidence)
+    verification = source.index("_verify_storage_object_content(")
+    evidence_insert = source.index("record = Evidence(")
+    assert verification < evidence_insert
+    assert "storage_backend=storage.backend_name" in source[verification:evidence_insert]
+    assert "storage_key=storage_key" in source[verification:evidence_insert]
+    assert "expected_sha256=digest.hexdigest()" in source[verification:evidence_insert]
+    assert "expected_size_bytes=size" in source[verification:evidence_insert]
+    assert "version_id=stored_object.version_id" in source[verification:evidence_insert]
+
+
 def test_manual_derivative_endpoint_validates_lineage_and_verifies_persisted_bytes():
     import inspect
     from app.api.v1.evidence import create_evidence_derivative
