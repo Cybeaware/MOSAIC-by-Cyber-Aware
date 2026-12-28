@@ -40,6 +40,10 @@ jobs:
       MOSAIC_SQL_ECHO: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Usa lo SHA reale della head PR: il ref sintetico refs/pull/*/merge
+          # può non essere disponibile durante aggiornamenti ravvicinati della PR.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
