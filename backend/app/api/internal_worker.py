@@ -499,15 +499,28 @@ def heartbeat(
 ):
     now = _now()
     db.refresh(worker.worker)
+
+    # Prima di aggiornare il timestamp, verifica se questo stesso worker era
+    # già scaduto: altrimenti una riconnessione tardiva potrebbe rinnovare la
+    # lease prima che il monitor recuperi i job rimasti assegnati.
+    own_heartbeat_stale = _is_heartbeat_stale(
+        worker.worker.last_heartbeat_at, now, LEASE_TIMEOUT
+    )
+    recovered_jobs = 0
+    if own_heartbeat_stale:
+        recovered_jobs += _recover_stale_jobs(
+            db, worker.installation_id, now, worker
+        )
+
     if worker.worker.status not in {"revoked", "quarantined"}:
-        if worker.worker.status != "busy":
+        if worker.worker.status != "busy" or own_heartbeat_stale:
             worker.worker.status = "online"
         worker.worker.last_heartbeat_at = now
 
     # Il monitor gira ad ogni heartbeat: non richiede una chiamata manuale
     # dell'amministratore. L'ultimo worker vivo individua gli altri nodi scaduti.
     offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
-    recovered_jobs = _recover_stale_jobs(db, worker.installation_id, now, worker)
+    recovered_jobs += _recover_stale_jobs(db, worker.installation_id, now, worker)
     expired_jobs = _expire_queued_jobs(db, worker.installation_id, now, worker)
     db.commit()
     return {
