@@ -255,6 +255,61 @@ def _verify_stored_file_integrity(storage, evidence_file: EvidenceFile) -> None:
         )
 
 
+
+def _read_verified_evidence_file(storage, evidence_file: EvidenceFile) -> bytes:
+    """Legge una versione esatta e ne verifica dimensione e SHA-256 prima del download."""
+    expected_hash = (evidence_file.content_hash or "").lower()
+    expected_size = evidence_file.size_bytes
+    if (
+        (evidence_file.hash_algorithm or "").lower() != "sha256"
+        or not re.fullmatch(r"[a-f0-9]{64}", expected_hash)
+        or not isinstance(expected_size, int)
+        or expected_size < 0
+        or expected_size > MAX_UPLOAD_BYTES
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Metadati di integrità o dimensione del file non validi: download bloccato.",
+        )
+
+    try:
+        if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
+            raise HTTPException(status_code=404, detail="File non presente nello storage.")
+        digest = sha256()
+        chunks: list[bytes] = []
+        total_size = 0
+        for chunk in storage.iter_chunks(
+            evidence_file.storage_key,
+            evidence_file.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ):
+            if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                raise TypeError("Lo storage provider deve restituire chunk binari.")
+            value = bytes(chunk)
+            total_size += len(value)
+            if total_size > expected_size or total_size > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Dimensione del file diversa da quella registrata: download bloccato.",
+                )
+            digest.update(value)
+            chunks.append(value)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Verifica del download fallita per evidence file %s", evidence_file.id)
+        raise HTTPException(
+            status_code=503,
+            detail="Impossibile verificare il contenuto del file nello storage.",
+        ) from exc
+
+    if total_size != expected_size or digest.hexdigest() != expected_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="Integrità del file non verificata: SHA-256 o dimensione non corrispondente; download bloccato.",
+        )
+    return b"".join(chunks)
+
 def _custody_chain_tip_statement(evidence: Evidence):
     """Seleziona la foglia della catena, indipendentemente da timestamp e UUID."""
     successor = aliased(CustodyEvent)
@@ -2042,25 +2097,8 @@ def download_evidence_file(
     )
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File evidenza non trovato.")
-    if evidence_file.hash_algorithm.lower() != "sha256" or not re.fullmatch(
-        r"[a-fA-F0-9]{64}", evidence_file.content_hash or ""
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="Digest SHA-256 registrato non valido: download bloccato.",
-        )
     storage = _storage_or_503(evidence_file.storage_backend)
-    try:
-        object_exists = storage.exists(
-            evidence_file.storage_key, evidence_file.storage_version_id
-        )
-    except Exception as exc:
-        logger.exception("Controllo storage fallito per evidence file %s", evidence_file.id)
-        raise HTTPException(
-            status_code=503, detail="Storage evidenze temporaneamente non disponibile."
-        ) from exc
-    if not object_exists:
-        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+    verified_content = _read_verified_evidence_file(storage, evidence_file)
 
     append_resource_access_event(
         db,
@@ -2080,16 +2118,13 @@ def download_evidence_file(
     )
     db.commit()
     encoded_filename = quote(evidence_file.original_filename, safe="")
-    return StreamingResponse(
-        storage.iter_chunks(
-            evidence_file.storage_key,
-            evidence_file.storage_version_id,
-            chunk_bytes=CHUNK_BYTES,
-        ),
+    return Response(
+        content=verified_content,
         media_type=evidence_file.media_type or "application/octet-stream",
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
             "X-Content-SHA256": evidence_file.content_hash.lower(),
+            "Content-Length": str(len(verified_content)),
         },
     )
 
@@ -2111,13 +2146,7 @@ def download_evidence(
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
     storage = _storage_or_503(evidence_file.storage_backend)
-    try:
-        object_exists = storage.exists(evidence_file.storage_key, evidence_file.storage_version_id)
-    except Exception as exc:
-        logger.exception("Controllo esistenza storage fallito durante download evidenza %s", evidence.id)
-        raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
-    if not object_exists:
-        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+    verified_content = _read_verified_evidence_file(storage, evidence_file)
     append_resource_access_event(
         db,
         installation_id=actor.installation_id,
@@ -2148,15 +2177,12 @@ def download_evidence(
     )
     db.commit()
     encoded_filename = quote(evidence_file.original_filename, safe="")
-    return StreamingResponse(
-        storage.iter_chunks(
-            evidence_file.storage_key,
-            evidence_file.storage_version_id,
-            chunk_bytes=CHUNK_BYTES,
-        ),
+    return Response(
+        content=verified_content,
         media_type=evidence_file.media_type or "application/octet-stream",
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
-            "X-Content-SHA256": evidence_file.content_hash,
+            "X-Content-SHA256": evidence_file.content_hash.lower(),
+            "Content-Length": str(len(verified_content)),
         },
     )
