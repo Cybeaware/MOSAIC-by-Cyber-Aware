@@ -1595,7 +1595,7 @@ def _verify_recovery_custody_record(
     evidence_id: UUID,
     intent_id: UUID,
     output_file_id: UUID,
-    expected_details: dict,
+    expected_details: dict | None = None,
 ) -> bool:
     """Require one hash-chain-valid event whose immutable details match the adopted records."""
     ordered, links_valid = _order_custody_events(events)
@@ -1611,6 +1611,8 @@ def _verify_recovery_custody_record(
     if len(matches) != 1:
         return False
     details = matches[0].details
+    if expected_details is None:
+        return True
     return all(details.get(key) == value for key, value in expected_details.items())
 
 def _transformation_lineage_integrity(files: list, transformations: list) -> dict:
