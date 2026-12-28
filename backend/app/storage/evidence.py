@@ -43,24 +43,6 @@ class EvidenceObjectVersion:
 
 
 class EvidenceStorage(Protocol):
-    def _read_path(self, key: str) -> Path:
-        _validate_key(key)
-        candidate = self.root
-        parts = key.split("/")
-        for index, part in enumerate(parts):
-            candidate = candidate / part
-            try:
-                entry_stat = candidate.lstat()
-            except FileNotFoundError:
-                raise
-            if stat.S_ISLNK(entry_stat.st_mode):
-                raise RuntimeError("Lo storage filesystem rifiuta symlink nei percorsi delle evidenze.")
-            if index < len(parts) - 1 and not stat.S_ISDIR(entry_stat.st_mode):
-                raise RuntimeError("Un componente del percorso storage non è una directory.")
-        if not stat.S_ISREG(entry_stat.st_mode):
-            raise RuntimeError("L'oggetto storage non è un file regolare.")
-        return candidate
-
     def store_file(
         self,
         source: Path,
@@ -114,6 +96,24 @@ class FilesystemEvidenceStorage:
         candidate = (self.root / key).resolve()
         if self.root not in candidate.parents:
             raise ValueError("Storage key fuori dalla directory consentita.")
+        return candidate
+
+    def _read_path(self, key: str) -> Path:
+        _validate_key(key)
+        candidate = self.root
+        parts = key.split("/")
+        for index, part in enumerate(parts):
+            candidate = candidate / part
+            try:
+                entry_stat = candidate.lstat()
+            except FileNotFoundError:
+                raise
+            if stat.S_ISLNK(entry_stat.st_mode):
+                raise RuntimeError("Lo storage filesystem rifiuta symlink nei percorsi delle evidenze.")
+            if index < len(parts) - 1 and not stat.S_ISDIR(entry_stat.st_mode):
+                raise RuntimeError("Un componente del percorso storage non è una directory.")
+        if not stat.S_ISREG(entry_stat.st_mode):
+            raise RuntimeError("L'oggetto storage non è un file regolare.")
         return candidate
 
     def store_file(
