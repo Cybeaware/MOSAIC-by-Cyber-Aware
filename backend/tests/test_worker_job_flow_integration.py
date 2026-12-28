@@ -375,6 +375,18 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
         worker.last_heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=LEASE_TIMEOUT.total_seconds() + 1)
         db.commit()
 
+        # Il worker non può inviare un risultato tardivo dopo la scadenza
+        # dell'heartbeat, anche se il monitor non ha ancora recuperato il job.
+        with pytest.raises(HTTPException) as expired_worker_lease:
+            complete_job(
+                UUID(second["id"]),
+                JobOutput(output=output),
+                second_attempt_id,
+                current_worker,
+                db,
+            )
+        assert expired_worker_lease.value.status_code == 409
+
         heartbeat_result = heartbeat(current_worker, db)
         db.refresh(worker)
         recovered_job = db.get(Job, UUID(second["id"]))
