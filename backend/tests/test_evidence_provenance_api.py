@@ -1061,5 +1061,5 @@ def test_custody_chain_tip_query_uses_hash_successors_not_timestamps():
     sql = str(statement.compile(dialect=postgresql.dialect()))
     assert "NOT (EXISTS" in sql
     assert "previous_hash" in sql
-    assert "occurred_at" not in sql
+    assert "ORDER BY" not in sql
     assert "FOR UPDATE" in sql
