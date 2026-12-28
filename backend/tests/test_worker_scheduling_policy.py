@@ -256,3 +256,20 @@ def test_module_manifest_integrity_rejects_tampering_and_invalid_hash():
     )
     assert not _module_manifest_hash_is_valid({"module_key": "fixture.demo"}, None)
     assert not _module_manifest_hash_is_valid({"value": float("nan")}, "0" * 64)
+
+
+
+def test_claim_deadline_filter_excludes_expired_jobs_and_keeps_unbounded_jobs():
+    from datetime import datetime, timezone
+    from sqlalchemy.dialects import postgresql
+
+    from app.api.internal_worker import _queued_job_deadline_filter
+
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    statement = _queued_job_deadline_filter(now).compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": True},
+    )
+    sql = str(statement)
+    assert "deadline_at IS NULL" in sql
+    assert "deadline_at >" in sql
