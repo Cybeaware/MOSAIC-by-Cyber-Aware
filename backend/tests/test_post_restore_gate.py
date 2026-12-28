@@ -561,3 +561,27 @@ def test_restore_gate_rejects_verified_backup_for_another_installation():
     merged = attach_backup_verification(report, backup)
     assert merged["status"] == "blocked"
     assert merged["blockers"][-1]["type"] == "backup_artifact_not_verified"
+
+
+
+def test_restore_gate_returns_controlled_error_when_pg_restore_times_out(monkeypatch, capsys):
+    import sys
+    import subprocess
+    from app.operations import backup_artifact, post_restore_gate
+
+    def timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="pg_restore --list", timeout=120)
+
+    monkeypatch.setattr(backup_artifact, "verify_manifest", timeout)
+    monkeypatch.setattr(sys, "argv", [
+        "post_restore_gate",
+        "--installation-id", str(INSTALLATION),
+        "--external-registry", "registry.json",
+        "--backup-manifest", "backup.manifest.json",
+        "--backup", "backup.dump",
+    ])
+
+    assert post_restore_gate.main() == 2
+    captured = capsys.readouterr()
+    assert '"status": "error"' in captured.err
+    assert "Traceback" not in captured.err
