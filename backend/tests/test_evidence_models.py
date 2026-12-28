@@ -23,8 +23,8 @@ def test_file_lineage_requires_original_for_derivatives():
         for item in table.constraints
         if hasattr(item, "sqltext")
     }
-    assert any("original_file_id IS NOT NULL" in item for item in checks)
-    assert any("original_file_id IS NULL" in item for item in checks)
+    assert any("original_file_id IS NOT NULL" in item for item in checks.values())
+    assert any("original_file_id IS NULL" in item for item in checks.values())
 
 
 def test_custody_events_have_hash_chain_fields():
@@ -67,13 +67,12 @@ def test_transformation_model_matches_database_constraints_and_indexes():
         for item in table.constraints
         if hasattr(item, "sqltext")
     }
-    assert "valid_transformation_execution_attestation" in checks
-    assert "docker_allowlisted_no_network_readonly_root" in checks[
-        "valid_transformation_execution_attestation"
-    ]
-    assert "builtin_allowlisted_spawn_process_not_os_sandbox" in checks[
-        "valid_transformation_execution_attestation"
-    ]
+    attestation_check = next(
+        name for name in checks
+        if name.endswith("valid_transformation_execution_attestation")
+    )
+    assert "docker_allowlisted_no_network_readonly_root" in checks[attestation_check]
+    assert "builtin_allowlisted_spawn_process_not_os_sandbox" in checks[attestation_check]
     indexes = {index.name for index in table.indexes}
     assert "ix_evidence_transformations_evidence_created" in indexes
     assert EvidenceTransformation.__tablename__ == "evidence_transformations"
