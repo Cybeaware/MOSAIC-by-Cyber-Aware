@@ -302,9 +302,12 @@ def attach_storage_reconciliation(report: dict, storage_report: dict) -> dict:
 
 def inspect_restored_installation(installation_id: UUID, snapshot: dict) -> dict:
     with tenant_session(installation_id) as db:
+        # The WHERE clause scopes the lookup to the requested UUID.  Test
+        # existence rather than comparing driver-returned UUID representations:
+        # some PostgreSQL adapters may expose UUID values in different wrappers.
         installation_record_found = db.scalar(
             select(Installation.id).where(Installation.id == installation_id)
-        ) == installation_id
+        ) is not None
         entries = db.scalars(select(DeletionRegistryEntry).where(
             DeletionRegistryEntry.installation_id == installation_id
         )).all()
