@@ -400,7 +400,7 @@ def test_reconcile_installation_inspects_orphans_only_when_explicitly_requested(
             self.read_calls = 0
 
         def iter_object_versions(self, prefix):
-            assert prefix == "installation-a/"
+            assert prefix == "00000000-0000-0000-0000-000000000001/"
             return iter([orphan]) if prefix else iter([])
 
         def iter_chunks(self, key, version_id=None):
