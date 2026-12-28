@@ -897,6 +897,7 @@ def recover_evidence_storage_write_intent(
         ).all()
         expected_custody_details = {
             "source_file_id": str(source.id),
+            "source_sha256": source.content_hash.lower(),
             "storage_backend": intent.storage_backend,
             "storage_key": intent.storage_key,
             "storage_version_id": payload.storage_version_id,
@@ -1012,6 +1013,7 @@ def recover_evidence_storage_write_intent(
         _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_recovered", {
             "write_intent_id": str(intent.id),
             "source_file_id": str(source.id),
+            "source_sha256": source.content_hash.lower(),
             "derivative_file_id": str(intent.output_file_id),
             "storage_backend": intent.storage_backend,
             "storage_key": intent.storage_key,
