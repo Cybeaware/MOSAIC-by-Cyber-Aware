@@ -238,6 +238,28 @@ def compare_schema_revisions(expected_heads: list[str], database_revisions: list
     }
 
 
+def attach_backup_verification(report: dict, backup_report: dict) -> dict:
+    """Require the verified backup manifest to belong to this installation."""
+    valid = (
+        isinstance(backup_report, dict)
+        and backup_report.get("status") == "verified"
+        and backup_report.get("installation_id") == report.get("installation_id")
+        and backup_report.get("size_matches") is True
+        and backup_report.get("hash_matches") is True
+        and backup_report.get("archive_valid") is True
+    )
+    report["backup_verification"] = backup_report if isinstance(backup_report, dict) else {
+        "status": "invalid"
+    }
+    if not valid:
+        report["blockers"].append({
+            "type": "backup_artifact_not_verified",
+            "backup_status": backup_report.get("status") if isinstance(backup_report, dict) else "invalid",
+        })
+        report["status"] = "blocked"
+    return report
+
+
 def attach_installation_identity_check(report: dict, installation_record_found: bool) -> dict:
     """Require the restored database to contain the requested installation row."""
     if installation_record_found is not True:
@@ -365,10 +387,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Gate read-only post-restore per cancellazioni e legal hold.")
     parser.add_argument("--installation-id", required=True, type=UUID)
     parser.add_argument("--external-registry", required=True, help="Export JSON custodito fuori dal backup ripristinato.")
+    parser.add_argument("--backup-manifest", required=True, help="Manifest del backup da cui è stato eseguito il restore.")
+    parser.add_argument("--backup", required=True, help="Artefatto PostgreSQL effettivamente ripristinato.")
     args = parser.parse_args()
     try:
+        from app.operations.backup_artifact import verify_manifest
+
+        backup_report = verify_manifest(
+            args.backup_manifest, args.backup, str(args.installation_id)
+        )
         snapshot = _load_snapshot(args.external_registry)
         report = inspect_restored_installation(args.installation_id, snapshot)
+        report = attach_backup_verification(report, backup_report)
         print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
         return 2 if report["blockers"] else 3
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
