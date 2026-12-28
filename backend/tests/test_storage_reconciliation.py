@@ -768,3 +768,66 @@ def test_streaming_digest_stops_before_hashing_chunk_over_limit():
     assert result["status"] == "verification_limit_exceeded"
     assert result["bytes_inspected"] == 4
     assert "actual_hash" not in result
+
+
+
+def test_s3_inventory_rejects_keys_outside_requested_installation_prefix():
+    class EscapingPrefixS3:
+        def get_bucket_versioning(self, **kwargs):
+            return {"Status": "Enabled"}
+
+        def list_object_versions(self, **kwargs):
+            return {
+                "Versions": [{
+                    "Key": "installation-b/case-1/secret.bin",
+                    "VersionId": "v1",
+                    "Size": 10,
+                    "LastModified": datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc),
+                }],
+                "DeleteMarkers": [],
+                "IsTruncated": False,
+            }
+
+    storage = S3EvidenceStorage(
+        EscapingPrefixS3(),
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+    )
+
+    try:
+        list(storage.iter_object_versions("installation-a/"))
+    except RuntimeError as exc:
+        assert "fuori dal prefisso" in str(exc)
+    else:
+        raise AssertionError("L'inventario non deve accettare chiavi fuori installazione.")
+
+
+def test_s3_inventory_rejects_null_version_ids():
+    class NullVersionS3:
+        def get_bucket_versioning(self, **kwargs):
+            return {"Status": "Enabled"}
+
+        def list_object_versions(self, **kwargs):
+            return {
+                "Versions": [{
+                    "Key": "installation-a/case-1/legacy.bin",
+                    "VersionId": "null",
+                    "Size": 10,
+                    "LastModified": datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc),
+                }],
+                "DeleteMarkers": [],
+                "IsTruncated": False,
+            }
+
+    storage = S3EvidenceStorage(
+        NullVersionS3(),
+        bucket="mosaic-evidence",
+        server_side_encryption="AES256",
+    )
+
+    try:
+        list(storage.iter_object_versions("installation-a/"))
+    except RuntimeError as exc:
+        assert "VersionId null" in str(exc)
+    else:
+        raise AssertionError("Una versione null non deve essere trattata come versione immutabile.")
