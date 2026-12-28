@@ -18,7 +18,11 @@ def test_evidence_domain_tables_are_registered():
 
 def test_file_lineage_requires_original_for_derivatives():
     table = Base.metadata.tables["evidence.evidence_files"]
-    checks = {str(item.sqltext) for item in table.constraints if hasattr(item, "sqltext")}
+    checks = {
+        item.name: str(item.sqltext)
+        for item in table.constraints
+        if hasattr(item, "sqltext")
+    }
     assert any("original_file_id IS NOT NULL" in item for item in checks)
     assert any("original_file_id IS NULL" in item for item in checks)
 
