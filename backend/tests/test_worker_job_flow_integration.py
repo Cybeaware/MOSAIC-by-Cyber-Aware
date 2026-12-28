@@ -279,7 +279,7 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             WorkerCreate(
                 worker_name=f"ci-worker-{str(uuid4())[:8]}",
                 worker_version="1.0",
-                region="local",
+                region="eu",
                 capabilities={
                     "capabilities": ["python3"],
                     "max_classification": "internal",
