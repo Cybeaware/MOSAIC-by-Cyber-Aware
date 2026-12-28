@@ -90,10 +90,6 @@ def test_filesystem_storage_moves_atomically_and_reads_in_chunks(tmp_path):
     assert b"".join(storage.iter_chunks("installation/investigation/file.bin", chunk_bytes=4)) == b"evidence-bytes-123"
 
 
-@pytest.mark.parametrize(
-    "key",
-    ["../secret.txt", "/absolute/key", "a//b", "a/./b", "a\\b"],
-)
 def test_filesystem_storage_never_overwrites_an_existing_object(tmp_path):
     storage = FilesystemEvidenceStorage(tmp_path / "evidence-store")
     key = "installation/investigation/file.bin"
@@ -117,6 +113,10 @@ def test_filesystem_storage_never_overwrites_an_existing_object(tmp_path):
     assert list(target.parent.glob(".file.bin.*.partial")) == []
 
 
+@pytest.mark.parametrize(
+    "key",
+    ["../secret.txt", "/absolute/key", "a//b", "a/./b", "a\\b"],
+)
 def test_storage_rejects_unsafe_object_keys(tmp_path, key):
     storage = FilesystemEvidenceStorage(tmp_path / "evidence")
     with pytest.raises(ValueError, match="Storage key"):
