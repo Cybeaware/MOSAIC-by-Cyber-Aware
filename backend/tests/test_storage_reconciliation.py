@@ -928,3 +928,23 @@ def test_filesystem_read_rejects_symlinked_parent_directories(tmp_path):
         assert "symlink" in str(exc)
     else:
         raise AssertionError("La lettura deve rifiutare directory symlink.")
+
+
+
+def test_filesystem_inventory_rejects_symlinked_installation_prefix(tmp_path):
+    root = tmp_path / "evidence"
+    storage = FilesystemEvidenceStorage(root)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.bin").write_bytes(b"secret")
+    try:
+        (root / "installation-a").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return
+
+    try:
+        list(storage.iter_object_versions("installation-a/"))
+    except RuntimeError as exc:
+        assert "symlink" in str(exc)
+    else:
+        raise AssertionError("L'inventario non deve seguire un prefisso symlink.")
