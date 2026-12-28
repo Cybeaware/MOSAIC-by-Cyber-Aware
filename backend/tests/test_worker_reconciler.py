@@ -1,3 +1,4 @@
+import logging
 from uuid import uuid4
 
 import pytest
@@ -31,6 +32,7 @@ class StopAfterWait:
 
 
 def test_reconciler_loop_runs_one_cycle_and_waits(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="mosaic.worker_reconciler")
     installation_id = uuid4()
     calls = []
     event = StopAfterWait()
