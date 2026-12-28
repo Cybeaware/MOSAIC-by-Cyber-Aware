@@ -330,7 +330,7 @@ class S3EvidenceStorage:
                     not isinstance(item_key, str)
                     or not item_key
                     or not item_key.startswith(normalized)
-                    or "\\\\" in item_key
+                    or "\\" in item_key
                     or any(part in {"", ".", ".."} for part in item_key.split("/"))
                 ):
                     raise RuntimeError(
