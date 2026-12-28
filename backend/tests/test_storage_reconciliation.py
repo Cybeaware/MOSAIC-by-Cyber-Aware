@@ -831,3 +831,100 @@ def test_s3_inventory_rejects_null_version_ids():
         assert "VersionId null" in str(exc)
     else:
         raise AssertionError("Una versione null non deve essere trattata come versione immutabile.")
+
+
+
+def test_referenced_content_budget_is_shared_across_filesystem_and_s3(monkeypatch):
+    from uuid import UUID
+    from app.security import storage_reconciliation as reconciliation
+
+    installation_id = UUID("00000000-0000-0000-0000-000000000001")
+    payload = b"1234567890"
+    digest = hashlib.sha256(payload).hexdigest()
+    records = {
+        backend: [{
+            "evidence_file_id": f"{backend}-file",
+            "key": f"{installation_id}/evidence.bin",
+            "version_id": "v1" if backend == "s3" else None,
+            "content_hash": digest,
+            "hash_algorithm": "sha256",
+            "size_bytes": len(payload),
+        }]
+        for backend in ("filesystem", "s3")
+    }
+
+    class TwoProviderStorage:
+        def __init__(self):
+            self.reads = []
+
+        def iter_object_versions(self, prefix):
+            backend = "s3" if self.current_backend == "s3" else "filesystem"
+            record = records[backend][0]
+            return iter([EvidenceObjectVersion(
+                record["key"], record["version_id"], len(payload), None,
+            )])
+
+        def iter_chunks(self, key, version_id=None):
+            self.reads.append((self.current_backend, key, version_id))
+            yield payload
+
+    storage = TwoProviderStorage()
+    monkeypatch.setattr(reconciliation, "_expected_records_by_provider", lambda _id: records)
+    monkeypatch.setattr(reconciliation, "_write_intents_by_provider", lambda _id: {"filesystem": [], "s3": []})
+    monkeypatch.setattr(reconciliation, "MAX_REFERENCED_CONTENT_TOTAL_BYTES", 15)
+
+    def create_storage(backend, read_only=False):
+        storage.current_backend = backend
+        return storage
+
+    monkeypatch.setattr(reconciliation, "create_evidence_storage", create_storage)
+    monkeypatch.setenv("MOSAIC_S3_BUCKET", "test-bucket")
+
+    report = reconciliation.reconcile_installation(installation_id)
+    filesystem = next(item for item in report["providers"] if item["backend"] == "filesystem")
+    s3 = next(item for item in report["providers"] if item["backend"] == "s3")
+
+    assert filesystem["content_checks"][0]["status"] == "match"
+    assert s3["content_checks"][0]["status"] == "verification_budget_exceeded"
+    assert storage.reads == [("filesystem", f"{installation_id}/evidence.bin", None)]
+
+
+def test_filesystem_inventory_rejects_file_symlinks(tmp_path):
+    root = tmp_path / "evidence"
+    storage = FilesystemEvidenceStorage(root)
+    case_dir = root / "installation-a" / "case-1"
+    case_dir.mkdir(parents=True)
+    target = tmp_path / "outside.bin"
+    target.write_bytes(b"outside")
+    link = case_dir / "linked.bin"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        return
+
+    try:
+        list(storage.iter_object_versions("installation-a/"))
+    except RuntimeError as exc:
+        assert "symlink" in str(exc)
+    else:
+        raise AssertionError("L'inventario deve rifiutare i file symlink.")
+
+
+def test_filesystem_read_rejects_symlinked_parent_directories(tmp_path):
+    root = tmp_path / "evidence"
+    storage = FilesystemEvidenceStorage(root)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.bin").write_bytes(b"secret")
+    installation_dir = root / "installation-a"
+    try:
+        installation_dir.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return
+
+    try:
+        list(storage.iter_chunks("installation-a/secret.bin"))
+    except RuntimeError as exc:
+        assert "symlink" in str(exc)
+    else:
+        raise AssertionError("La lettura deve rifiutare directory symlink.")
