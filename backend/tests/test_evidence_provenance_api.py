@@ -1049,3 +1049,17 @@ def test_transformation_lineage_cycle_detection_handles_deep_graph_without_recur
     result = _transformation_lineage_integrity(files, transformations)
     assert result["valid"] is True
     assert result["transformation_count"] == 1200
+
+
+
+def test_custody_chain_tip_query_uses_hash_successors_not_timestamps():
+    from sqlalchemy.dialects import postgresql
+    from app.api.v1.evidence import _custody_chain_tip_statement
+
+    evidence = SimpleNamespace(id=uuid4(), installation_id=uuid4())
+    statement = _custody_chain_tip_statement(evidence)
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "NOT (EXISTS" in sql
+    assert "previous_hash" in sql
+    assert "occurred_at" not in sql
+    assert "FOR UPDATE" in sql
