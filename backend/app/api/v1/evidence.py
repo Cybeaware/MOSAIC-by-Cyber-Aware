@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field, field_validator
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.models import (
@@ -255,6 +255,26 @@ def _verify_stored_file_integrity(storage, evidence_file: EvidenceFile) -> None:
         )
 
 
+def _custody_chain_tip_statement(evidence: Evidence):
+    """Seleziona la foglia della catena, indipendentemente da timestamp e UUID."""
+    successor = aliased(CustodyEvent)
+    return (
+        select(CustodyEvent)
+        .where(
+            CustodyEvent.evidence_id == evidence.id,
+            CustodyEvent.installation_id == evidence.installation_id,
+            ~select(successor.id)
+            .where(
+                successor.evidence_id == CustodyEvent.evidence_id,
+                successor.installation_id == CustodyEvent.installation_id,
+                successor.previous_hash == CustodyEvent.event_hash,
+            )
+            .exists(),
+        )
+        .with_for_update()
+    )
+
+
 def _custody_event(
     db: Session,
     evidence: Evidence,
@@ -268,16 +288,19 @@ def _custody_event(
         .where(Evidence.id == evidence.id)
         .with_for_update()
     )
-    previous = db.scalar(
-        select(CustodyEvent)
+    tips = db.scalars(_custody_chain_tip_statement(evidence)).all()
+    if len(tips) > 1:
+        raise RuntimeError("Custody chain fork detected; refusing to append an event.")
+    previous = tips[0] if tips else None
+    if previous is None and db.scalar(
+        select(CustodyEvent.id)
         .where(
             CustodyEvent.evidence_id == evidence.id,
             CustodyEvent.installation_id == evidence.installation_id,
         )
-        .order_by(CustodyEvent.occurred_at.desc(), CustodyEvent.id.desc())
         .limit(1)
-        .with_for_update()
-    )
+    ) is not None:
+        raise RuntimeError("Custody chain has no reachable tip; refusing to append an event.")
     now = _now()
     previous_hash = previous.event_hash if previous else None
     event_id = uuid4()
