@@ -205,6 +205,7 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             db.add(module_version)
         else:
             module_version.manifest = MANIFEST
+            module_version.manifest_hash = sha256(canonical.encode("utf-8")).hexdigest()
             module_version.status = "active"
             module_version.published_at = now
         db.commit()
