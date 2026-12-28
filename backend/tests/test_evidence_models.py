@@ -89,3 +89,18 @@ def test_storage_write_intent_model_matches_database_indexes():
     table = Base.metadata.tables["evidence.storage_write_intents"]
     indexes = {index.name for index in table.indexes}
     assert "ix_storage_write_intents_installation_created" in indexes
+
+
+def test_custody_chain_indexes_prevent_roots_forks_and_duplicate_hashes():
+    table = Base.metadata.tables["evidence.custody_events"]
+    indexes = {index.name: index for index in table.indexes}
+    assert {
+        "uq_custody_events_single_root",
+        "uq_custody_events_single_successor",
+        "uq_custody_events_event_hash",
+    }.issubset(indexes)
+    assert indexes["uq_custody_events_single_root"].unique is True
+    assert "previous_hash IS NULL" in str(indexes["uq_custody_events_single_root"].dialect_options["postgresql"]["where"])
+    assert indexes["uq_custody_events_single_successor"].unique is True
+    assert "previous_hash IS NOT NULL" in str(indexes["uq_custody_events_single_successor"].dialect_options["postgresql"]["where"])
+    assert indexes["uq_custody_events_event_hash"].unique is True
