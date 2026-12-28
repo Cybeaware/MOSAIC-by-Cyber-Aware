@@ -1087,3 +1087,66 @@ def test_provenance_keeps_invalid_custody_records_visible_without_claiming_order
     assert "events = ordered_events if chain_valid else stored_events" in source
     assert '"custody_event_count": len(stored_events)' in source
     assert '"event_count": len(stored_events)' in source
+
+
+def test_download_verifies_exact_stored_bytes_before_returning_content():
+    import pytest
+    from fastapi import HTTPException
+    from app.api.v1.evidence import _read_verified_evidence_file
+
+    payload = b"original evidence bytes"
+    expected_hash = sha256(payload).hexdigest()
+
+    class Storage:
+        def __init__(self, value, exists=True):
+            self.value = value
+            self.exists_value = exists
+            self.read_versions = []
+
+        def exists(self, key, version_id):
+            self.read_versions.append(("exists", key, version_id))
+            return self.exists_value
+
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            self.read_versions.append(("read", key, version_id))
+            yield self.value[:5]
+            yield self.value[5:]
+
+    evidence_file = SimpleNamespace(
+        id=uuid4(),
+        content_hash=expected_hash,
+        hash_algorithm="sha256",
+        size_bytes=len(payload),
+        storage_key="tenant/case/original.bin",
+        storage_version_id="version-exact-4",
+    )
+    storage = Storage(payload)
+    assert _read_verified_evidence_file(storage, evidence_file) == payload
+    assert storage.read_versions == [
+        ("exists", evidence_file.storage_key, evidence_file.storage_version_id),
+        ("read", evidence_file.storage_key, evidence_file.storage_version_id),
+    ]
+
+    with pytest.raises(HTTPException) as corrupted:
+        _read_verified_evidence_file(Storage(b"tampered evidence"), evidence_file)
+    assert corrupted.value.status_code == 409
+
+    with pytest.raises(HTTPException) as missing:
+        _read_verified_evidence_file(Storage(payload, exists=False), evidence_file)
+    assert missing.value.status_code == 404
+
+    oversized_metadata = SimpleNamespace(**vars(evidence_file), size_bytes=25 * 1024 * 1024 + 1)
+    with pytest.raises(HTTPException) as oversized:
+        _read_verified_evidence_file(storage, oversized_metadata)
+    assert oversized.value.status_code == 409
+
+
+def test_both_evidence_download_endpoints_verify_content_before_response():
+    import inspect
+    from app.api.v1.evidence import download_evidence, download_evidence_file
+
+    for endpoint in (download_evidence, download_evidence_file):
+        source = inspect.getsource(endpoint)
+        assert "_read_verified_evidence_file(storage, evidence_file)" in source
+        assert "return Response(" in source
+        assert "StreamingResponse(" not in source
