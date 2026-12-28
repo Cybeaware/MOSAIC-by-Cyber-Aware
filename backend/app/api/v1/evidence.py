@@ -453,6 +453,18 @@ async def upload_evidence(
                 detail="Storage evidenze temporaneamente non disponibile.",
             ) from exc
 
+        # Verifica i byte realmente persistiti prima di creare il record
+        # dell'originale: il digest dello staging non prova quello dello storage.
+        _verify_storage_object_content(
+            storage,
+            storage_backend=storage.backend_name,
+            storage_key=storage_key,
+            expected_sha256=digest.hexdigest(),
+            expected_size_bytes=size,
+            version_id=stored_object.version_id,
+            reference_id=f"original evidence {file_id}",
+        )
+
         record = Evidence(
             id=evidence_id,
             investigation_id=investigation.id,
