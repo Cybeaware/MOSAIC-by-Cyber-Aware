@@ -103,7 +103,7 @@ def test_custody_chain_migration_rejects_existing_forks_before_creating_unique_i
     migration_path = MIGRATIONS_DIR / "0035_custody_chain_unique_links.py"
     source = migration_path.read_text(encoding="utf-8")
     preflight = source.index("DO $$")
-    first_index = source.index('op.create_index("uq_custody_events_single_root"')
+    first_index = source.index('"uq_custody_events_single_root"')
     assert preflight < first_index
     assert "HAVING COUNT(*) FILTER (WHERE previous_hash IS NULL) > 1" in source
     assert "GROUP BY evidence_id, installation_id, previous_hash" in source
