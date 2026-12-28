@@ -25,6 +25,7 @@ from app.api.internal_worker import (
     LEASE_TIMEOUT,
     _mark_stale_workers_offline,
     _recover_stale_jobs,
+    _expire_queued_jobs,
 )
 from app.db.session import tenant_session
 from app.models import Worker
@@ -60,9 +61,11 @@ def reconcile_installation(installation_id: UUID) -> dict[str, int]:
             audit_actor_type="service",
             audit_source="worker-reconciler",
         )
+        expired = _expire_queued_jobs(db, installation_id, now, service_actor)
         return {
             "workers_marked_offline": offline,
             "jobs_recovered": recovered,
+            "queued_jobs_expired": expired,
             "lease_timeout_seconds": int(LEASE_TIMEOUT.total_seconds()),
         }
 
