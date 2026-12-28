@@ -288,19 +288,16 @@ def _custody_event(
         .where(Evidence.id == evidence.id)
         .with_for_update()
     )
-    tips = db.scalars(_custody_chain_tip_statement(evidence)).all()
-    if len(tips) > 1:
-        raise RuntimeError("Custody chain fork detected; refusing to append an event.")
-    previous = tips[0] if tips else None
-    if previous is None and db.scalar(
-        select(CustodyEvent.id)
-        .where(
+    existing_events = db.scalars(
+        select(CustodyEvent).where(
             CustodyEvent.evidence_id == evidence.id,
             CustodyEvent.installation_id == evidence.installation_id,
         )
-        .limit(1)
-    ) is not None:
-        raise RuntimeError("Custody chain has no reachable tip; refusing to append an event.")
+    ).all()
+    ordered_events, links_valid = _order_custody_events(existing_events)
+    if not links_valid or not _custody_chain_integrity(ordered_events, evidence.id):
+        raise RuntimeError("Custody chain integrity check failed; refusing to append an event.")
+    previous = ordered_events[-1] if ordered_events else None
     now = _now()
     previous_hash = previous.event_hash if previous else None
     event_id = uuid4()
