@@ -448,6 +448,11 @@ def _recover_stale_jobs(
 
 
 
+def _queued_job_deadline_filter(now: datetime):
+    """Esclude dal claim i job senza più tempo utile per l'esecuzione."""
+    return (Job.deadline_at.is_(None)) | (Job.deadline_at > now)
+
+
 def _expire_queued_jobs(
     db: Session,
     installation_id: UUID,
@@ -548,7 +553,7 @@ def claim_next_job(
             # La deadline va applicata anche alla selezione: il monitor tratta
             # al massimo 500 scadenze per ciclo, quindi non basta affidarsi
             # soltanto a _expire_queued_jobs prima del claim.
-            (Job.deadline_at.is_(None)) | (Job.deadline_at > now),
+            _queued_job_deadline_filter(now),
             ModuleVersion.status == "active",
             ModuleDefinition.status == "active",
         )
