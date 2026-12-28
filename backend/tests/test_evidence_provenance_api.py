@@ -939,3 +939,102 @@ def test_recovery_idempotency_rejects_duplicate_matching_custody_events():
     assert _verify_recovery_custody_record(
         [event, event], evidence_id, intent_id, output_file_id, {}
     ) is False
+
+
+
+def test_transformation_lineage_rejects_missing_root_original_and_scope_mismatch():
+    evidence_id = uuid4()
+    installation_id = uuid4()
+    other_evidence_id = uuid4()
+    original_id = uuid4()
+    derivative_id = uuid4()
+    original = SimpleNamespace(
+        id=original_id,
+        evidence_id=evidence_id,
+        installation_id=installation_id,
+        file_role="original",
+        original_file_id=None,
+        content_hash="a" * 64,
+    )
+    derivative = SimpleNamespace(
+        id=derivative_id,
+        evidence_id=evidence_id,
+        installation_id=installation_id,
+        file_role="derivative",
+        original_file_id=uuid4(),
+        content_hash="b" * 64,
+    )
+    transformation = SimpleNamespace(
+        id=uuid4(),
+        evidence_id=other_evidence_id,
+        installation_id=installation_id,
+        input_file_id=original_id,
+        output_file_id=derivative_id,
+        configuration_sha256="c" * 64,
+    )
+    result = _transformation_lineage_integrity([original, derivative], [transformation])
+    codes = {issue["code"] for issue in result["issues"]}
+    assert result["valid"] is False
+    assert "transformation_scope_mismatch" in codes
+    assert "original_reference_mismatch" in codes
+    assert "missing_or_invalid_root_original" in codes
+
+
+def test_transformation_lineage_rejects_duplicate_file_and_transformation_ids():
+    evidence_id = uuid4()
+    installation_id = uuid4()
+    original_id = uuid4()
+    derivative_id = uuid4()
+    transformation_id = uuid4()
+    original = SimpleNamespace(
+        id=original_id, evidence_id=evidence_id, installation_id=installation_id,
+        file_role="original", original_file_id=None, content_hash="a" * 64,
+    )
+    derivative = SimpleNamespace(
+        id=derivative_id, evidence_id=evidence_id, installation_id=installation_id,
+        file_role="derivative", original_file_id=original_id, content_hash="b" * 64,
+    )
+    transformation = SimpleNamespace(
+        id=transformation_id, evidence_id=evidence_id, installation_id=installation_id,
+        input_file_id=original_id, output_file_id=derivative_id, configuration_sha256="c" * 64,
+    )
+    duplicate_original = SimpleNamespace(**vars(original))
+    duplicate_transformation = SimpleNamespace(**vars(transformation))
+    result = _transformation_lineage_integrity(
+        [original, duplicate_original, derivative],
+        [transformation, duplicate_transformation],
+    )
+    codes = {issue["code"] for issue in result["issues"]}
+    assert result["valid"] is False
+    assert "duplicate_file_id" in codes
+    assert "duplicate_transformation_id" in codes
+
+
+def test_transformation_lineage_cycle_detection_handles_deep_graph_without_recursion():
+    evidence_id = uuid4()
+    installation_id = uuid4()
+    original_id = uuid4()
+    original = SimpleNamespace(
+        id=original_id, evidence_id=evidence_id, installation_id=installation_id,
+        file_role="original", original_file_id=None, content_hash="a" * 64,
+    )
+    files = [original]
+    transformations = []
+    previous_id = original_id
+    for index in range(1200):
+        output_id = uuid4()
+        files.append(SimpleNamespace(
+            id=output_id, evidence_id=evidence_id, installation_id=installation_id,
+            file_role="derivative", original_file_id=original_id,
+            content_hash=f"{index + 1:064x}",
+        ))
+        transformations.append(SimpleNamespace(
+            id=uuid4(), evidence_id=evidence_id, installation_id=installation_id,
+            input_file_id=previous_id, output_file_id=output_id,
+            configuration_sha256="c" * 64,
+        ))
+        previous_id = output_id
+
+    result = _transformation_lineage_integrity(files, transformations)
+    assert result["valid"] is True
+    assert result["transformation_count"] == 1200
