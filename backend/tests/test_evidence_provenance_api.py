@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.postgres_main import app
 from app.models import EvidenceTransformation
-from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity, _verify_storage_intent_object, _verify_storage_object_content
+from app.api.v1.evidence import _custody_chain_integrity, _order_custody_events, _transformation_lineage_integrity, _verify_stored_file_integrity, _verify_storage_intent_object, _verify_storage_object_content, _verify_recovery_custody_record
 from app.api.v1.reports import _ordered_custody_export
 
 
@@ -839,3 +839,96 @@ def test_s3_recovery_verifies_the_selected_object_version_not_the_latest():
     assert mismatch.value.status_code == 409
     assert client.read_versions[-1] == latest.version_id
 
+
+
+
+def test_recovery_idempotency_requires_custody_details_to_match_write_intent():
+    evidence_id = uuid4()
+    intent_id = uuid4()
+    output_file_id = uuid4()
+    event_id = uuid4()
+    occurred_at = datetime.now(timezone.utc)
+    expected = {
+        "source_file_id": str(uuid4()),
+        "storage_backend": "s3",
+        "storage_key": "installation/investigation/output.bin",
+        "storage_version_id": "version-exact-1",
+        "sha256": "a" * 64,
+        "size_bytes": 42,
+        "tool_name": "mosaic.text_utf8_normalize",
+        "tool_version": "1.0.0",
+        "configuration_sha256": "b" * 64,
+        "execution_attestation": "docker_allowlisted_no_network_readonly_root",
+        "runner_image_digest": "sha256:" + "c" * 64,
+        "recovery_method": "manual_owner_adoption_after_digest_and_size_verification",
+    }
+    details = {
+        "write_intent_id": str(intent_id),
+        "derivative_file_id": str(output_file_id),
+        **expected,
+    }
+    body = {
+        "event_id": str(event_id),
+        "evidence_id": str(evidence_id),
+        "actor_reference": "synthetic-owner",
+        "event_type": "evidence_derivative_recovered",
+        "details": details,
+        "occurred_at": occurred_at.isoformat(),
+        "previous_hash": None,
+    }
+    event_hash = sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    event = SimpleNamespace(
+        id=event_id,
+        actor_reference="synthetic-owner",
+        event_type="evidence_derivative_recovered",
+        details=details,
+        occurred_at=occurred_at,
+        previous_hash=None,
+        event_hash=event_hash,
+    )
+
+    assert _verify_recovery_custody_record(
+        [event], evidence_id, intent_id, output_file_id, expected
+    ) is True
+
+    tampered = SimpleNamespace(**{
+        **event.__dict__,
+        "details": {**details, "storage_version_id": "different-version"},
+    })
+    assert _verify_recovery_custody_record(
+        [tampered], evidence_id, intent_id, output_file_id, expected
+    ) is False
+
+
+def test_recovery_idempotency_rejects_duplicate_matching_custody_events():
+    evidence_id = uuid4()
+    intent_id = uuid4()
+    output_file_id = uuid4()
+    event_id = uuid4()
+    occurred_at = datetime.now(timezone.utc)
+    details = {
+        "write_intent_id": str(intent_id),
+        "derivative_file_id": str(output_file_id),
+    }
+    body = {
+        "event_id": str(event_id),
+        "evidence_id": str(evidence_id),
+        "actor_reference": "synthetic-owner",
+        "event_type": "evidence_derivative_recovered",
+        "details": details,
+        "occurred_at": occurred_at.isoformat(),
+        "previous_hash": None,
+    }
+    event_hash = sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    event = SimpleNamespace(
+        id=event_id,
+        actor_reference="synthetic-owner",
+        event_type="evidence_derivative_recovered",
+        details=details,
+        occurred_at=occurred_at,
+        previous_hash=None,
+        event_hash=event_hash,
+    )
+    assert _verify_recovery_custody_record(
+        [event, event], evidence_id, intent_id, output_file_id, {}
+    ) is False
