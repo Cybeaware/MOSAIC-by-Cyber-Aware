@@ -79,7 +79,7 @@ Il report confronta inventario e riferimenti e ricalcola i digest dei contenuti 
 5. Applicare la procedura migrazioni prevista per la versione del codice che si intende ripristinare; non applicare automaticamente migrazioni da una versione più nuova senza change review.
 6. Verificare schema, conteggi, vincoli, RLS/ FORCE RLS, policy tenant, ruoli runtime e accesso negato cross-tenant.
 7. Ripristinare le versioni storage indipendentemente e verificare che gli oggetti referenziati esistano.
-8. Eseguire il gate post-restore completo (sezione 6), che confronta deletion registry/legal hold e avvia anche la riconciliazione storage read-only. Eseguire separatamente il comando storage con `--inspect-orphans` solo se serve analizzare il contenuto degli oggetti orfani. Registrare risultati, eccezioni e approvazioni.
+8. Eseguire il gate post-restore completo (sezione 6), che confronta deletion registry/legal hold e avvia anche la riconciliazione storage read-only. Eseguire separatamente il comando storage con `--inspect-orphans` solo se serve analizzare il contenuto degli oggetti orfani. Registrare risultati, eccezioni e approvazioni. L'inventario S3 interrompe la scansione se il provider restituisce chiavi fuori dal prefisso dell'installazione, chiavi malformate, VersionId assenti/null o metadati di dimensione/data non validi: in questi casi il report non deve essere considerato completo.
 9. Prima di un eventuale cutover, verificare che il database sia stato ripristinato con la versione del codice e le migrazioni compatibili, eseguire una revisione formale del restore e un piano di rollback. Il cutover non è automatizzato da questo runbook.
 
 ## 6. Registro cancellazioni e legal hold
