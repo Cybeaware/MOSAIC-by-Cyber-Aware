@@ -256,6 +256,16 @@ def _audit(
 
 
 def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker, attempt_id: UUID) -> tuple[Job, JobAttempt]:
+    # Il lease di esecuzione è legato anche alla freschezza dell'heartbeat:
+    # un worker scaduto non può completare/fallire un job prima che il monitor
+    # abbia terminato il recupero delle assegnazioni (che è volutamente batch).
+    db.refresh(worker.worker)
+    if (
+        worker.worker.status != "busy"
+        or _is_heartbeat_stale(worker.worker.last_heartbeat_at, _now(), LEASE_TIMEOUT)
+    ):
+        raise HTTPException(status_code=409, detail="Lease worker scaduto o non attivo.")
+
     job = db.scalar(
         select(Job).where(
             Job.id == job_id,
