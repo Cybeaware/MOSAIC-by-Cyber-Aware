@@ -1657,10 +1657,10 @@ def _transformation_lineage_integrity(files: list, transformations: list) -> dic
         source = by_id[input_id]
         output = by_id[output_id]
         if (
-            str(transformation.evidence_id) != str(source.evidence_id)
-            or str(transformation.evidence_id) != str(output.evidence_id)
-            or str(transformation.installation_id) != str(source.installation_id)
-            or str(transformation.installation_id) != str(output.installation_id)
+            str(getattr(transformation, "evidence_id", None)) != str(getattr(source, "evidence_id", None))
+            or str(getattr(transformation, "evidence_id", None)) != str(getattr(output, "evidence_id", None))
+            or str(getattr(transformation, "installation_id", None)) != str(getattr(source, "installation_id", None))
+            or str(getattr(transformation, "installation_id", None)) != str(getattr(output, "installation_id", None))
         ):
             issues.append({
                 "code": "transformation_scope_mismatch",
@@ -1686,8 +1686,8 @@ def _transformation_lineage_integrity(files: list, transformations: list) -> dic
         if (
             root_original is None
             or root_original.file_role != "original"
-            or str(root_original.evidence_id) != str(source.evidence_id)
-            or str(root_original.installation_id) != str(source.installation_id)
+            or str(getattr(root_original, "evidence_id", None)) != str(getattr(source, "evidence_id", None))
+            or str(getattr(root_original, "installation_id", None)) != str(getattr(source, "installation_id", None))
             or str(output.original_file_id) != root_original_id
         ):
             issues.append({"code": "original_reference_mismatch", "file_id": output_id})
@@ -1715,8 +1715,8 @@ def _transformation_lineage_integrity(files: list, transformations: list) -> dic
             if (
                 root is None
                 or root.file_role != "original"
-                or str(root.evidence_id) != str(item.evidence_id)
-                or str(root.installation_id) != str(item.installation_id)
+                or str(getattr(root, "evidence_id", None)) != str(getattr(item, "evidence_id", None))
+                or str(getattr(root, "installation_id", None)) != str(getattr(item, "installation_id", None))
             ):
                 issues.append({"code": "missing_or_invalid_root_original", "file_id": file_id})
         else:
