@@ -628,7 +628,7 @@ async def create_evidence_derivative(
             storage_backend=storage.backend_name,
             storage_key=storage_key,
             expected_sha256=digest.hexdigest(),
-            expected_size_bytes=verified_output["size_bytes"],
+            expected_size_bytes=size,
             version_id=stored_object.version_id,
             reference_id=f"manual derivative {derivative_id}",
         )
@@ -679,7 +679,6 @@ async def create_evidence_derivative(
             created_at=now,
         ))
         _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_created", {
-            "write_intent_id": str(write_intent.id),
             "source_file_id": str(source.id),
             "source_sha256": source.content_hash.lower(),
             "derivative_file_id": str(derivative_id),
