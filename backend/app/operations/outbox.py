@@ -184,8 +184,10 @@ def mark_outbox_published(
     event_id: UUID,
     lease_token: UUID,
     published_at: datetime | None = None,
+    now: datetime | None = None,
 ) -> bool:
-    """Conferma l'evento solo con il token del lease attualmente valido."""
+    """Conferma l'evento solo con token e lease temporale ancora validi."""
+    current = now or _now()
     event = db.scalar(
         select(OutboxEvent)
         .where(
@@ -196,10 +198,14 @@ def mark_outbox_published(
         )
         .with_for_update()
     )
-    if event is None:
+    if (
+        event is None
+        or event.locked_at is None
+        or event.locked_at < current - OUTBOX_LEASE
+    ):
         return False
     event.status = "published"
-    event.published_at = published_at or _now()
+    event.published_at = published_at or current
     event.locked_at = None
     event.locked_by = None
     event.lease_token = None
@@ -233,7 +239,11 @@ def retry_outbox_event(
         )
         .with_for_update()
     )
-    if event is None:
+    if (
+        event is None
+        or event.locked_at is None
+        or event.locked_at < current - OUTBOX_LEASE
+    ):
         return None
 
     safe_code = "".join(
