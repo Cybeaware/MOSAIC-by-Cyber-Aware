@@ -1063,3 +1063,16 @@ def test_custody_chain_tip_query_uses_hash_successors_not_timestamps():
     assert "previous_hash" in sql
     assert "ORDER BY" not in sql
     assert "FOR UPDATE" in sql
+
+
+
+def test_custody_event_validates_entire_existing_chain_before_append():
+    import inspect
+    from app.api.v1.evidence import _custody_event
+
+    source = inspect.getsource(_custody_event)
+    assert "select(CustodyEvent)" in source
+    assert "_order_custody_events(existing_events)" in source
+    assert "_custody_chain_integrity(ordered_events, evidence.id)" in source
+    assert source.index("_custody_chain_integrity") < source.index("db.add(CustodyEvent(")
+    assert "Custody chain integrity check failed" in source
