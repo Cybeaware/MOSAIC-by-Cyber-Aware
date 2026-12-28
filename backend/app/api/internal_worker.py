@@ -525,13 +525,15 @@ def claim_next_job(
 ):
     now = _now()
     db.refresh(worker.worker)
-    _mark_stale_workers_offline(db, worker.installation_id, now, worker)
+    offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
     recovered = _recover_stale_jobs(db, worker.installation_id, now)
     expired = _expire_queued_jobs(db, worker.installation_id, now, worker)
     if worker.worker.status in {"revoked", "quarantined", "offline"}:
+        if offline_count or recovered or expired:
+            db.commit()
         raise HTTPException(status_code=403, detail="Worker non abilitato all'esecuzione.")
     if worker.worker.status == "busy":
-        if recovered or expired:
+        if offline_count or recovered or expired:
             db.commit()
         return {"job": None, "reason": "worker_busy"}
 
@@ -663,7 +665,7 @@ def claim_next_job(
             }
         }
 
-    if recovered or expired or integrity_failures:
+    if offline_count or recovered or expired or integrity_failures:
         db.commit()
     return {"job": None, "reason": "no_compatible_job"}
 
