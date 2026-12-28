@@ -895,11 +895,26 @@ def recover_evidence_storage_write_intent(
                 CustodyEvent.installation_id == actor.installation_id,
             )
         ).all()
+        expected_custody_details = {
+            "source_file_id": str(source.id),
+            "storage_backend": intent.storage_backend,
+            "storage_key": intent.storage_key,
+            "storage_version_id": payload.storage_version_id,
+            "sha256": intent.expected_sha256,
+            "size_bytes": intent.expected_size_bytes,
+            "tool_name": intent.tool_name,
+            "tool_version": intent.tool_version,
+            "configuration_sha256": intent.configuration_sha256,
+            "execution_attestation": intent.execution_attestation,
+            "runner_image_digest": intent.runner_image_digest,
+            "recovery_method": "manual_owner_adoption_after_digest_and_size_verification",
+        }
         if not _verify_recovery_custody_record(
             custody_events,
             evidence.id,
             intent.id,
             existing_output.id,
+            expected_custody_details,
         ):
             raise HTTPException(
                 status_code=409,
@@ -1573,19 +1588,28 @@ def _custody_chain_integrity(events: list, evidence_id: UUID) -> bool:
 
 
 
-def _verify_recovery_custody_record(events: list, evidence_id: UUID, intent_id: UUID, output_file_id: UUID) -> bool:
-    """Require one valid custody event that accounts for an adopted write intent."""
+def _verify_recovery_custody_record(
+    events: list,
+    evidence_id: UUID,
+    intent_id: UUID,
+    output_file_id: UUID,
+    expected_details: dict,
+) -> bool:
+    """Require one hash-chain-valid event whose immutable details match the adopted records."""
     ordered, links_valid = _order_custody_events(events)
     if not links_valid or not _custody_chain_integrity(ordered, evidence_id):
         return False
     matches = [
         event for event in ordered
-        if event.event_type in {"evidence_derivative_recovered", "evidence_derivative_created"}
+        if event.event_type == "evidence_derivative_recovered"
         and isinstance(event.details, dict)
         and event.details.get("write_intent_id") == str(intent_id)
         and event.details.get("derivative_file_id") == str(output_file_id)
     ]
-    return len(matches) == 1
+    if len(matches) != 1:
+        return False
+    details = matches[0].details
+    return all(details.get(key) == value for key, value in expected_details.items())
 
 def _transformation_lineage_integrity(files: list, transformations: list) -> dict:
     """Checks graph consistency using immutable file metadata and transformation edges.
