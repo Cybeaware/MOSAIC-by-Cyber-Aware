@@ -65,7 +65,7 @@ Dopo il ripristino DB e storage, eseguire il report read-only:
 ```bash
 python -m app.security.storage_reconciliation --installation-id "<installation-uuid>"
 ```
-Il report confronta inventario e riferimenti e ricalcola i digest dei contenuti disponibili in streaming. La verifica dei file referenziati applica limiti di 1 GiB per oggetto e 5 GiB complessivi per esecuzione: oltre tali soglie non presenta digest parziali come verifiche, segnala il superamento e mantiene il gate in revisione. Segnala anche versioni duplicate restituite dal provider, incluse quelle con metadati in conflitto; qualunque duplicato impedisce lo stato `ok` e richiede verifica amministrativa. Qualsiasi stato diverso da `ok` richiede revisione prima di riaprire l'installazione.
+Il report confronta inventario e riferimenti e ricalcola i digest dei contenuti disponibili in streaming. La verifica dei file referenziati applica limiti di 1 GiB per oggetto e 5 GiB complessivi condivisi tra filesystem e S3 per esecuzione: oltre tali soglie non presenta digest parziali come verifiche, segnala il superamento e mantiene il gate in revisione. Il provider filesystem interrompe l'inventario e rifiuta la lettura in presenza di symlink o file non regolari; controlla inoltre che il file non sia stato sostituito tra verifica del percorso e apertura. Per S3, chiavi fuori prefisso, VersionId assenti/null e metadati di inventario non validi interrompono la scansione. Segnala anche versioni duplicate restituite dal provider, incluse quelle con metadati in conflitto; qualunque duplicato impedisce lo stato `ok` e richiede verifica amministrativa. Qualsiasi stato diverso da `ok` richiede revisione prima di riaprire l'installazione.
 
 ## 5. Restore controllato in ambiente isolato
 
