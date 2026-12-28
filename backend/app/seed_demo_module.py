@@ -9,7 +9,8 @@ from sqlalchemy import select
 
 from app.db.session import SessionLocal
 from app.models import ModuleDefinition, ModuleVersion
-from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST\nfrom app.modules.indicator_normalize import MANIFEST as INDICATOR_NORMALIZE_MANIFEST
+from app.modules.url_inspect import MANIFEST as URL_INSPECT_MANIFEST
+from app.modules.indicator_normalize import MANIFEST as INDICATOR_NORMALIZE_MANIFEST
 
 
 MANIFEST = {
