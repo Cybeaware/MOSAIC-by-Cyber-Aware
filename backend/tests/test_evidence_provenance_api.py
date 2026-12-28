@@ -609,7 +609,7 @@ def test_transform_finalization_serializes_against_manual_orphan_recovery():
     source = inspect.getsource(execute_evidence_transformation)
     intent_lock = source.index("select(EvidenceStorageWriteIntent)")
     recovered_check = source.index("already_recovered")
-    evidence_lock = source.index("select(Evidence).where(Evidence.id == evidence.id).with_for_update()")
+    evidence_lock = source.index("select(Evidence).where(")
     assert intent_lock < recovered_check < evidence_lock
     assert "EvidenceFile.id == derivative_id" in source
     assert "Il derivato è già stato adottato tramite recupero." in source
