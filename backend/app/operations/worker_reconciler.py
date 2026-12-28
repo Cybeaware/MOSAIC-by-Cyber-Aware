@@ -88,10 +88,11 @@ def run_loop(
         try:
             result = reconcile_installation(installation_id)
             logger.info(
-                "Riconciliazione completata installation_id=%s workers_offline=%s jobs_recovered=%s",
+                "Riconciliazione completata installation_id=%s workers_offline=%s jobs_recovered=%s queued_jobs_expired=%s",
                 installation_id,
                 result["workers_marked_offline"],
                 result["jobs_recovered"],
+                result["queued_jobs_expired"],
             )
         except Exception as exc:
             # Non registrare DSN, query, payload o messaggi di eccezione potenzialmente sensibili.
