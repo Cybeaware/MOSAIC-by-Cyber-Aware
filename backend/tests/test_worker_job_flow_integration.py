@@ -13,6 +13,7 @@ from sqlalchemy import select, text
 
 from app.api.internal_worker import (
     CurrentWorker,
+    LEASE_TIMEOUT,
     JobOutput,
     claim_next_job,
     complete_job,
@@ -341,6 +342,43 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
         assert stored_job.status == "succeeded"
         assert attempt.status == "succeeded"
         assert attempt.output_metadata["output"] == output
+        assert worker.status == "online"
+
+        # Una riconnessione dopo la scadenza dell'heartbeat non deve rinnovare
+        # la lease prima che il job precedente venga recuperato.
+        second = create_job(
+            str(investigation_id),
+            JobCreate(
+                module_key=MANIFEST["module_key"],
+                module_version=MANIFEST["version"],
+                input_parameters={"text": "synthetic stale lease test"},
+            ),
+            f"worker-stale-lease-{uuid4()}",
+            operator_actor,
+            db,
+        )
+        second_claim = claim_next_job(current_worker, db)
+        assert second_claim["job"]["id"] == second["id"]
+        second_attempt_id = UUID(second_claim["job"]["attempt_id"])
+        assert start_job(UUID(second["id"]), second_attempt_id, current_worker, db)["status"] == "running"
+
+        db.refresh(worker)
+        worker.last_heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=LEASE_TIMEOUT.total_seconds() + 1)
+        db.commit()
+
+        heartbeat_result = heartbeat(current_worker, db)
+        db.refresh(worker)
+        recovered_job = db.get(Job, UUID(second["id"]))
+        recovered_attempt = db.scalar(
+            select(JobAttempt).where(
+                JobAttempt.job_id == UUID(second["id"]),
+                JobAttempt.installation_id == installation_id,
+            )
+        )
+        assert heartbeat_result["monitor"]["jobs_recovered"] >= 1
+        assert recovered_job.status == "queued"
+        assert recovered_job.assigned_worker_id is None
+        assert recovered_attempt.status == "timed_out"
         assert worker.status == "online"
 
         # L'evento job.created è stato scritto nella stessa transazione del job.
