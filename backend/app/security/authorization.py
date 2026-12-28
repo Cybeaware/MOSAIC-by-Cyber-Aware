@@ -49,28 +49,37 @@ class PolicyResult:
 
 
 # Capability matrix is deliberately explicit. Unknown roles/actions never inherit.
+# graph.verify is intentionally present only in the Owner capability set.
 _ROLE_ACTIONS = {
     "owner": frozenset({
         "investigation.read", "investigation.update", "investigation.close",
         "investigation.delete_permanent", "investigation.transfer_owner",
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
-        "graph.read", "graph.edit", "graph.merge", "report.generate", "report.export",
-        "classification.request_declassification",
+        "graph.read", "graph.edit", "graph.merge", "graph.verify",
+        "report.generate", "report.export",
+        "classification.raise", "classification.request_declassification",
+        "classification.approve_declassification", "audit.read",
+        "module.manage", "worker.manage", "worker.read", "job.read", "job.cancel",
     }),
     "admin": frozenset({
         "investigation.read", "investigation.update", "investigation.close",
         "participant.manage", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
         "graph.read", "graph.edit", "report.generate", "report.export",
+        "classification.raise", "classification.request_declassification",
+        "classification.approve_declassification", "audit.read",
+        "module.manage", "worker.manage", "worker.read", "job.read", "job.cancel",
     }),
     "operator": frozenset({
         "investigation.read", "analysis.execute", "evidence.read", "evidence.upload",
         "evidence.annotate", "evidence.verify", "evidence.download",
         "graph.read", "graph.edit", "report.generate",
+        "classification.raise", "classification.request_declassification",
+        "job.read", "job.cancel",
     }),
     "viewer": frozenset({
-        "investigation.read", "evidence.read", "graph.read", "report.read",
+        "investigation.read", "evidence.read", "graph.read", "report.read", "job.read",
     }),
 }
 

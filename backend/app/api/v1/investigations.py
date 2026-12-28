@@ -4,11 +4,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, exists
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
@@ -17,7 +18,13 @@ from app.models import (
     InvestigationActivity,
     InvestigationParticipant,
     Membership,
+    InvestigationTeam,
+    Team,
+    TeamMembership,
+    InvestigationOrganizationShare,
+    Organization,
 )
+from app.security.classification import parse_level
 from app.security.authorization import (
     PolicyDecision,
     Principal,
@@ -54,6 +61,12 @@ def _activity(
     action: str,
     details: dict,
 ) -> None:
+    # Serializza gli eventi della stessa indagine prima di calcolare l'hash chain.
+    db.scalar(
+        select(Investigation)
+        .where(Investigation.id == investigation.id)
+        .with_for_update()
+    )
     previous = db.scalar(
         select(InvestigationActivity)
         .where(InvestigationActivity.investigation_id == investigation.id)
@@ -112,25 +125,118 @@ def _authorized_investigation(
         raise HTTPException(status_code=404, detail="Indagine non trovata.")
 
     now = _now()
-    participant = db.scalar(
+    direct_participant = db.scalar(
         select(InvestigationParticipant).where(
             InvestigationParticipant.investigation_id == investigation.id,
             InvestigationParticipant.user_id == actor.user_id,
-            InvestigationParticipant.status == "active",
-            (InvestigationParticipant.expires_at.is_(None))
-            | (InvestigationParticipant.expires_at > now),
         )
     )
-    if participant is None:
-        raise HTTPException(status_code=404, detail="Indagine non trovata.")
+    if direct_participant is not None:
+        if direct_participant.status != "active" or (
+            direct_participant.expires_at is not None and direct_participant.expires_at <= now
+        ):
+            raise HTTPException(status_code=404, detail="Indagine non trovata.")
+        participant_role = direct_participant.role_code
+    else:
+        # Accesso ereditato solo da un grant esplicito Owner/Admin al team,
+        # con membership team e membership organizzativa entrambe attive.
+        participant_role = db.scalar(
+            select(InvestigationTeam.role_code)
+            .join(
+                Team,
+                (Team.id == InvestigationTeam.team_id)
+                & (Team.organization_id == InvestigationTeam.organization_id)
+                & (Team.installation_id == InvestigationTeam.installation_id),
+            )
+            .join(
+                TeamMembership,
+                (TeamMembership.team_id == Team.id)
+                & (TeamMembership.organization_id == Team.organization_id)
+                & (TeamMembership.installation_id == Team.installation_id),
+            )
+            .join(
+                Membership,
+                (Membership.organization_id == TeamMembership.organization_id)
+                & (Membership.user_id == TeamMembership.user_id)
+                & (Membership.installation_id == TeamMembership.installation_id)
+                & (Membership.identity_installation_id == TeamMembership.identity_installation_id),
+            )
+            .where(
+                InvestigationTeam.investigation_id == investigation.id,
+                InvestigationTeam.installation_id == actor.installation_id,
+                InvestigationTeam.status == "active",
+                (InvestigationTeam.expires_at.is_(None)) | (InvestigationTeam.expires_at > now),
+                Team.status == "active",
+                TeamMembership.user_id == actor.user_id,
+                TeamMembership.status == "active",
+                (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > now),
+                Membership.status == "active",
+                (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+            )
+            .limit(1)
+        )
+    external_share_clearance = None
+    if participant_role is None:
+        # Condivisione organizzativa esplicita, limitata alla stessa installazione.
+        external_share = db.execute(
+            select(InvestigationOrganizationShare.role_code, Membership.clearance_level)
+            .join(
+                Membership,
+                (Membership.organization_id == InvestigationOrganizationShare.destination_organization_id)
+                & (Membership.installation_id == InvestigationOrganizationShare.installation_id)
+                & (Membership.identity_installation_id == InvestigationOrganizationShare.installation_id)
+                & (Membership.user_id == actor.user_id),
+            )
+            .join(
+                Organization,
+                (Organization.id == Membership.organization_id)
+                & (Organization.installation_id == Membership.installation_id),
+            )
+            .where(
+                InvestigationOrganizationShare.investigation_id == investigation.id,
+                InvestigationOrganizationShare.installation_id == actor.installation_id,
+                InvestigationOrganizationShare.status == "active",
+                (InvestigationOrganizationShare.expires_at.is_(None)) | (InvestigationOrganizationShare.expires_at > now),
+                Membership.status == "active",
+                (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+                Organization.status == "active",
+            )
+            .limit(1)
+        ).first()
+        if external_share is None:
+            raise HTTPException(status_code=404, detail="Indagine non trovata.")
+        participant_role, external_share_clearance = external_share
 
+    organization_membership = next(
+        (
+            item for item in actor.memberships
+            if item.organization_id == investigation.organization_id
+            and item.status == "active"
+            and (item.expires_at is None or item.expires_at > now)
+        ),
+        None,
+    )
+    if external_share_clearance is not None:
+        # Per una condivisione cross-org si applica la clearance del destinatario,
+        # non quella eventualmente diversa dell'organizzazione proprietaria.
+        effective_clearance = external_share_clearance
+        principal_organization_ids = frozenset(
+            set(m.organization_id for m in actor.memberships) | {investigation.organization_id}
+        )
+    elif organization_membership is not None:
+        effective_clearance = organization_membership.clearance_level
+        principal_organization_ids = frozenset(m.organization_id for m in actor.memberships)
+    else:
+        raise HTTPException(status_code=404, detail="Indagine non trovata.")
+    participant = SimpleNamespace(role_code=participant_role)
     principal = Principal(
         user_id=actor.user_id,
         installation_id=actor.installation_id,
-        organization_ids=frozenset(m.organization_id for m in actor.memberships),
+        organization_ids=principal_organization_ids,
         investigation_roles=frozenset({participant.role_code}),
         active=True,
         mfa_verified=actor.mfa_verified,
+        clearance=effective_clearance,
     )
     resource = ResourceContext(
         installation_id=investigation.installation_id,
@@ -170,6 +276,9 @@ def list_investigations(
     db: Session = Depends(get_db),
 ):
     now = _now()
+    memberships = {item.organization_id: item for item in actor.memberships}
+    if not memberships:
+        return []
     rows = db.execute(
         select(Investigation, InvestigationParticipant.role_code)
         .join(
@@ -183,10 +292,137 @@ def list_investigations(
             InvestigationParticipant.status == "active",
             (InvestigationParticipant.expires_at.is_(None))
             | (InvestigationParticipant.expires_at > now),
+            Investigation.organization_id.in_(list(memberships.keys())),
         )
         .order_by(Investigation.updated_at.desc())
     ).all()
-    return [_serialize(item, role) for item, role in rows]
+    visible_by_id = {item.id: _serialize(item, role) for item, role in rows}
+    # Aggiunge le indagini accessibili tramite grant espliciti ai team.
+    team_rows = db.execute(
+        select(Investigation, InvestigationTeam.role_code)
+        .join(
+            InvestigationTeam,
+            (InvestigationTeam.investigation_id == Investigation.id)
+            & (InvestigationTeam.organization_id == Investigation.organization_id)
+            & (InvestigationTeam.installation_id == Investigation.installation_id),
+        )
+        .join(
+            Team,
+            (Team.id == InvestigationTeam.team_id)
+            & (Team.organization_id == InvestigationTeam.organization_id)
+            & (Team.installation_id == InvestigationTeam.installation_id),
+        )
+        .join(
+            TeamMembership,
+            (TeamMembership.team_id == Team.id)
+            & (TeamMembership.organization_id == Team.organization_id)
+            & (TeamMembership.installation_id == Team.installation_id),
+        )
+        .join(
+            Membership,
+            (Membership.organization_id == TeamMembership.organization_id)
+            & (Membership.user_id == TeamMembership.user_id)
+            & (Membership.installation_id == TeamMembership.installation_id)
+            & (Membership.identity_installation_id == TeamMembership.identity_installation_id),
+        )
+        .where(
+            Investigation.installation_id == actor.installation_id,
+            Investigation.deleted_at.is_(None),
+            Investigation.organization_id.in_(list(memberships.keys())),
+            InvestigationTeam.status == "active",
+            (InvestigationTeam.expires_at.is_(None)) | (InvestigationTeam.expires_at > now),
+            Team.status == "active",
+            TeamMembership.user_id == actor.user_id,
+            ~exists().where(
+                InvestigationParticipant.investigation_id == Investigation.id,
+                InvestigationParticipant.user_id == actor.user_id,
+            ),
+            TeamMembership.status == "active",
+            (TeamMembership.expires_at.is_(None)) | (TeamMembership.expires_at > now),
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+        )
+        .order_by(Investigation.updated_at.desc())
+    ).all()
+    candidates = []
+    seen_ids = set()
+    for item, role in list(rows) + list(team_rows):
+        if item.id in seen_ids:
+            continue
+        seen_ids.add(item.id)
+        candidates.append((item, memberships.get(item.organization_id), role))
+
+    # Condivisioni cross-organizzazione esplicite: il destinatario deve avere
+    # una membership attiva nell'organizzazione destinataria della condivisione.
+    shared_rows = db.execute(
+        select(
+            Investigation,
+            InvestigationOrganizationShare.role_code,
+            Membership.clearance_level,
+            Membership.organization_id,
+        )
+        .join(
+            InvestigationOrganizationShare,
+            (InvestigationOrganizationShare.investigation_id == Investigation.id)
+            & (InvestigationOrganizationShare.source_organization_id == Investigation.organization_id)
+            & (InvestigationOrganizationShare.installation_id == Investigation.installation_id),
+        )
+        .join(
+            Membership,
+            (Membership.organization_id == InvestigationOrganizationShare.destination_organization_id)
+            & (Membership.installation_id == InvestigationOrganizationShare.installation_id)
+            & (Membership.identity_installation_id == InvestigationOrganizationShare.installation_id)
+            & (Membership.user_id == actor.user_id),
+        )
+        .join(
+            Organization,
+            (Organization.id == Membership.organization_id)
+            & (Organization.installation_id == Membership.installation_id),
+        )
+        .where(
+            Investigation.installation_id == actor.installation_id,
+            Investigation.deleted_at.is_(None),
+            InvestigationOrganizationShare.status == "active",
+            (InvestigationOrganizationShare.expires_at.is_(None))
+            | (InvestigationOrganizationShare.expires_at > now),
+            Membership.status == "active",
+            (Membership.expires_at.is_(None)) | (Membership.expires_at > now),
+            Organization.status == "active",
+            ~exists().where(
+                InvestigationParticipant.investigation_id == Investigation.id,
+                InvestigationParticipant.user_id == actor.user_id,
+            ),
+        )
+        .order_by(Investigation.updated_at.desc())
+    ).all()
+    for item, role, clearance, destination_org_id in shared_rows:
+        if item.id in seen_ids:
+            continue
+        seen_ids.add(item.id)
+        membership = memberships.get(destination_org_id)
+        if membership is None:
+            membership = SimpleNamespace(
+                organization_id=destination_org_id,
+                status="active",
+                expires_at=None,
+                clearance_level=clearance,
+            )
+        candidates.append((item, membership, role))
+
+    visible = []
+    for item, membership, role in candidates:
+        if membership is None or membership.status != "active":
+            continue
+        if membership.expires_at is not None and membership.expires_at <= now:
+            continue
+        try:
+            if parse_level(membership.clearance_level) < parse_level(item.classification_level):
+                continue
+        except ValueError:
+            continue
+        visible.append(_serialize(item, role))
+    return visible
+
 
 
 @router.post("", status_code=201)

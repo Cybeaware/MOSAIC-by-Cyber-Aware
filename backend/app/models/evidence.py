@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Integer,
+    Index,
     LargeBinary,
     String,
     Text,
@@ -128,6 +129,7 @@ class EvidenceFile(UUIDPrimaryKey, Base):
             name="valid_file_lineage",
         ),
         CheckConstraint("size_bytes >= 0 AND version >= 1", name="valid_file_size_version"),
+        CheckConstraint("storage_backend IN ('filesystem', 's3')", name="valid_storage_backend"),
         {"schema": "evidence"},
     )
 
@@ -138,6 +140,8 @@ class EvidenceFile(UUIDPrimaryKey, Base):
     file_role: Mapped[str] = mapped_column(String(24), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(24), nullable=False, default="filesystem", server_default="filesystem")
+    storage_version_id: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     media_type: Mapped[str | None] = mapped_column(String(160), nullable=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -172,6 +176,115 @@ class CustodyEvent(UUIDPrimaryKey, Base):
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     previous_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     event_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
+class EvidenceTransformation(UUIDPrimaryKey, Base):
+    """Append-only edge describing how an output file relates to its input."""
+
+    __tablename__ = "evidence_transformations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_evidence_scope",
+        ),
+        ForeignKeyConstraint(
+            ["input_file_id", "evidence_id", "installation_id"],
+            ["evidence.evidence_files.id", "evidence.evidence_files.evidence_id",
+             "evidence.evidence_files.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_input_scope",
+        ),
+        ForeignKeyConstraint(
+            ["output_file_id", "evidence_id", "installation_id"],
+            ["evidence.evidence_files.id", "evidence.evidence_files.evidence_id",
+             "evidence.evidence_files.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_output_scope",
+        ),
+        ForeignKeyConstraint(
+            ["write_intent_id"],
+            ["evidence.storage_write_intents.id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_transformations_write_intent",
+        ),
+        UniqueConstraint("write_intent_id", name="uq_evidence_transformation_write_intent"),
+        UniqueConstraint("output_file_id", name="uq_evidence_transformation_output"),
+        Index("ix_evidence_transformations_evidence_created", "installation_id", "evidence_id", "created_at"),
+        CheckConstraint("input_file_id <> output_file_id", name="no_evidence_transformation_self_link"),
+        CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_transformation_config_sha256"),
+        CheckConstraint(
+            "execution_attestation IN ('operator_declared_external_execution', "
+            "'builtin_allowlisted_in_process_not_sandboxed', "
+            "'builtin_allowlisted_spawn_process_not_os_sandbox', "
+            "'docker_allowlisted_no_network_readonly_root')",
+            name="valid_transformation_execution_attestation",
+        ),
+        { "schema": "evidence" },
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    input_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    output_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_attestation: Mapped[str] = mapped_column(String(100), nullable=False, default="operator_declared_external_execution")
+    runner_image_digest: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    write_intent_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EvidenceStorageWriteIntent(UUIDPrimaryKey, Base):
+    """Intento immutabile registrato prima di scrivere un oggetto nello storage."""
+
+    __tablename__ = "storage_write_intents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "installation_id"],
+            ["evidence.evidence.id", "evidence.evidence.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_storage_write_intents_evidence_scope",
+        ),
+        ForeignKeyConstraint(
+            ["source_file_id", "evidence_id", "installation_id"],
+            ["evidence.evidence_files.id", "evidence.evidence_files.evidence_id",
+             "evidence.evidence_files.installation_id"],
+            ondelete="RESTRICT",
+            name="fk_storage_write_intents_source_scope",
+        ),
+        UniqueConstraint("output_file_id", name="uq_storage_write_intents_output"),
+        UniqueConstraint("storage_backend", "storage_key", name="uq_storage_write_intents_storage_key"),
+        Index("ix_storage_write_intents_installation_created", "installation_id", "created_at"),
+        CheckConstraint("storage_backend IN ('filesystem', 's3')", name="valid_storage_intent_backend"),
+        CheckConstraint("expected_size_bytes >= 0", name="valid_storage_intent_size"),
+        CheckConstraint("length(expected_sha256) = 64 AND expected_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_sha256"),
+        CheckConstraint("length(configuration_sha256) = 64 AND configuration_sha256 !~ '[^0-9a-f]'", name="valid_storage_intent_config_sha256"),
+        CheckConstraint("execution_attestation IN ('docker_allowlisted_no_network_readonly_root')", name="valid_storage_intent_attestation"),
+        CheckConstraint("runner_image_digest ~ '^sha256:[0-9a-f]{64}$'", name="valid_storage_intent_runner_digest"),
+        {"schema": "evidence"},
+    )
+
+    evidence_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    source_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    output_file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(24), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    expected_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    expected_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    configuration_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_attestation: Mapped[str] = mapped_column(String(100), nullable=False)
+    runner_image_digest: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class EvidenceAnnotation(UUIDPrimaryKey, TimestampMixin, Base):

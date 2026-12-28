@@ -59,6 +59,7 @@ class Investigation(UUIDPrimaryKey, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="open")
     autonomy_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
     classification_level: Mapped[str] = mapped_column(String(24), nullable=False, default="internal")
+    data_region: Mapped[str | None] = mapped_column(String(32), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

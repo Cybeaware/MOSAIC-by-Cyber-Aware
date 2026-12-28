@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.security.mfa import encrypt_totp_secret, generate_totp_secret
 from app.security.passwords import hash_password
+from app.security.classification import parse_level
 
 
 def _slug(value: str) -> str:
@@ -48,9 +49,14 @@ def main() -> None:
     password_hash = hash_password(password)
 
     encoded_key = os.environ.get("MOSAIC_MFA_ENCRYPTION_KEY", "")
-    if not encoded_key:
-        raise SystemExit("Configurare MOSAIC_MFA_ENCRYPTION_KEY tramite secret manager.")
+    if not encoded_key and not os.environ.get("MOSAIC_MFA_KEYRING", "").strip():
+        raise SystemExit("Configurare MOSAIC_MFA_ENCRYPTION_KEY legacy oppure MOSAIC_MFA_KEYRING tramite secret manager.")
     totp_secret = generate_totp_secret()
+    bootstrap_clearance = os.environ.get("MOSAIC_BOOTSTRAP_OWNER_CLEARANCE", "internal").strip().lower()
+    try:
+        parse_level(bootstrap_clearance)
+    except ValueError as exc:
+        raise SystemExit("MOSAIC_BOOTSTRAP_OWNER_CLEARANCE non valida.") from exc
 
     now = datetime.now(timezone.utc)
     installation_id = uuid4()
@@ -112,6 +118,7 @@ def main() -> None:
             user_id=user_id,
             identity_installation_id=installation_id,
             role_code="owner",
+            clearance_level=bootstrap_clearance,
             status="active",
         ))
 
@@ -119,6 +126,7 @@ def main() -> None:
     print(f"Installation ID: {installation_id}")
     print(f"Organization ID: {organization_id}")
     print(f"Owner user ID: {user_id}")
+    print(f"Owner organization clearance: {bootstrap_clearance}")
     print("\nConfigura subito una app authenticator con il seed TOTP mostrato qui sotto.")
     print(f"TOTP secret (mostrato una sola volta): {totp_secret}")
     print(

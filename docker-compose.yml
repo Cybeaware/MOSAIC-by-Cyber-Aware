@@ -5,7 +5,6 @@ services:
     environment:
       POSTGRES_DB: mosaic
       POSTGRES_USER: mosaic_dev
-      # Solo per ambiente locale: definire nel file .env non versionato.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD nel file .env locale}
     ports:
       - "127.0.0.1:5432:5432"
@@ -15,22 +14,231 @@ services:
       test: ["CMD-SHELL", "pg_isready -U mosaic_dev -d mosaic"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
     restart: unless-stopped
+
+  migrate:
+    build: ./backend
+    container_name: mosaic-migrate
+    command:
+      - /bin/sh
+      - -c
+      - |
+        alembic upgrade head
+        psql "$MOSAIC_ADMIN_PSQL_URL" \
+          -v mosaic_database=mosaic \
+          -v mosaic_runtime_password="$MOSAIC_RUNTIME_PASSWORD" \
+          -f sql/provision-runtime-role.sql
+        psql "$MOSAIC_ADMIN_PSQL_URL" \
+          -v mosaic_database=mosaic \
+          -v mosaic_reconciler_password="$MOSAIC_RECONCILER_PASSWORD" \
+          -f sql/provision-reconciliation-role.sql
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_ADMIN_PSQL_URL: postgresql://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_RUNTIME_PASSWORD: ${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD nel file .env locale}
+      MOSAIC_RECONCILER_PASSWORD: ${MOSAIC_RECONCILER_PASSWORD:?Impostare MOSAIC_RECONCILER_PASSWORD nel file .env locale}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   api:
     build: ./backend
+    container_name: mosaic-api
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_SQL_ECHO: "false"
+      MOSAIC_AUTH_RATE_LIMIT_PEPPER: ${MOSAIC_AUTH_RATE_LIMIT_PEPPER:?Impostare MOSAIC_AUTH_RATE_LIMIT_PEPPER nel file .env locale}
+      MOSAIC_REGISTRATION_ENABLED: ${MOSAIC_REGISTRATION_ENABLED:-false}
+      MOSAIC_EMAIL_SMTP_HOST: ${MOSAIC_EMAIL_SMTP_HOST:-}
+      MOSAIC_EMAIL_SMTP_PORT: ${MOSAIC_EMAIL_SMTP_PORT:-587}
+      MOSAIC_EMAIL_SMTP_USERNAME: ${MOSAIC_EMAIL_SMTP_USERNAME:-}
+      MOSAIC_EMAIL_SMTP_PASSWORD: ${MOSAIC_EMAIL_SMTP_PASSWORD:-}
+      MOSAIC_EMAIL_FROM: ${MOSAIC_EMAIL_FROM:-}
+      MOSAIC_PUBLIC_APP_URL: ${MOSAIC_PUBLIC_APP_URL:-http://localhost:5173}
+      MOSAIC_EMAIL_OUTBOX_KEYRING: ${MOSAIC_EMAIL_OUTBOX_KEYRING:-}
+      MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID: ${MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID:-}
+      MOSAIC_MFA_ENCRYPTION_KEY: ${MOSAIC_MFA_ENCRYPTION_KEY:-}
+      MOSAIC_MFA_KEYRING: ${MOSAIC_MFA_KEYRING:-}
+      MOSAIC_MFA_ACTIVE_KEY_ID: ${MOSAIC_MFA_ACTIVE_KEY_ID:-}
+      MOSAIC_AUDIT_SIGNING_KEY: ${MOSAIC_AUDIT_SIGNING_KEY:-}
+      MOSAIC_AUDIT_SIGNING_KEYRING: ${MOSAIC_AUDIT_SIGNING_KEYRING:-}
+      MOSAIC_AUDIT_VERIFY_KEYRING: ${MOSAIC_AUDIT_VERIFY_KEYRING:-}
+      MOSAIC_AUDIT_ACTIVE_KEY_ID: ${MOSAIC_AUDIT_ACTIVE_KEY_ID:-}
+      MOSAIC_AUDIT_VERIFY_KEY: ${MOSAIC_AUDIT_VERIFY_KEY:-}
+      MOSAIC_AUDIT_KEY_ID: ${MOSAIC_AUDIT_KEY_ID:-default}
+      MOSAIC_EVIDENCE_STORAGE_BACKEND: ${MOSAIC_EVIDENCE_STORAGE_BACKEND:-filesystem}
+      MOSAIC_EVIDENCE_STORAGE_DIR: /app/app/storage/evidence-v1
+      MOSAIC_EVIDENCE_STAGING_DIR: /tmp/mosaic-evidence-staging
+      MOSAIC_S3_BUCKET: ${MOSAIC_S3_BUCKET:-}
+      MOSAIC_S3_ENDPOINT_URL: ${MOSAIC_S3_ENDPOINT_URL:-}
+      MOSAIC_S3_REGION: ${MOSAIC_S3_REGION:-eu-west-1}
+      MOSAIC_S3_ADDRESSING_STYLE: ${MOSAIC_S3_ADDRESSING_STYLE:-path}
+      MOSAIC_S3_REQUIRE_VERSIONING: ${MOSAIC_S3_REQUIRE_VERSIONING:-true}
+      MOSAIC_S3_SSE: ${MOSAIC_S3_SSE:-AES256}
+      MOSAIC_S3_KMS_KEY_ID: ${MOSAIC_S3_KMS_KEY_ID:-}
+      AWS_ACCESS_KEY_ID: ${MOSAIC_S3_RUNTIME_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${MOSAIC_S3_RUNTIME_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${MOSAIC_S3_RUNTIME_SESSION_TOKEN:-}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - mosaic-data:/app/data
-  web:
-    build: ./frontend
-    ports:
-      - "5173:80"
+      - mosaic_evidence_data:/app/app/storage/evidence-v1
     depends_on:
-      - api
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  storage-reconcile:
+    build: ./backend
+    container_name: mosaic-storage-reconcile
+    profiles: ["operations"]
+    command: ["python", "-m", "app.security.storage_reconciliation"]
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_reconciler:${MOSAIC_RECONCILER_PASSWORD:?Impostare MOSAIC_RECONCILER_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_EVIDENCE_STORAGE_BACKEND: ${MOSAIC_EVIDENCE_STORAGE_BACKEND:-filesystem}
+      MOSAIC_EVIDENCE_STORAGE_DIR: /app/app/storage/evidence-v1
+      MOSAIC_S3_BUCKET: ${MOSAIC_S3_BUCKET:-}
+      MOSAIC_S3_ENDPOINT_URL: ${MOSAIC_S3_ENDPOINT_URL:-}
+      MOSAIC_S3_REGION: ${MOSAIC_S3_REGION:-eu-west-1}
+      MOSAIC_S3_ADDRESSING_STYLE: ${MOSAIC_S3_ADDRESSING_STYLE:-path}
+      MOSAIC_S3_REQUIRE_VERSIONING: ${MOSAIC_S3_REQUIRE_VERSIONING:-true}
+      MOSAIC_S3_SSE: ${MOSAIC_S3_SSE:-AES256}
+      MOSAIC_S3_KMS_KEY_ID: ${MOSAIC_S3_KMS_KEY_ID:-}
+      AWS_ACCESS_KEY_ID: ${MOSAIC_S3_RECONCILE_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${MOSAIC_S3_RECONCILE_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${MOSAIC_S3_RECONCILE_SESSION_TOKEN:-}
+      MOSAIC_AUDIT_INSTALLATION_ID: ${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}
+    volumes:
+      - mosaic_evidence_data:/app/app/storage/evidence-v1:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker-reconciler:
+    build: ./backend
+    container_name: mosaic-worker-reconciler
+    profiles: ["operations"]
+    command:
+      - python
+      - -m
+      - app.operations.worker_reconciler
+      - --installation-id
+      - ${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}
+      - --loop
+      - --interval-seconds
+      - ${MOSAIC_WORKER_RECONCILE_INTERVAL_SECONDS:-30}
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_SQL_ECHO: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  audit-checkpoint-scheduler:
+    build: ./backend
+    container_name: mosaic-audit-checkpoint-scheduler
+    profiles: ["operations"]
+    command:
+      - python
+      - -m
+      - app.security.audit_checkpoint_scheduler
+      - --loop
+      - --interval-seconds
+      - ${MOSAIC_AUDIT_SCHEDULER_INTERVAL_SECONDS:-60}
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_AUDIT_INSTALLATION_ID: ${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}
+      MOSAIC_AUDIT_SIGNING_KEY: ${MOSAIC_AUDIT_SIGNING_KEY:-}
+      MOSAIC_AUDIT_SIGNING_KEYRING: ${MOSAIC_AUDIT_SIGNING_KEYRING:-}
+      MOSAIC_AUDIT_VERIFY_KEYRING: ${MOSAIC_AUDIT_VERIFY_KEYRING:-}
+      MOSAIC_AUDIT_ACTIVE_KEY_ID: ${MOSAIC_AUDIT_ACTIVE_KEY_ID:-}
+      MOSAIC_AUDIT_VERIFY_KEY: ${MOSAIC_AUDIT_VERIFY_KEY:-}
+      MOSAIC_AUDIT_KEY_ID: ${MOSAIC_AUDIT_KEY_ID:-default}
+      MOSAIC_SQL_ECHO: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  email-outbox-dispatcher:
+    build: ./backend
+    container_name: mosaic-email-outbox-dispatcher
+    profiles: ["operations"]
+    command:
+      - python
+      - -m
+      - app.operations.email_outbox_dispatcher
+      - --installation-id
+      - ${MOSAIC_EMAIL_OUTBOX_INSTALLATION_ID:-${MOSAIC_AUDIT_INSTALLATION_ID:?Impostare MOSAIC_AUDIT_INSTALLATION_ID}}
+      - --loop
+      - --interval-seconds
+      - ${MOSAIC_EMAIL_OUTBOX_INTERVAL_SECONDS:-15}
+      - --batch-size
+      - ${MOSAIC_EMAIL_OUTBOX_BATCH_SIZE:-20}
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_runtime:${MOSAIC_RUNTIME_PASSWORD:?Impostare MOSAIC_RUNTIME_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_SQL_ECHO: "false"
+      MOSAIC_EMAIL_SMTP_HOST: ${MOSAIC_EMAIL_SMTP_HOST:-}
+      MOSAIC_EMAIL_SMTP_PORT: ${MOSAIC_EMAIL_SMTP_PORT:-587}
+      MOSAIC_EMAIL_SMTP_USERNAME: ${MOSAIC_EMAIL_SMTP_USERNAME:-}
+      MOSAIC_EMAIL_SMTP_PASSWORD: ${MOSAIC_EMAIL_SMTP_PASSWORD:-}
+      MOSAIC_EMAIL_FROM: ${MOSAIC_EMAIL_FROM:-}
+      MOSAIC_PUBLIC_APP_URL: ${MOSAIC_PUBLIC_APP_URL:-http://localhost:5173}
+      MOSAIC_EMAIL_OUTBOX_KEYRING: ${MOSAIC_EMAIL_OUTBOX_KEYRING:-}
+      MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID: ${MOSAIC_EMAIL_OUTBOX_ACTIVE_KEY_ID:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  bootstrap:
+    build: ./backend
+    container_name: mosaic-bootstrap
+    profiles: ["setup"]
+    command: ["python", "-m", "app.bootstrap"]
+    stdin_open: true
+    tty: true
+    environment:
+      MOSAIC_ENVIRONMENT: development
+      MOSAIC_DATABASE_URL: postgresql+psycopg://mosaic_dev:${POSTGRES_PASSWORD:?Impostare POSTGRES_PASSWORD}@postgres:5432/mosaic
+      MOSAIC_MFA_ENCRYPTION_KEY: ${MOSAIC_MFA_ENCRYPTION_KEY:-}
+      MOSAIC_MFA_KEYRING: ${MOSAIC_MFA_KEYRING:-}
+      MOSAIC_MFA_ACTIVE_KEY_ID: ${MOSAIC_MFA_ACTIVE_KEY_ID:-}
+      MOSAIC_BOOTSTRAP_OWNER_CLEARANCE: ${MOSAIC_BOOTSTRAP_OWNER_CLEARANCE:-internal}
+      MOSAIC_DEPLOYMENT_PROFILE: self_hosted
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_MOSAIC_API_MODE: postgresql
+        VITE_MOSAIC_API_URL: http://localhost:8000
+        VITE_MOSAIC_INSTALLATION_ID: 00000000-0000-0000-0000-000000000000
+    container_name: mosaic-web
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
-  mosaic-data:
   mosaic_postgres_data:
+  mosaic_evidence_data:
