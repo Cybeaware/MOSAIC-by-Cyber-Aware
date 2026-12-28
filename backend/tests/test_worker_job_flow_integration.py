@@ -46,6 +46,7 @@ from app.operations.outbox import (
     InboxPayloadConflict,
     OutboxIdempotencyConflict,
     MAX_OUTBOX_ATTEMPTS,
+    OUTBOX_LEASE,
     canonical_payload_hash,
     claim_outbox_batch,
     enqueue_event,
@@ -465,6 +466,68 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             assert event.status == "published"
             assert event.lease_token is None
             assert event.locked_by is None
+
+        # Un dispatcher non può ACK/retry dopo la scadenza del lease,
+        # anche se nessun altro dispatcher ha ancora reclamato l'evento.
+        lease_expiry_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.lease-expiry",
+            aggregate_type="test",
+            aggregate_id=uuid4(),
+            payload={"synthetic": "lease-expiry"},
+            event_key=f"test-lease-expiry-{uuid4()}",
+            schema_version="v1",
+        )
+        lease_expiry_event_id = lease_expiry_event.id
+        db.commit()
+        lease_claimed_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+        original_claim = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            dispatcher_id="lease-expiry-dispatcher",
+            batch_size=1,
+            now=lease_claimed_at,
+            event_types={"test.lease-expiry"},
+        )
+        assert len(original_claim) == 1
+        original_token = original_claim[0].lease_token
+        db.commit()
+        expired_at = lease_claimed_at + OUTBOX_LEASE + timedelta(seconds=1)
+        assert mark_outbox_published(
+            db,
+            installation_id=installation_id,
+            event_id=lease_expiry_event_id,
+            lease_token=original_token,
+            now=expired_at,
+        ) is False
+        assert retry_outbox_event(
+            db,
+            installation_id=installation_id,
+            event_id=lease_expiry_event_id,
+            lease_token=original_token,
+            error_code="late_dispatcher",
+            now=expired_at,
+        ) is None
+        reclaimed = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            dispatcher_id="replacement-dispatcher",
+            batch_size=1,
+            now=expired_at,
+            event_types={"test.lease-expiry"},
+        )
+        assert len(reclaimed) == 1
+        assert reclaimed[0].lease_token != original_token
+        assert mark_outbox_published(
+            db,
+            installation_id=installation_id,
+            event_id=lease_expiry_event_id,
+            lease_token=reclaimed[0].lease_token,
+            published_at=expired_at,
+            now=expired_at,
+        ) is True
+        db.commit()
 
         # Retry progressivo e Dead Letter: 12 tentativi, nessun broker simulato.
         retry_event = enqueue_event(
