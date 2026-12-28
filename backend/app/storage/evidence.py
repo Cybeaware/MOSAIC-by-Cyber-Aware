@@ -43,6 +43,24 @@ class EvidenceObjectVersion:
 
 
 class EvidenceStorage(Protocol):
+    def _read_path(self, key: str) -> Path:
+        _validate_key(key)
+        candidate = self.root
+        parts = key.split("/")
+        for index, part in enumerate(parts):
+            candidate = candidate / part
+            try:
+                entry_stat = candidate.lstat()
+            except FileNotFoundError:
+                raise
+            if stat.S_ISLNK(entry_stat.st_mode):
+                raise RuntimeError("Lo storage filesystem rifiuta symlink nei percorsi delle evidenze.")
+            if index < len(parts) - 1 and not stat.S_ISDIR(entry_stat.st_mode):
+                raise RuntimeError("Un componente del percorso storage non è una directory.")
+        if not stat.S_ISREG(entry_stat.st_mode):
+            raise RuntimeError("L'oggetto storage non è un file regolare.")
+        return candidate
+
     def store_file(
         self,
         source: Path,
@@ -145,7 +163,11 @@ class FilesystemEvidenceStorage:
         return StoredObject(version_id=None)
 
     def exists(self, key: str, version_id: str | None = None) -> bool:
-        return self._path(key).is_file()
+        try:
+            self._read_path(key)
+            return True
+        except FileNotFoundError:
+            return False
 
     def iter_object_versions(self, prefix: str) -> Iterator[EvidenceObjectVersion]:
         normalized = prefix.rstrip("/")
@@ -188,10 +210,8 @@ class FilesystemEvidenceStorage:
         *,
         chunk_bytes: int = DEFAULT_CHUNK_BYTES,
     ) -> Iterator[bytes]:
-        path = self._path(key)
+        path = self._read_path(key)
         before = path.lstat()
-        if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-            raise RuntimeError("Lo storage filesystem rifiuta symlink e file non regolari.")
         with path.open("rb") as source:
             opened = os.fstat(source.fileno())
             if (
