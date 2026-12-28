@@ -516,6 +516,9 @@ def heartbeat(
         if worker.worker.status != "busy" or own_heartbeat_stale:
             worker.worker.status = "online"
         worker.worker.last_heartbeat_at = now
+        # Il monitor successivo deve leggere lo stato appena rinnovato, non
+        # i valori precedenti ancora presenti nel database (autoflush è off).
+        db.flush()
 
     # Il monitor gira ad ogni heartbeat: non richiede una chiamata manuale
     # dell'amministratore. L'ultimo worker vivo individua gli altri nodi scaduti.
