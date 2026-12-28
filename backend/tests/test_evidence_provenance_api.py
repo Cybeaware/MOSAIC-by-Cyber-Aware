@@ -849,6 +849,7 @@ def test_recovery_idempotency_requires_custody_details_to_match_write_intent():
     occurred_at = datetime.now(timezone.utc)
     expected = {
         "source_file_id": str(uuid4()),
+        "source_sha256": "d" * 64,
         "storage_backend": "s3",
         "storage_key": "installation/investigation/output.bin",
         "storage_version_id": "version-exact-1",
