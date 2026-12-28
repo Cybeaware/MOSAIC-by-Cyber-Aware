@@ -701,3 +701,70 @@ def test_inventory_duplicate_observation_with_same_metadata_is_still_reported():
 
     assert result["duplicate_observations"][0]["metadata_conflict"] is False
     assert result["duplicate_observations"][0]["observation_count"] == 2
+
+
+
+def test_referenced_content_verification_skips_objects_above_per_object_limit():
+    from app.security.storage_reconciliation import _verify_expected_contents
+
+    key = "installation-a/case-1/large.bin"
+    class NoReadStorage:
+        def iter_chunks(self, *_args):
+            raise AssertionError("Il contenuto oltre il limite non deve essere letto")
+            yield b""
+
+    result = _verify_expected_contents(
+        NoReadStorage(),
+        [{
+            "evidence_file_id": "large-file", "key": key, "version_id": "v1",
+            "content_hash": hashlib.sha256(b"x").hexdigest(),
+            "hash_algorithm": "sha256", "size_bytes": 11,
+        }],
+        [EvidenceObjectVersion(key, "v1", 11, None)],
+        max_object_bytes=10,
+        max_total_bytes=100,
+    )
+
+    assert result[0]["status"] == "verification_limit_exceeded"
+    assert result[0]["bytes_inspected"] == 0
+
+
+def test_referenced_content_verification_enforces_total_streaming_budget():
+    from app.security.storage_reconciliation import _verify_expected_contents
+
+    payload = b"123456"
+    key_a = "installation-a/case-1/a.bin"
+    key_b = "installation-a/case-1/b.bin"
+    class CountingStorage:
+        def __init__(self):
+            self.reads = []
+        def iter_chunks(self, key, version_id=None):
+            self.reads.append((key, version_id))
+            yield payload
+
+    storage = CountingStorage()
+    records = [{
+        "evidence_file_id": name, "key": key, "version_id": "v1",
+        "content_hash": hashlib.sha256(payload).hexdigest(),
+        "hash_algorithm": "sha256", "size_bytes": len(payload),
+    } for name, key in [("a", key_a), ("b", key_b)]]
+    observed = [
+        EvidenceObjectVersion(key_a, "v1", len(payload), None),
+        EvidenceObjectVersion(key_b, "v1", len(payload), None),
+    ]
+
+    result = _verify_expected_contents(
+        storage, records, observed, max_object_bytes=10, max_total_bytes=8,
+    )
+
+    assert result[0]["status"] == "match"
+    assert result[1]["status"] == "verification_budget_exceeded"
+    assert storage.reads == [(key_a, "v1")]
+
+
+def test_streaming_digest_stops_before_hashing_chunk_over_limit():
+    result = verify_content_digest([b"1234", b"5678"], hashlib.sha256(b"12345678").hexdigest(), max_bytes=5)
+
+    assert result["status"] == "verification_limit_exceeded"
+    assert result["bytes_inspected"] == 4
+    assert "actual_hash" not in result
