@@ -13,6 +13,7 @@ from sqlalchemy import select, text
 
 from app.api.internal_worker import (
     CurrentWorker,
+    LEASE_TIMEOUT,
     JobOutput,
     claim_next_job,
     complete_job,
@@ -45,6 +46,7 @@ from app.operations.outbox import (
     InboxPayloadConflict,
     OutboxIdempotencyConflict,
     MAX_OUTBOX_ATTEMPTS,
+    OUTBOX_LEASE,
     canonical_payload_hash,
     claim_outbox_batch,
     enqueue_event,
@@ -204,6 +206,7 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             db.add(module_version)
         else:
             module_version.manifest = MANIFEST
+            module_version.manifest_hash = sha256(canonical.encode("utf-8")).hexdigest()
             module_version.status = "active"
             module_version.published_at = now
         db.commit()
@@ -277,7 +280,7 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             WorkerCreate(
                 worker_name=f"ci-worker-{str(uuid4())[:8]}",
                 worker_version="1.0",
-                region="local",
+                region="eu",
                 capabilities={
                     "capabilities": ["python3"],
                     "max_classification": "internal",
@@ -343,6 +346,63 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
         assert attempt.output_metadata["output"] == output
         assert worker.status == "online"
 
+        # Una riconnessione dopo la scadenza dell'heartbeat non deve rinnovare
+        # la lease prima che il job precedente venga recuperato.
+        second = create_job(
+            str(investigation_id),
+            JobCreate(
+                module_key=MANIFEST["module_key"],
+                module_version=MANIFEST["version"],
+                input_parameters={"text": "synthetic stale lease test"},
+            ),
+            f"worker-stale-lease-{uuid4()}",
+            operator_actor,
+            db,
+        )
+        second_queued_event = db.scalar(
+            select(OutboxEvent).where(
+                OutboxEvent.installation_id == installation_id,
+                OutboxEvent.event_type == "job.created",
+                OutboxEvent.aggregate_id == UUID(second["id"]),
+            )
+        )
+        assert second_queued_event is not None
+        second_claim = claim_next_job(current_worker, db)
+        assert second_claim["job"]["id"] == second["id"]
+        second_attempt_id = UUID(second_claim["job"]["attempt_id"])
+        assert start_job(UUID(second["id"]), second_attempt_id, current_worker, db)["status"] == "running"
+
+        db.refresh(worker)
+        worker.last_heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=LEASE_TIMEOUT.total_seconds() + 1)
+        db.commit()
+
+        # Il worker non può inviare un risultato tardivo dopo la scadenza
+        # dell'heartbeat, anche se il monitor non ha ancora recuperato il job.
+        with pytest.raises(HTTPException) as expired_worker_lease:
+            complete_job(
+                UUID(second["id"]),
+                JobOutput(output=output),
+                second_attempt_id,
+                current_worker,
+                db,
+            )
+        assert expired_worker_lease.value.status_code == 409
+
+        heartbeat_result = heartbeat(current_worker, db)
+        db.refresh(worker)
+        recovered_job = db.get(Job, UUID(second["id"]))
+        recovered_attempt = db.scalar(
+            select(JobAttempt).where(
+                JobAttempt.job_id == UUID(second["id"]),
+                JobAttempt.installation_id == installation_id,
+            )
+        )
+        assert heartbeat_result["monitor"]["jobs_recovered"] >= 1
+        assert recovered_job.status == "queued"
+        assert recovered_job.assigned_worker_id is None
+        assert recovered_attempt.status == "timed_out"
+        assert worker.status == "online"
+
         # L'evento job.created è stato scritto nella stessa transazione del job.
         assert queued_event.event_key
         assert queued_event.schema_version == "v1"
@@ -379,9 +439,11 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             batch_size=10,
             now=claim_time,
         )
-        assert [item.id for item in batch] == [queued_event.id]
-        lease = batch[0].lease_token
-        assert lease is not None
+        # Entrambi i job creati nel test producono un evento distinto:
+        # il claim deve restare completo e limitato all'installazione.
+        leases = {item.id: item.lease_token for item in batch}
+        assert set(leases) == {queued_event.id, second_queued_event.id}
+        assert all(token is not None for token in leases.values())
         db.commit()
 
         assert mark_outbox_published(
@@ -390,18 +452,82 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             event_id=queued_event.id,
             lease_token=uuid4(),  # ACK da lease scaduto/altro dispatcher
         ) is False
+        for event in (queued_event, second_queued_event):
+            assert mark_outbox_published(
+                db,
+                installation_id=installation_id,
+                event_id=event.id,
+                lease_token=leases[event.id],
+                published_at=claim_time,
+            ) is True
+        db.commit()
+        for event in (queued_event, second_queued_event):
+            db.refresh(event)
+            assert event.status == "published"
+            assert event.lease_token is None
+            assert event.locked_by is None
+
+        # Un dispatcher non può ACK/retry dopo la scadenza del lease,
+        # anche se nessun altro dispatcher ha ancora reclamato l'evento.
+        lease_expiry_event = enqueue_event(
+            db,
+            installation_id=installation_id,
+            event_type="test.lease-expiry",
+            aggregate_type="test",
+            aggregate_id=uuid4(),
+            payload={"synthetic": "lease-expiry"},
+            event_key=f"test-lease-expiry-{uuid4()}",
+            schema_version="v1",
+        )
+        lease_expiry_event_id = lease_expiry_event.id
+        db.commit()
+        lease_claimed_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+        original_claim = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            dispatcher_id="lease-expiry-dispatcher",
+            batch_size=1,
+            now=lease_claimed_at,
+            event_types={"test.lease-expiry"},
+        )
+        assert len(original_claim) == 1
+        original_token = original_claim[0].lease_token
+        db.commit()
+        expired_at = lease_claimed_at + OUTBOX_LEASE + timedelta(seconds=1)
         assert mark_outbox_published(
             db,
             installation_id=installation_id,
-            event_id=queued_event.id,
-            lease_token=lease,
-            published_at=claim_time,
+            event_id=lease_expiry_event_id,
+            lease_token=original_token,
+            now=expired_at,
+        ) is False
+        assert retry_outbox_event(
+            db,
+            installation_id=installation_id,
+            event_id=lease_expiry_event_id,
+            lease_token=original_token,
+            error_code="late_dispatcher",
+            now=expired_at,
+        ) is None
+        reclaimed = claim_outbox_batch(
+            db,
+            installation_id=installation_id,
+            dispatcher_id="replacement-dispatcher",
+            batch_size=1,
+            now=expired_at,
+            event_types={"test.lease-expiry"},
+        )
+        assert len(reclaimed) == 1
+        assert reclaimed[0].lease_token != original_token
+        assert mark_outbox_published(
+            db,
+            installation_id=installation_id,
+            event_id=lease_expiry_event_id,
+            lease_token=reclaimed[0].lease_token,
+            published_at=expired_at,
+            now=expired_at,
         ) is True
         db.commit()
-        db.refresh(queued_event)
-        assert queued_event.status == "published"
-        assert queued_event.lease_token is None
-        assert queued_event.locked_by is None
 
         # Retry progressivo e Dead Letter: 12 tentativi, nessun broker simulato.
         retry_event = enqueue_event(

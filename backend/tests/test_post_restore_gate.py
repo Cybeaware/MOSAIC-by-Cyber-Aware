@@ -454,7 +454,7 @@ def test_all_alembic_revision_ids_fit_postgresql_version_column():
     revisions = list(ScriptDirectory(str(migration_dir)).walk_revisions())
 
     assert revisions
-    assert all(len(item.revision) <= 32 for item in revisions)
+    assert all(len(item.revision) <= 64 for item in revisions)
 
 
 

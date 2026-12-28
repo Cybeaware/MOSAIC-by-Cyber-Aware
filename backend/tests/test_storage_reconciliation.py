@@ -400,7 +400,7 @@ def test_reconcile_installation_inspects_orphans_only_when_explicitly_requested(
             self.read_calls = 0
 
         def iter_object_versions(self, prefix):
-            assert prefix == "installation-a/"
+            assert prefix == "00000000-0000-0000-0000-000000000001/"
             return iter([orphan]) if prefix else iter([])
 
         def iter_chunks(self, key, version_id=None):
@@ -408,6 +408,14 @@ def test_reconcile_installation_inspects_orphans_only_when_explicitly_requested(
             yield payload
 
     storage = ReadOnlyStorage()
+
+    class EmptyS3Storage:
+        def iter_object_versions(self, prefix):
+            return iter([])
+
+        def iter_chunks(self, key, version_id=None):
+            raise AssertionError("S3 vuoto non deve leggere contenuti")
+
     monkeypatch.setattr(
         reconciliation,
         "_expected_records_by_provider",
@@ -416,7 +424,7 @@ def test_reconcile_installation_inspects_orphans_only_when_explicitly_requested(
     monkeypatch.setattr(
         reconciliation,
         "create_evidence_storage",
-        lambda backend, read_only=False: storage,
+        lambda backend, read_only=False: storage if backend == "filesystem" else EmptyS3Storage(),
     )
     monkeypatch.setenv("MOSAIC_S3_BUCKET", "test-bucket")
 

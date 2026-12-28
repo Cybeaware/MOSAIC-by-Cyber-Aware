@@ -90,9 +90,28 @@ def test_latest_evidence_migrations_remain_in_linear_order():
         "0032_evidence_transform_execution_attestation": "0031_evidence_transformations",
         "0033_evidence_storage_write_intents": "0032_evidence_transform_execution_attestation",
         "0034_evidence_transformation_write_intent_link": "0033_evidence_storage_write_intents",
+        "0035_custody_chain_unique_links": "0034_evidence_transformation_write_intent_link",
     }
     for revision, parent in expected.items():
         assert revision in revisions, f"Missing migration {revision}"
         assert revisions[revision][0] == (parent,), (
             f"{revision} must descend directly from {parent}"
         )
+
+
+def test_custody_chain_migration_rejects_existing_forks_before_creating_unique_indexes():
+    migration_path = MIGRATIONS_DIR / "0035_custody_chain_unique_links.py"
+    source = migration_path.read_text(encoding="utf-8")
+    preflight = source.index("DO $$")
+    first_index = source.index('"uq_custody_events_single_root"')
+    assert preflight < first_index
+    assert "HAVING COUNT(*) FILTER (WHERE previous_hash IS NULL) > 1" in source
+    assert "GROUP BY evidence_id, installation_id, previous_hash" in source
+    assert "GROUP BY evidence_id, installation_id, event_hash" in source
+    assert "uq_custody_events_single_root" in source
+    assert "uq_custody_events_single_successor" in source
+    assert "uq_custody_events_event_hash" in source
+    assert "def downgrade()" in source
+    assert source.index('op.drop_index("uq_custody_events_event_hash"') < source.index(
+        'op.drop_index("uq_custody_events_single_successor"'
+    ) < source.index('op.drop_index("uq_custody_events_single_root"')

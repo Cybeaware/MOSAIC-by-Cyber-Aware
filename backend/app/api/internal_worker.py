@@ -133,7 +133,11 @@ def _worker_compatible_with_job(job: Job, manifest: dict, worker: Worker) -> boo
         return False
     if worker.worker_version not in compatible_versions:
         return False
-    if allowed_regions and getattr(worker, "region", None) not in allowed_regions:
+    # Le region sono identificatori case-insensitive: normalizzarle evita
+    # che differenze innocue di maiuscole/spazi blocchino un worker compatibile.
+    worker_region = worker.region.strip().lower() if isinstance(worker.region, str) else ""
+    normalized_regions = {item.strip().lower() for item in allowed_regions}
+    if allowed_regions and (not worker_region or worker_region not in normalized_regions):
         return False
     if not set(required).issubset(set(available)):
         return False
@@ -252,6 +256,16 @@ def _audit(
 
 
 def _active_attempt(db: Session, job_id: UUID, worker: CurrentWorker, attempt_id: UUID) -> tuple[Job, JobAttempt]:
+    # Il lease di esecuzione è legato anche alla freschezza dell'heartbeat:
+    # un worker scaduto non può completare/fallire un job prima che il monitor
+    # abbia terminato il recupero delle assegnazioni (che è volutamente batch).
+    db.refresh(worker.worker)
+    if (
+        worker.worker.status != "busy"
+        or _is_heartbeat_stale(worker.worker.last_heartbeat_at, _now(), LEASE_TIMEOUT)
+    ):
+        raise HTTPException(status_code=409, detail="Lease worker scaduto o non attivo.")
+
     job = db.scalar(
         select(Job).where(
             Job.id == job_id,
@@ -444,6 +458,11 @@ def _recover_stale_jobs(
 
 
 
+def _queued_job_deadline_filter(now: datetime):
+    """Esclude dal claim i job senza più tempo utile per l'esecuzione."""
+    return (Job.deadline_at.is_(None)) | (Job.deadline_at > now)
+
+
 def _expire_queued_jobs(
     db: Session,
     installation_id: UUID,
@@ -490,15 +509,31 @@ def heartbeat(
 ):
     now = _now()
     db.refresh(worker.worker)
+
+    # Prima di aggiornare il timestamp, verifica se questo stesso worker era
+    # già scaduto: altrimenti una riconnessione tardiva potrebbe rinnovare la
+    # lease prima che il monitor recuperi i job rimasti assegnati.
+    own_heartbeat_stale = _is_heartbeat_stale(
+        worker.worker.last_heartbeat_at, now, LEASE_TIMEOUT
+    )
+    recovered_jobs = 0
+    if own_heartbeat_stale:
+        recovered_jobs += _recover_stale_jobs(
+            db, worker.installation_id, now, worker
+        )
+
     if worker.worker.status not in {"revoked", "quarantined"}:
-        if worker.worker.status != "busy":
+        if worker.worker.status != "busy" or own_heartbeat_stale:
             worker.worker.status = "online"
         worker.worker.last_heartbeat_at = now
+        # Il monitor successivo deve leggere lo stato appena rinnovato, non
+        # i valori precedenti ancora presenti nel database (autoflush è off).
+        db.flush()
 
     # Il monitor gira ad ogni heartbeat: non richiede una chiamata manuale
     # dell'amministratore. L'ultimo worker vivo individua gli altri nodi scaduti.
     offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
-    recovered_jobs = _recover_stale_jobs(db, worker.installation_id, now, worker)
+    recovered_jobs += _recover_stale_jobs(db, worker.installation_id, now, worker)
     expired_jobs = _expire_queued_jobs(db, worker.installation_id, now, worker)
     db.commit()
     return {
@@ -521,13 +556,15 @@ def claim_next_job(
 ):
     now = _now()
     db.refresh(worker.worker)
-    _mark_stale_workers_offline(db, worker.installation_id, now, worker)
+    offline_count = _mark_stale_workers_offline(db, worker.installation_id, now, worker)
     recovered = _recover_stale_jobs(db, worker.installation_id, now)
     expired = _expire_queued_jobs(db, worker.installation_id, now, worker)
     if worker.worker.status in {"revoked", "quarantined", "offline"}:
+        if offline_count or recovered or expired:
+            db.commit()
         raise HTTPException(status_code=403, detail="Worker non abilitato all'esecuzione.")
     if worker.worker.status == "busy":
-        if recovered or expired:
+        if offline_count or recovered or expired:
             db.commit()
         return {"job": None, "reason": "worker_busy"}
 
@@ -539,6 +576,10 @@ def claim_next_job(
             Job.installation_id == worker.installation_id,
             Job.status == "queued",
             (Job.next_attempt_at.is_(None)) | (Job.next_attempt_at <= now),
+            # La deadline va applicata anche alla selezione: il monitor tratta
+            # al massimo 500 scadenze per ciclo, quindi non basta affidarsi
+            # soltanto a _expire_queued_jobs prima del claim.
+            _queued_job_deadline_filter(now),
             ModuleVersion.status == "active",
             ModuleDefinition.status == "active",
         )
@@ -659,7 +700,7 @@ def claim_next_job(
             }
         }
 
-    if recovered or expired or integrity_failures:
+    if offline_count or recovered or expired or integrity_failures:
         db.commit()
     return {"job": None, "reason": "no_compatible_job"}
 

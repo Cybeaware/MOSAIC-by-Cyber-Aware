@@ -389,7 +389,7 @@ class S3EvidenceStorage:
                 version_id = str(raw_version_id)
                 if version_id.strip().lower() == "null":
                     raise RuntimeError(
-                        "Il provider S3 ha restituito una versione null non verificabile in modo esatto."
+                        "Il provider S3 ha restituito VersionId null, non verificabile in modo esatto."
                     )
                 try:
                     size_bytes = 0 if is_delete_marker else int(item["Size"])

@@ -88,7 +88,7 @@ def list_modules(
                 ModuleDefinition.status != "revoked",
                 ModuleVersion.status != "revoked",
             )
-            .order_by(ModuleDefinition.module_key, ModuleVersion.created_at.desc())
+            .order_by(ModuleDefinition.module_key, ModuleVersion.published_at.desc())
         )
     rows = db.execute(query).all()
     return [_serialize(definition, version) for definition, version in rows]

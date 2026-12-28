@@ -48,9 +48,15 @@ def _validate_snapshot_data(data: object) -> dict:
         raise ValueError("Formato export registro esterno non supportato.")
     try:
         installation_id = str(UUID(data["installation_id"]))
-        exported_at = datetime.fromisoformat(str(data["exported_at"]).replace("Z", "+00:00"))
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("Installation ID o timestamp snapshot non valido.") from exc
+        raise ValueError("Installation ID snapshot non valido.") from exc
+    raw_exported_at = data.get("exported_at")
+    if not isinstance(raw_exported_at, str):
+        raise ValueError("exported_at deve essere una stringa ISO 8601.")
+    try:
+        exported_at = datetime.fromisoformat(raw_exported_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("exported_at deve essere un timestamp ISO 8601 valido.") from exc
     if exported_at.tzinfo is None:
         raise ValueError("exported_at deve includere il fuso orario.")
 
@@ -141,8 +147,11 @@ def build_restore_gate_report(
             })
             continue
         identity_fields = ("target_type", "target_id", "scope_id")
+        # Gli UUID sono già stati validati e canonicalizzati nei due insiemi:
+        # il confronto non deve dipendere da maiuscole/minuscole.
         changed_identity = any(
-            str(restored.get(field)) != (str(item.get(field)) if item.get(field) is not None else None)
+            (str(restored.get(field)).lower() if restored.get(field) is not None else None)
+            != (str(item.get(field)).lower() if item.get(field) is not None else None)
             for field in identity_fields
         )
         if changed_identity:

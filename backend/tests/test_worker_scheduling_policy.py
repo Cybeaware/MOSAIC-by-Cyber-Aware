@@ -178,6 +178,31 @@ def test_worker_in_module_allowed_regions_is_accepted(job, manifest, worker):
     assert _worker_compatible_with_job(job, manifest, worker)
 
 
+@pytest.mark.parametrize(
+    ("worker_region", "allowed_regions"),
+    [
+        ("EU", ["eu"]),
+        (" eu ", ["eu"]),
+        ("eu", [" EU "]),
+        (" Eu ", [" EU "]),
+    ],
+)
+def test_module_allowed_regions_are_case_and_whitespace_insensitive(
+    job, manifest, worker, worker_region, allowed_regions
+):
+    worker.region = worker_region
+    manifest["allowed_regions"] = allowed_regions
+    assert _worker_compatible_with_job(job, manifest, worker)
+
+
+def test_worker_with_blank_region_is_rejected_when_module_restricts_regions(
+    job, manifest, worker
+):
+    worker.region = "   "
+    manifest["allowed_regions"] = ["eu"]
+    assert not _worker_compatible_with_job(job, manifest, worker)
+
+
 def test_malformed_allowed_regions_fails_closed(job, manifest, worker):
     manifest["allowed_regions"] = "eu"
     assert not _worker_compatible_with_job(job, manifest, worker)
@@ -231,3 +256,20 @@ def test_module_manifest_integrity_rejects_tampering_and_invalid_hash():
     )
     assert not _module_manifest_hash_is_valid({"module_key": "fixture.demo"}, None)
     assert not _module_manifest_hash_is_valid({"value": float("nan")}, "0" * 64)
+
+
+
+def test_claim_deadline_filter_excludes_expired_jobs_and_keeps_unbounded_jobs():
+    from datetime import datetime, timezone
+    from sqlalchemy.dialects import postgresql
+
+    from app.api.internal_worker import _queued_job_deadline_filter
+
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    statement = _queued_job_deadline_filter(now).compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": True},
+    )
+    sql = str(statement)
+    assert "deadline_at IS NULL" in sql
+    assert "deadline_at >" in sql

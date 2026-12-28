@@ -1,3 +1,4 @@
+import logging
 from uuid import uuid4
 
 import pytest
@@ -30,7 +31,8 @@ class StopAfterWait:
         return True
 
 
-def test_reconciler_loop_runs_one_cycle_and_waits(monkeypatch):
+def test_reconciler_loop_runs_one_cycle_and_waits(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="mosaic.worker_reconciler")
     installation_id = uuid4()
     calls = []
     event = StopAfterWait()
@@ -41,6 +43,7 @@ def test_reconciler_loop_runs_one_cycle_and_waits(monkeypatch):
         lambda value: calls.append(value) or {
             "workers_marked_offline": 2,
             "jobs_recovered": 3,
+            "queued_jobs_expired": 4,
             "lease_timeout_seconds": 120,
         },
     )
@@ -53,6 +56,7 @@ def test_reconciler_loop_runs_one_cycle_and_waits(monkeypatch):
 
     assert calls == [installation_id]
     assert event.waited == [15]
+    assert "queued_jobs_expired=4" in caplog.text
 
 
 def test_reconciler_loop_survives_temporary_database_error(monkeypatch):

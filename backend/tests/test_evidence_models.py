@@ -18,9 +18,13 @@ def test_evidence_domain_tables_are_registered():
 
 def test_file_lineage_requires_original_for_derivatives():
     table = Base.metadata.tables["evidence.evidence_files"]
-    checks = {str(item.sqltext) for item in table.constraints if hasattr(item, "sqltext")}
-    assert any("original_file_id IS NOT NULL" in item for item in checks)
-    assert any("original_file_id IS NULL" in item for item in checks)
+    checks = {
+        item.name: str(item.sqltext)
+        for item in table.constraints
+        if hasattr(item, "sqltext")
+    }
+    assert any("original_file_id IS NOT NULL" in item for item in checks.values())
+    assert any("original_file_id IS NULL" in item for item in checks.values())
 
 
 def test_custody_events_have_hash_chain_fields():
@@ -63,13 +67,12 @@ def test_transformation_model_matches_database_constraints_and_indexes():
         for item in table.constraints
         if hasattr(item, "sqltext")
     }
-    assert "valid_transformation_execution_attestation" in checks
-    assert "docker_allowlisted_no_network_readonly_root" in checks[
-        "valid_transformation_execution_attestation"
-    ]
-    assert "builtin_allowlisted_spawn_process_not_os_sandbox" in checks[
-        "valid_transformation_execution_attestation"
-    ]
+    attestation_check = next(
+        name for name in checks
+        if name.endswith("valid_transformation_execution_attestation")
+    )
+    assert "docker_allowlisted_no_network_readonly_root" in checks[attestation_check]
+    assert "builtin_allowlisted_spawn_process_not_os_sandbox" in checks[attestation_check]
     indexes = {index.name for index in table.indexes}
     assert "ix_evidence_transformations_evidence_created" in indexes
     assert EvidenceTransformation.__tablename__ == "evidence_transformations"
@@ -86,3 +89,18 @@ def test_storage_write_intent_model_matches_database_indexes():
     table = Base.metadata.tables["evidence.storage_write_intents"]
     indexes = {index.name for index in table.indexes}
     assert "ix_storage_write_intents_installation_created" in indexes
+
+
+def test_custody_chain_indexes_prevent_roots_forks_and_duplicate_hashes():
+    table = Base.metadata.tables["evidence.custody_events"]
+    indexes = {index.name: index for index in table.indexes}
+    assert {
+        "uq_custody_events_single_root",
+        "uq_custody_events_single_successor",
+        "uq_custody_events_event_hash",
+    }.issubset(indexes)
+    assert indexes["uq_custody_events_single_root"].unique is True
+    assert "previous_hash IS NULL" in str(indexes["uq_custody_events_single_root"].dialect_options["postgresql"]["where"])
+    assert indexes["uq_custody_events_single_successor"].unique is True
+    assert "previous_hash IS NOT NULL" in str(indexes["uq_custody_events_single_successor"].dialect_options["postgresql"]["where"])
+    assert indexes["uq_custody_events_event_hash"].unique is True

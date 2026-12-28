@@ -191,6 +191,7 @@ def test_verify_accepts_expected_installation_id_with_equivalent_uuid_casing(tmp
 
 
 def test_verify_detects_backup_changed_during_archive_inspection(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_artifact, "_validate_custom_archive", lambda _path: None)
     backup = tmp_path / "mosaic.dump"
     backup.write_bytes(b"original valid archive")
     manifest = tmp_path / "manifest.json"

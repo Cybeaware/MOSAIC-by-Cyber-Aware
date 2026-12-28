@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field, field_validator
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.api.v1.dependencies import CurrentActor, get_current_actor, get_db
 from app.models import (
@@ -255,6 +255,81 @@ def _verify_stored_file_integrity(storage, evidence_file: EvidenceFile) -> None:
         )
 
 
+
+def _read_verified_evidence_file(storage, evidence_file: EvidenceFile) -> bytes:
+    """Legge una versione esatta e ne verifica dimensione e SHA-256 prima del download."""
+    expected_hash = (evidence_file.content_hash or "").lower()
+    expected_size = evidence_file.size_bytes
+    if (
+        (evidence_file.hash_algorithm or "").lower() != "sha256"
+        or not re.fullmatch(r"[a-f0-9]{64}", expected_hash)
+        or not isinstance(expected_size, int)
+        or expected_size < 0
+        or expected_size > MAX_UPLOAD_BYTES
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Metadati di integrità o dimensione del file non validi: download bloccato.",
+        )
+
+    try:
+        if not storage.exists(evidence_file.storage_key, evidence_file.storage_version_id):
+            raise HTTPException(status_code=404, detail="File non presente nello storage.")
+        digest = sha256()
+        chunks: list[bytes] = []
+        total_size = 0
+        for chunk in storage.iter_chunks(
+            evidence_file.storage_key,
+            evidence_file.storage_version_id,
+            chunk_bytes=CHUNK_BYTES,
+        ):
+            if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                raise TypeError("Lo storage provider deve restituire chunk binari.")
+            value = bytes(chunk)
+            total_size += len(value)
+            if total_size > expected_size or total_size > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Dimensione del file diversa da quella registrata: download bloccato.",
+                )
+            digest.update(value)
+            chunks.append(value)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Verifica del download fallita per evidence file %s", evidence_file.id)
+        raise HTTPException(
+            status_code=503,
+            detail="Impossibile verificare il contenuto del file nello storage.",
+        ) from exc
+
+    if total_size != expected_size or digest.hexdigest() != expected_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="Integrità del file non verificata: SHA-256 o dimensione non corrispondente; download bloccato.",
+        )
+    return b"".join(chunks)
+
+def _custody_chain_tip_statement(evidence: Evidence):
+    """Seleziona la foglia della catena, indipendentemente da timestamp e UUID."""
+    successor = aliased(CustodyEvent)
+    return (
+        select(CustodyEvent)
+        .where(
+            CustodyEvent.evidence_id == evidence.id,
+            CustodyEvent.installation_id == evidence.installation_id,
+            ~select(successor.id)
+            .where(
+                successor.evidence_id == CustodyEvent.evidence_id,
+                successor.installation_id == CustodyEvent.installation_id,
+                successor.previous_hash == CustodyEvent.event_hash,
+            )
+            .exists(),
+        )
+        .with_for_update()
+    )
+
+
 def _custody_event(
     db: Session,
     evidence: Evidence,
@@ -268,16 +343,16 @@ def _custody_event(
         .where(Evidence.id == evidence.id)
         .with_for_update()
     )
-    previous = db.scalar(
-        select(CustodyEvent)
-        .where(
+    existing_events = db.scalars(
+        select(CustodyEvent).where(
             CustodyEvent.evidence_id == evidence.id,
             CustodyEvent.installation_id == evidence.installation_id,
         )
-        .order_by(CustodyEvent.occurred_at.desc(), CustodyEvent.id.desc())
-        .limit(1)
-        .with_for_update()
-    )
+    ).all()
+    ordered_events, links_valid = _order_custody_events(existing_events)
+    if not links_valid or not _custody_chain_integrity(ordered_events, evidence.id):
+        raise RuntimeError("Custody chain integrity check failed; refusing to append an event.")
+    previous = ordered_events[-1] if ordered_events else None
     now = _now()
     previous_hash = previous.event_hash if previous else None
     event_id = uuid4()
@@ -452,6 +527,18 @@ async def upload_evidence(
                 status_code=503,
                 detail="Storage evidenze temporaneamente non disponibile.",
             ) from exc
+
+        # Verifica i byte realmente persistiti prima di creare il record
+        # dell'originale: il digest dello staging non prova quello dello storage.
+        _verify_storage_object_content(
+            storage,
+            storage_backend=storage.backend_name,
+            storage_key=storage_key,
+            expected_sha256=digest.hexdigest(),
+            expected_size_bytes=size,
+            version_id=stored_object.version_id,
+            reference_id=f"original evidence {file_id}",
+        )
 
         record = Evidence(
             id=evidence_id,
@@ -628,7 +715,7 @@ async def create_evidence_derivative(
             storage_backend=storage.backend_name,
             storage_key=storage_key,
             expected_sha256=digest.hexdigest(),
-            expected_size_bytes=verified_output["size_bytes"],
+            expected_size_bytes=size,
             version_id=stored_object.version_id,
             reference_id=f"manual derivative {derivative_id}",
         )
@@ -679,7 +766,6 @@ async def create_evidence_derivative(
             created_at=now,
         ))
         _custody_event(db, evidence, str(actor.user_id), "evidence_derivative_created", {
-            "write_intent_id": str(write_intent.id),
             "source_file_id": str(source.id),
             "source_sha256": source.content_hash.lower(),
             "derivative_file_id": str(derivative_id),
@@ -1595,7 +1681,7 @@ def _verify_recovery_custody_record(
     evidence_id: UUID,
     intent_id: UUID,
     output_file_id: UUID,
-    expected_details: dict,
+    expected_details: dict | None = None,
 ) -> bool:
     """Require one hash-chain-valid event whose immutable details match the adopted records."""
     ordered, links_valid = _order_custody_events(events)
@@ -1611,6 +1697,8 @@ def _verify_recovery_custody_record(
     if len(matches) != 1:
         return False
     details = matches[0].details
+    if expected_details is None:
+        return True
     return all(details.get(key) == value for key, value in expected_details.items())
 
 def _transformation_lineage_integrity(files: list, transformations: list) -> dict:
@@ -1888,7 +1976,10 @@ def get_evidence_provenance(
             CustodyEvent.installation_id == actor.installation_id,
         )
     ).all()
-    events, links_valid = _order_custody_events(stored_events)
+    ordered_events, links_valid = _order_custody_events(stored_events)
+    chain_valid = links_valid and _custody_chain_integrity(ordered_events, evidence.id)
+    # Preserve invalid raw records for forensic visibility; never present them as ordered.
+    events = ordered_events if chain_valid else stored_events
     validations = db.scalars(
         select(EvidenceValidation)
         .where(
@@ -1897,7 +1988,6 @@ def get_evidence_provenance(
         )
         .order_by(EvidenceValidation.validated_at, EvidenceValidation.id)
     ).all()
-    chain_valid = links_valid and _custody_chain_integrity(events, evidence.id)
     append_resource_access_event(
         db,
         installation_id=actor.installation_id,
@@ -1905,7 +1995,7 @@ def get_evidence_provenance(
         action="evidence.provenance.read",
         resource_type="evidence",
         resource_id=evidence.id,
-        details={"acquisition_count": len(acquisitions), "file_count": len(files), "transformation_count": len(transformations), "transformation_lineage_valid": transformation_integrity["valid"], "custody_event_count": len(events), "custody_chain_valid": chain_valid},
+        details={"acquisition_count": len(acquisitions), "file_count": len(files), "transformation_count": len(transformations), "transformation_lineage_valid": transformation_integrity["valid"], "custody_event_count": len(stored_events), "custody_chain_valid": chain_valid},
     )
     db.commit()
     return {
@@ -1915,7 +2005,7 @@ def get_evidence_provenance(
         "transformation_lineage_integrity": transformation_integrity,
         "custody_chain_integrity": {
             "valid": chain_valid,
-            "event_count": len(events),
+            "event_count": len(stored_events),
             "meaning": "Verifica coerenza crittografica degli eventi registrati; non prova autenticità della fonte, veridicità o completezza.",
         },
         "acquisitions": [
@@ -2007,25 +2097,8 @@ def download_evidence_file(
     )
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File evidenza non trovato.")
-    if evidence_file.hash_algorithm.lower() != "sha256" or not re.fullmatch(
-        r"[a-fA-F0-9]{64}", evidence_file.content_hash or ""
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="Digest SHA-256 registrato non valido: download bloccato.",
-        )
     storage = _storage_or_503(evidence_file.storage_backend)
-    try:
-        object_exists = storage.exists(
-            evidence_file.storage_key, evidence_file.storage_version_id
-        )
-    except Exception as exc:
-        logger.exception("Controllo storage fallito per evidence file %s", evidence_file.id)
-        raise HTTPException(
-            status_code=503, detail="Storage evidenze temporaneamente non disponibile."
-        ) from exc
-    if not object_exists:
-        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+    verified_content = _read_verified_evidence_file(storage, evidence_file)
 
     append_resource_access_event(
         db,
@@ -2045,16 +2118,13 @@ def download_evidence_file(
     )
     db.commit()
     encoded_filename = quote(evidence_file.original_filename, safe="")
-    return StreamingResponse(
-        storage.iter_chunks(
-            evidence_file.storage_key,
-            evidence_file.storage_version_id,
-            chunk_bytes=CHUNK_BYTES,
-        ),
+    return Response(
+        content=verified_content,
         media_type=evidence_file.media_type or "application/octet-stream",
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
             "X-Content-SHA256": evidence_file.content_hash.lower(),
+            "Content-Length": str(len(verified_content)),
         },
     )
 
@@ -2076,13 +2146,7 @@ def download_evidence(
     if evidence_file is None:
         raise HTTPException(status_code=404, detail="File originale non trovato.")
     storage = _storage_or_503(evidence_file.storage_backend)
-    try:
-        object_exists = storage.exists(evidence_file.storage_key, evidence_file.storage_version_id)
-    except Exception as exc:
-        logger.exception("Controllo esistenza storage fallito durante download evidenza %s", evidence.id)
-        raise HTTPException(status_code=503, detail="Storage evidenze temporaneamente non disponibile.") from exc
-    if not object_exists:
-        raise HTTPException(status_code=404, detail="File non presente nello storage.")
+    verified_content = _read_verified_evidence_file(storage, evidence_file)
     append_resource_access_event(
         db,
         installation_id=actor.installation_id,
@@ -2113,15 +2177,12 @@ def download_evidence(
     )
     db.commit()
     encoded_filename = quote(evidence_file.original_filename, safe="")
-    return StreamingResponse(
-        storage.iter_chunks(
-            evidence_file.storage_key,
-            evidence_file.storage_version_id,
-            chunk_bytes=CHUNK_BYTES,
-        ),
+    return Response(
+        content=verified_content,
         media_type=evidence_file.media_type or "application/octet-stream",
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
-            "X-Content-SHA256": evidence_file.content_hash,
+            "X-Content-SHA256": evidence_file.content_hash.lower(),
+            "Content-Length": str(len(verified_content)),
         },
     )

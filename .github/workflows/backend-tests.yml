@@ -39,7 +39,15 @@ jobs:
       MOSAIC_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/mosaic_test
       MOSAIC_SQL_ECHO: "false"
     steps:
+      # Il repository usa SHA-256 per gli object Git: inizializza il clone
+      # con lo stesso formato prima che actions/checkout esegua git init.
+      - name: Configure Git SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
       - uses: actions/checkout@v4
+        with:
+          # Usa lo SHA reale della head PR: il ref sintetico refs/pull/*/merge
+          # può non essere disponibile durante aggiornamenti ravvicinati della PR.
+          ref: ${{ github.head_ref || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

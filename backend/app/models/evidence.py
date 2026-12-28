@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -160,6 +161,9 @@ class CustodyEvent(UUIDPrimaryKey, Base):
             name="fk_custody_events_evidence_scope",
         ),
         UniqueConstraint("id", "evidence_id", "installation_id", name="uq_custody_events_scope"),
+        Index("uq_custody_events_single_root", "evidence_id", "installation_id", unique=True, postgresql_where=text("previous_hash IS NULL")),
+        Index("uq_custody_events_single_successor", "evidence_id", "installation_id", "previous_hash", unique=True, postgresql_where=text("previous_hash IS NOT NULL")),
+        Index("uq_custody_events_event_hash", "evidence_id", "installation_id", "event_hash", unique=True),
         CheckConstraint(
             "actor_type IN ('user', 'worker', 'system')",
             name="valid_custody_actor_type",

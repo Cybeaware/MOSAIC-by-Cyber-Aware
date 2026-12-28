@@ -64,14 +64,14 @@ def test_configuration_hash_is_order_independent_and_rejects_nan():
 def test_isolated_transform_runs_in_spawned_process_and_rechecks_digests():
     from app.evidence_transform_runner import run_evidence_transform_isolated
 
-    source = b"one\\r\\ntwo\\r"
+    source = b"one\r\ntwo\r"
     result = run_evidence_transform_isolated(
         TEXT_NORMALIZE_TOOL,
         source,
         {"newline": "lf", "strip_utf8_bom": True},
         timeout_seconds=5,
     )
-    assert result.output_bytes == b"one\\ntwo\\n"
+    assert result.output_bytes == b"one\ntwo\n"
     assert result.source_sha256 == sha256(source).hexdigest()
     assert result.output_sha256 == sha256(result.output_bytes).hexdigest()
     assert result.execution_attestation == "builtin_allowlisted_spawn_process_not_os_sandbox"

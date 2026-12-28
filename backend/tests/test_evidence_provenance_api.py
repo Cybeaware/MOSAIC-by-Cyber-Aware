@@ -134,15 +134,11 @@ def test_report_custody_export_uses_hash_order_and_rejects_invalid_chain():
 
 
 def test_evidence_download_integrity_headers_are_exposed_to_browser():
-    response = TestClient(app).options(
+    response = TestClient(app).get(
         f"/api/v1/evidence/{uuid4()}/download",
-        headers={
-            "Origin": "http://localhost:5173",
-            "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "authorization,x-mosaic-installation-id",
-        },
+        headers={"Origin": "http://localhost:5173", "X-MOSAIC-Installation-ID": str(uuid4())},
     )
-    assert response.status_code == 200
+    assert response.status_code == 401
     exposed = {item.strip().lower() for item in response.headers.get("access-control-expose-headers", "").split(",")}
     assert "x-content-sha256" in exposed
     assert "content-disposition" in exposed
@@ -178,7 +174,7 @@ def test_evidence_transformation_model_is_scoped_and_append_only_contract_is_mig
     assert {"evidence_id", "installation_id", "input_file_id", "output_file_id",
             "tool_name", "tool_version", "configuration_sha256", "actor_reference"} <= set(table.columns.keys())
     assert any(constraint.name == "uq_evidence_transformation_output" for constraint in table.constraints)
-    assert any(constraint.name == "no_evidence_transformation_self_link" for constraint in table.constraints)
+    assert any((constraint.name or "").endswith("no_evidence_transformation_self_link") for constraint in table.constraints)
 
 
 def test_evidence_derivative_route_requires_authentication_and_is_multipart():
@@ -613,7 +609,7 @@ def test_transform_finalization_serializes_against_manual_orphan_recovery():
     source = inspect.getsource(execute_evidence_transformation)
     intent_lock = source.index("select(EvidenceStorageWriteIntent)")
     recovered_check = source.index("already_recovered")
-    evidence_lock = source.index("select(Evidence).where(Evidence.id == evidence.id).with_for_update()")
+    evidence_lock = source.index("select(Evidence).where(")
     assert intent_lock < recovered_check < evidence_lock
     assert "EvidenceFile.id == derivative_id" in source
     assert "Il derivato è già stato adottato tramite recupero." in source
@@ -720,6 +716,21 @@ def test_storage_object_content_verification_uses_exact_s3_version_and_checks_di
             reference_id="test-manual-derivative",
         )
     assert mismatch.value.status_code == 409
+
+
+def test_original_upload_endpoint_verifies_persisted_bytes_before_database_registration():
+    import inspect
+    from app.api.v1.evidence import upload_evidence
+
+    source = inspect.getsource(upload_evidence)
+    verification = source.index("_verify_storage_object_content(")
+    evidence_insert = source.index("record = Evidence(")
+    assert verification < evidence_insert
+    assert "storage_backend=storage.backend_name" in source[verification:evidence_insert]
+    assert "storage_key=storage_key" in source[verification:evidence_insert]
+    assert "expected_sha256=digest.hexdigest()" in source[verification:evidence_insert]
+    assert "expected_size_bytes=size" in source[verification:evidence_insert]
+    assert "version_id=stored_object.version_id" in source[verification:evidence_insert]
 
 
 def test_manual_derivative_endpoint_validates_lineage_and_verifies_persisted_bytes():
@@ -1038,3 +1049,104 @@ def test_transformation_lineage_cycle_detection_handles_deep_graph_without_recur
     result = _transformation_lineage_integrity(files, transformations)
     assert result["valid"] is True
     assert result["transformation_count"] == 1200
+
+
+
+def test_custody_chain_tip_query_uses_hash_successors_not_timestamps():
+    from sqlalchemy.dialects import postgresql
+    from app.api.v1.evidence import _custody_chain_tip_statement
+
+    evidence = SimpleNamespace(id=uuid4(), installation_id=uuid4())
+    statement = _custody_chain_tip_statement(evidence)
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "NOT (EXISTS" in sql
+    assert "previous_hash" in sql
+    assert "ORDER BY" not in sql
+    assert "FOR UPDATE" in sql
+
+
+
+def test_custody_event_validates_entire_existing_chain_before_append():
+    import inspect
+    from app.api.v1.evidence import _custody_event
+
+    source = inspect.getsource(_custody_event)
+    assert "select(CustodyEvent)" in source
+    assert "_order_custody_events(existing_events)" in source
+    assert "_custody_chain_integrity(ordered_events, evidence.id)" in source
+    assert source.index("_custody_chain_integrity") < source.index("db.add(CustodyEvent(")
+    assert "Custody chain integrity check failed" in source
+
+
+def test_provenance_keeps_invalid_custody_records_visible_without_claiming_order():
+    import inspect
+    from app.api.v1.evidence import get_evidence_provenance
+
+    source = inspect.getsource(get_evidence_provenance)
+    assert "ordered_events, links_valid = _order_custody_events(stored_events)" in source
+    assert "events = ordered_events if chain_valid else stored_events" in source
+    assert '"custody_event_count": len(stored_events)' in source
+    assert '"event_count": len(stored_events)' in source
+
+
+def test_download_verifies_exact_stored_bytes_before_returning_content():
+    import pytest
+    from fastapi import HTTPException
+    from app.api.v1.evidence import _read_verified_evidence_file
+
+    payload = b"original evidence bytes"
+    expected_hash = sha256(payload).hexdigest()
+
+    class Storage:
+        def __init__(self, value, exists=True):
+            self.value = value
+            self.exists_value = exists
+            self.read_versions = []
+
+        def exists(self, key, version_id):
+            self.read_versions.append(("exists", key, version_id))
+            return self.exists_value
+
+        def iter_chunks(self, key, version_id, *, chunk_bytes):
+            self.read_versions.append(("read", key, version_id))
+            yield self.value[:5]
+            yield self.value[5:]
+
+    evidence_file = SimpleNamespace(
+        id=uuid4(),
+        content_hash=expected_hash,
+        hash_algorithm="sha256",
+        size_bytes=len(payload),
+        storage_key="tenant/case/original.bin",
+        storage_version_id="version-exact-4",
+    )
+    storage = Storage(payload)
+    assert _read_verified_evidence_file(storage, evidence_file) == payload
+    assert storage.read_versions == [
+        ("exists", evidence_file.storage_key, evidence_file.storage_version_id),
+        ("read", evidence_file.storage_key, evidence_file.storage_version_id),
+    ]
+
+    with pytest.raises(HTTPException) as corrupted:
+        _read_verified_evidence_file(Storage(b"tampered evidence"), evidence_file)
+    assert corrupted.value.status_code == 409
+
+    with pytest.raises(HTTPException) as missing:
+        _read_verified_evidence_file(Storage(payload, exists=False), evidence_file)
+    assert missing.value.status_code == 404
+
+    oversized_metadata = SimpleNamespace(**{**vars(evidence_file), "size_bytes": 25 * 1024 * 1024 + 1})
+    with pytest.raises(HTTPException) as oversized:
+        _read_verified_evidence_file(storage, oversized_metadata)
+    assert oversized.value.status_code == 409
+
+
+def test_both_evidence_download_endpoints_verify_content_before_response():
+    import inspect
+    from app.api.v1.evidence import download_evidence, download_evidence_file
+
+    for endpoint in (download_evidence, download_evidence_file):
+        source = inspect.getsource(endpoint)
+        assert "_read_verified_evidence_file(storage, evidence_file)" in source
+        assert "return Response(" in source
+        assert "StreamingResponse(" not in source

@@ -108,7 +108,7 @@ def test_api_health_remains_available():
 
 
 def test_worker_lifecycle_requires_attempt_fencing_header():
-    from app.main import app
+    from app.postgres_main import app
 
     schema = app.openapi()
     for action in ("start", "complete", "fail"):
