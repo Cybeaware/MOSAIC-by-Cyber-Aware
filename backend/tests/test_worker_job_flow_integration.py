@@ -358,6 +358,14 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             operator_actor,
             db,
         )
+        second_queued_event = db.scalar(
+            select(OutboxEvent).where(
+                OutboxEvent.installation_id == installation_id,
+                OutboxEvent.event_type == "job.created",
+                OutboxEvent.aggregate_id == UUID(second["id"]),
+            )
+        )
+        assert second_queued_event is not None
         second_claim = claim_next_job(current_worker, db)
         assert second_claim["job"]["id"] == second["id"]
         second_attempt_id = UUID(second_claim["job"]["attempt_id"])
@@ -418,9 +426,11 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             batch_size=10,
             now=claim_time,
         )
-        assert [item.id for item in batch] == [queued_event.id]
-        lease = batch[0].lease_token
-        assert lease is not None
+        # Entrambi i job creati nel test producono un evento distinto:
+        # il claim deve restare completo e limitato all'installazione.
+        leases = {item.id: item.lease_token for item in batch}
+        assert set(leases) == {queued_event.id, second_queued_event.id}
+        assert all(token is not None for token in leases.values())
         db.commit()
 
         assert mark_outbox_published(
@@ -429,18 +439,20 @@ def test_job_worker_pipeline_is_idempotent_scoped_and_schema_validated():
             event_id=queued_event.id,
             lease_token=uuid4(),  # ACK da lease scaduto/altro dispatcher
         ) is False
-        assert mark_outbox_published(
-            db,
-            installation_id=installation_id,
-            event_id=queued_event.id,
-            lease_token=lease,
-            published_at=claim_time,
-        ) is True
+        for event in (queued_event, second_queued_event):
+            assert mark_outbox_published(
+                db,
+                installation_id=installation_id,
+                event_id=event.id,
+                lease_token=leases[event.id],
+                published_at=claim_time,
+            ) is True
         db.commit()
-        db.refresh(queued_event)
-        assert queued_event.status == "published"
-        assert queued_event.lease_token is None
-        assert queued_event.locked_by is None
+        for event in (queued_event, second_queued_event):
+            db.refresh(event)
+            assert event.status == "published"
+            assert event.lease_token is None
+            assert event.locked_by is None
 
         # Retry progressivo e Dead Letter: 12 tentativi, nessun broker simulato.
         retry_event = enqueue_event(
