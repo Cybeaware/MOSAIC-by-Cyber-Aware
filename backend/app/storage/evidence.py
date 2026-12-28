@@ -14,6 +14,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import stat
 from typing import Iterator, Protocol
 from uuid import uuid4
 from urllib.parse import urlparse
@@ -156,17 +157,29 @@ class FilesystemEvidenceStorage:
             return
         if not directory.is_dir():
             raise ValueError("Storage prefix non è una directory.")
-        for path in directory.rglob("*"):
-            if not path.is_file():
-                continue
-            stat = path.stat()
-            yield EvidenceObjectVersion(
-                key=path.relative_to(self.root).as_posix(),
-                version_id=None,
-                size_bytes=stat.st_size,
-                last_modified=datetime.fromtimestamp(stat.st_mtime).astimezone(),
-                is_delete_marker=False,
-            )
+        for current_root, dirnames, filenames in os.walk(directory, followlinks=False):
+            current = Path(current_root)
+            for name in list(dirnames):
+                candidate = current / name
+                if candidate.is_symlink():
+                    raise RuntimeError("Lo storage filesystem contiene una directory symlink; inventario interrotto.")
+            for name in filenames:
+                candidate = current / name
+                file_stat = candidate.lstat()
+                if stat.S_ISLNK(file_stat.st_mode):
+                    raise RuntimeError("Lo storage filesystem contiene un file symlink; inventario interrotto.")
+                if not stat.S_ISREG(file_stat.st_mode):
+                    raise RuntimeError("Lo storage filesystem contiene un elemento non regolare; inventario interrotto.")
+                resolved = candidate.resolve(strict=True)
+                if self.root not in resolved.parents:
+                    raise RuntimeError("Elemento filesystem fuori dalla root storage; inventario interrotto.")
+                yield EvidenceObjectVersion(
+                    key=candidate.relative_to(self.root).as_posix(),
+                    version_id=None,
+                    size_bytes=file_stat.st_size,
+                    last_modified=datetime.fromtimestamp(file_stat.st_mtime).astimezone(),
+                    is_delete_marker=False,
+                )
 
     def iter_chunks(
         self,
@@ -176,7 +189,17 @@ class FilesystemEvidenceStorage:
         chunk_bytes: int = DEFAULT_CHUNK_BYTES,
     ) -> Iterator[bytes]:
         path = self._path(key)
+        before = path.lstat()
+        if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+            raise RuntimeError("Lo storage filesystem rifiuta symlink e file non regolari.")
         with path.open("rb") as source:
+            opened = os.fstat(source.fileno())
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or opened.st_dev != before.st_dev
+                or opened.st_ino != before.st_ino
+            ):
+                raise RuntimeError("Il file storage è cambiato durante l'apertura; lettura interrotta.")
             while chunk := source.read(chunk_bytes):
                 yield chunk
 
